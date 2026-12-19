@@ -1,0 +1,369 @@
+import { useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowLeft,
+  Camera,
+  CheckCircle2,
+  CreditCard,
+  MessageSquareText,
+  Send,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { computeLiquiditySummary, computePartyBalances, computeProfitAndLoss, getCheckReminderStage } from '../engine/accounting.ts';
+import { todayIsoDate } from '../engine/jalali.ts';
+import { formatToman } from '../engine/money.ts';
+import { toPersianDigits } from '../engine/persian.ts';
+import { parseNaturalPolicyCommand } from '../engine/policies.ts';
+import type { UserPolicy } from '../engine/osContracts.ts';
+import type { WorkspaceSnapshot } from '../types/workspace.ts';
+
+export interface AdvisorSuggestedAction {
+  label: string;
+  targetSection: string;
+}
+
+export interface AdvisorMessage {
+  id: string;
+  sender: 'user' | 'assistant';
+  text: string;
+  providerName?: string;
+  suggestedActions?: AdvisorSuggestedAction[];
+}
+
+interface AiAdvisorDrawerProps {
+  open: boolean;
+  workspace: WorkspaceSnapshot;
+  onClose: () => void;
+  onAskAdvisor: (question: string) => Promise<{
+    providerName: string;
+    reply: string;
+    suggestedActions: AdvisorSuggestedAction[];
+  }>;
+  onRunCommand: (commandText: string) => Promise<void>;
+  onNavigate: (section: string) => void;
+  onOpenQuickAction: (type: 'sale' | 'purchase' | 'check' | 'expense' | 'party' | 'settlement' | 'product') => void;
+  onApplyUserPolicy?: (userId: string, patch: Partial<UserPolicy>, summaryFa: string) => Promise<void>;
+}
+
+const STARTER_PROMPTS = [
+  'وضعیت امروز کسب‌وکار و سود چطوره؟',
+  'کدوم مشتری‌ها الان بدهکارن و باید پیگیری بشن؟',
+  'وضعیت چک‌ها و نقدینگی ۷ روز آینده چطوره؟',
+  'سقف تایید فروشنده را ۵ میلیون تومان کن',
+];
+
+export function AiAdvisorDrawer({
+  open,
+  workspace,
+  onClose,
+  onAskAdvisor,
+  onRunCommand,
+  onNavigate,
+  onOpenQuickAction,
+  onApplyUserPolicy,
+}: AiAdvisorDrawerProps) {
+  const [messages, setMessages] = useState<AdvisorMessage[]>([]);
+  const [input, setInput] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const today = todayIsoDate();
+  const liquidity = computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today);
+  const pnl = computeProfitAndLoss(workspace.journalEntries);
+  const balances = computePartyBalances(
+    workspace.parties,
+    workspace.invoices,
+    workspace.checks,
+    workspace.journalEntries,
+    today
+  );
+  const lowStock = workspace.products.filter((p) => p.stockQty <= p.minStockThreshold);
+  const dueChecks = workspace.checks.filter(
+    (c) => (c.status === 'in_flow' || c.status === 'deposited') && getCheckReminderStage(c.dueDateIso, today) !== null
+  );
+  const pendingReviews = workspace.reviewQueue.filter((r) => r.status === 'pending').length;
+
+  const sendQuestion = async (q: string) => {
+    const text = q.trim();
+    if (!text || busy) return;
+    const userMsg: AdvisorMessage = { id: `u_${Date.now()}`, sender: 'user', text };
+    setMessages((prev) => [...prev, userMsg]);
+    setInput('');
+    setBusy(true);
+    try {
+      const answer = await onAskAdvisor(text);
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `a_${Date.now()}`,
+          sender: 'assistant',
+          text: answer.reply,
+          providerName: answer.providerName,
+          suggestedActions: answer.suggestedActions,
+        },
+      ]);
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `err_${Date.now()}`,
+          sender: 'assistant',
+          text: err instanceof Error ? err.message : 'خطا در ارتباط با دستیار.',
+        },
+      ]);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <>
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={onClose}
+            className="fixed inset-0 bg-black/40 backdrop-blur-xs z-50"
+          />
+          <motion.aside
+            initial={{ x: -380, opacity: 0 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: -380, opacity: 0 }}
+            transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+            aria-label="دستیار هوشمند و ناظر کسب‌وکار"
+            className="fixed top-0 left-0 bottom-0 w-full max-w-[430px] z-50 frosted-surface border-r border-[var(--border-hairline)] flex flex-col shadow-2xl"
+          >
+            {/* Header */}
+            <div className="p-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 girih-subtle-bg">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="font-bold text-sm truncate">دستیار هوشمند کسب‌وکار</div>
+                  <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                    اعداد از موتور قطعی · هیچ عددی حدس زده نمی‌شود
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="بستن دستیار"
+                className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Live AI Supervisor Snapshot */}
+            <div className="p-4 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 space-y-2.5">
+              <div className="text-xs font-semibold text-[var(--text-secondary)]">پایش خودکار الان ({workspace.business.name})</div>
+              <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                  <div className="text-[11px] text-[var(--text-secondary)]">نقد و بانک</div>
+                  <div className="font-bold text-[var(--brand-primary)] mt-0.5">{formatToman(liquidity.totalLiquidRial)}</div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)]">
+                  <div className="text-[11px] text-[var(--text-secondary)]">سود عملیاتی</div>
+                  <div className="font-bold mt-0.5">{formatToman(pnl.operatingProfitRial)}</div>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)] tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--status-success)]" />
+                  {toPersianDigits(balances.filter((b) => b.netReceivableRial > 0).length)} بدهکار
+                </span>
+                <span>·</span>
+                <span>{toPersianDigits(dueChecks.length)} چک سررسید نزدیک</span>
+                <span>·</span>
+                <span>{toPersianDigits(lowStock.length)} کمبود انبار</span>
+                {pendingReviews > 0 && (
+                  <>
+                    <span>·</span>
+                    <span className="text-[var(--brand-gold)] font-semibold">
+                      {toPersianDigits(pendingReviews)} صف عکس
+                    </span>
+                  </>
+                )}
+              </div>
+
+              {/* Quick One-Tap Workflows */}
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onNavigate('review');
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>عکس فاکتور</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenQuickAction('check');
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>ثبت چک</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenQuickAction('settlement');
+                  }}
+                  className="px-3 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-medium cursor-pointer"
+                >
+                  دریافت / پرداخت وجه
+                </button>
+              </div>
+            </div>
+
+            {/* Chat Feed */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {messages.length === 0 ? (
+                <div className="space-y-3">
+                  <div className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] text-sm leading-relaxed">
+                    سلام! هر سؤالی درباره فروش، بدهی مشتری‌ها، چک‌ها، سود و زیان یا سفارش کالا دارید به زبان ساده بپرسید یا از گزینه‌های آماده زیر انتخاب کنید:
+                  </div>
+                  <div className="space-y-2">
+                    {STARTER_PROMPTS.map((p) => (
+                      <button
+                        key={p}
+                        type="button"
+                        onClick={() => sendQuestion(p)}
+                        className="w-full text-right p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] text-xs font-medium flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <MessageSquareText className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                          <span>{p}</span>
+                        </span>
+                        <ArrowLeft className="w-3.5 h-3.5 text-[var(--text-secondary)] shrink-0" />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : (
+                messages.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex flex-col ${m.sender === 'user' ? 'items-start' : 'items-end'}`}
+                  >
+                    <div
+                      className={`max-w-[90%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed ${
+                        m.sender === 'user'
+                          ? 'bg-[var(--brand-primary)] text-white'
+                          : 'bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {m.text}
+                      {m.providerName && (
+                        <div className="text-[10px] text-[var(--text-secondary)] mt-1.5">
+                          {m.providerName}
+                        </div>
+                      )}
+                      {m.suggestedActions && m.suggestedActions.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5 mt-2.5">
+                          {m.suggestedActions.map((act) => (
+                            <button
+                              key={act.label}
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onNavigate(act.targetSection);
+                              }}
+                              className="px-3 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <span>{act.label}</span>
+                              <ArrowLeft className="w-3 h-3" />
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+
+              {busy && (
+                <div className="text-xs text-[var(--text-secondary)] px-2">دستیار در حال بررسی آمارهای قطعی است...</div>
+              )}
+            </div>
+
+            {/* Footer Input */}
+            <div className="p-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface)] space-y-2">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendQuestion(input);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  placeholder="از وضعیت کار بپرسید یا دستور ثبت بنویسید…"
+                  className="flex-1 h-10 px-3.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs focus:outline-none focus:border-[var(--brand-primary)]"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !input.trim()}
+                  className="w-10 h-10 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center disabled:opacity-50 shrink-0 cursor-pointer"
+                  aria-label="ارسال سؤال به دستیار"
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+              {onApplyUserPolicy &&
+                input.trim().length > 5 &&
+                (() => {
+                  const parsed = parseNaturalPolicyCommand(
+                    input.trim(),
+                    workspace.userPolicies ?? [],
+                    workspace.warehouses
+                  );
+                  if (!parsed) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setInput('');
+                        onClose();
+                        await onApplyUserPolicy(parsed.userId, parsed.patch, parsed.summaryFa);
+                      }}
+                      className="w-full py-2 px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold cursor-pointer text-start"
+                    >
+                      اعمال سیاست: {parsed.summaryFa}
+                    </button>
+                  );
+                })()}
+              {input.trim().length > 4 && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const txt = input.trim();
+                    setInput('');
+                    onClose();
+                    await onRunCommand(txt);
+                  }}
+                  className="w-full py-1.5 rounded-lg bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] text-[11px] font-medium cursor-pointer"
+                >
+                  تبدیل این جمله به پیش‌نویس فاکتور / هزینه ←
+                </button>
+              )}
+            </div>
+          </motion.aside>
+        </>
+      )}
+    </AnimatePresence>
+  );
+}

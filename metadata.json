@@ -1,0 +1,6 @@
+{
+  "name": "سوپر اپ هوشمند مدیریت کسب‌وکار",
+  "description": "دستیار هوشمند و موتور حسابداری قطعی برای کسب‌وکارهای کوچک ایرانی (فروش نسیه، چک و فاکتور با عکس)",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
