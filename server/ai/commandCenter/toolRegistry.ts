@@ -943,9 +943,11 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
 }
 
 export class ToolRegistry {
+  private readonly database: DatabaseSync;
   private readonly toolsMap: Map<string, ToolSpec>;
 
-  constructor(private readonly database: DatabaseSync) {
+  constructor(database: DatabaseSync) {
+    this.database = database;
     this.toolsMap = new Map(buildTools(database).map((t) => [t.id, t]));
   }
 
