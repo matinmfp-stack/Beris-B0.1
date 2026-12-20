@@ -181,3 +181,34 @@ export async function prepareUploadImageDataUrl(
     decoded.cleanup();
   }
 }
+
+export function isPdfFile(file: Pick<File, 'name' | 'type'>): boolean {
+  const mime = (file.type || '').toLowerCase();
+  return mime === 'application/pdf' || /\.pdf$/i.test(file.name || '');
+}
+
+/**
+ * Prepares either an image (resized JPEG) or a PDF document (raw base64 data URL, <= 6MB)
+ * for the OCR review endpoint. Never fakes extraction in client code.
+ */
+export async function prepareUploadDocumentDataUrl(
+  file: File,
+  options: ImageUploadPrepOptions = {}
+): Promise<string> {
+  if (isPdfFile(file)) {
+    if (file.size > 6 * 1024 * 1024) {
+      throw new Error('حجم فایل PDF باید کمتر از ۶ مگابایت باشد.');
+    }
+    const dataUrl = await readFileAsDataUrl(file, file.name);
+    if (!dataUrl.startsWith('data:application/pdf;base64,')) {
+      const idx = dataUrl.indexOf('base64,');
+      if (idx === -1) {
+        throw new Error('ساختار فایل PDF قابل خواندن نیست.');
+      }
+      return `data:application/pdf;base64,${dataUrl.slice(idx + 7)}`;
+    }
+    return dataUrl;
+  }
+  return prepareUploadImageDataUrl(file, options);
+}
+

@@ -17,7 +17,6 @@ import {
   Inbox,
   Languages,
   Menu,
-  Mic,
   Moon,
   Package,
   Palette,
@@ -26,12 +25,9 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Plus,
-  Search,
-  Send,
   Settings,
   ShoppingBag,
   Sparkles,
-  Square,
   Sun,
   User,
   Users,
@@ -46,13 +42,26 @@ import type { RoleId } from '../engine/osContracts.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import { ROLE_WORKSPACES } from '../engine/policies.ts';
 import {
+  getAuthorizedQuickCreateActions,
+  getPermissionsForRole,
   getPillarMeta,
-  getVisibleNavigationGroups,
+  getVisibleNavigationGroupsForContext,
   resolveActiveNavItem,
   type ShellPillarId,
 } from '../navigation/navigationRegistry.ts';
-import { resolveEffectiveAccent } from '../lib/workspaceTheme.ts';
+import {
+  getAccentSwatch,
+  getRoleAccent,
+  resolveEffectiveAccent,
+} from '../lib/workspaceTheme.ts';
+import { AiDock } from './os/AiDock.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
+import {
+  GlobalSearchBar,
+  type GlobalSearchResultItem,
+} from './os/GlobalSearchBar.tsx';
+import { IdentityAvatar } from './os/IdentityAvatar.tsx';
+import { WorkspaceSwitcher } from './os/WorkspaceSwitcher.tsx';
 import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 
 export type OsPillarId = ShellPillarId;
@@ -170,11 +179,14 @@ interface OsShellLayoutProps {
   isRecordingVoice: boolean;
   onToggleVoice: () => void;
   onTriggerScanCamera: () => void;
+  onTriggerUploadFile?: () => void;
   onOpenCommandPalette: () => void;
   onOpenQuickAdd: () => void;
   primaryActionLabel: string;
   canGoBack?: boolean;
   onGoBack?: () => void;
+  authToken?: string | null;
+  onOpenSearchResult?: (item: GlobalSearchResultItem) => void;
   isLtr?: boolean;
   children: ReactNode;
 }
@@ -213,11 +225,14 @@ export function OsShellLayout({
   isRecordingVoice,
   onToggleVoice,
   onTriggerScanCamera,
+  onTriggerUploadFile,
   onOpenCommandPalette,
   onOpenQuickAdd,
   primaryActionLabel,
   canGoBack = false,
   onGoBack,
+  authToken = null,
+  onOpenSearchResult,
   isLtr = false,
   children,
 }: OsShellLayoutProps) {
@@ -260,18 +275,45 @@ export function OsShellLayout({
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
+  const [searchInput, setSearchInput] = useState('');
+  const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
+
+  const activeUiMode: 'simple' | 'pro' = hasProvider
+    ? ctx.uiPrefs.uiModeOverride ?? 'pro'
+    : localUiMode;
+  const handleToggleUiMode = () => {
+    const next: 'simple' | 'pro' = activeUiMode === 'simple' ? 'pro' : 'simple';
+    if (hasProvider) {
+      ctx.setUiModeOverride(next);
+    } else {
+      setLocalUiMode(next);
+    }
+  };
+
+  const identityKey = (hasProvider && ctx.activeUser?.id) || userName;
+  const activeRoleSwatch = useMemo(
+    () => getAccentSwatch(getRoleAccent(activeRoleId), darkMode),
+    [activeRoleId, darkMode]
+  );
 
   const effectiveAccent = useMemo(
-    () => resolveEffectiveAccent(hasProvider ? ctx.uiPrefs.accentTheme : 'auto', activePillar),
-    [hasProvider, ctx.uiPrefs.accentTheme, activePillar]
+    () =>
+      resolveEffectiveAccent(
+        hasProvider ? ctx.uiPrefs.accentTheme : 'role',
+        activePillar,
+        activeRoleId,
+        identityKey
+      ),
+    [hasProvider, ctx.uiPrefs.accentTheme, activePillar, activeRoleId, identityKey]
   );
 
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.setAttribute('data-accent', effectiveAccent);
       document.documentElement.setAttribute('data-workspace', activePillar);
+      document.documentElement.setAttribute('data-role', activeRoleId);
     }
-  }, [effectiveAccent, activePillar]);
+  }, [effectiveAccent, activePillar, activeRoleId]);
 
   const isEn = language === 'en' || isLtr;
   const tr = (fa: string, en: string) => (isEn ? en : fa);
@@ -284,9 +326,16 @@ export function OsShellLayout({
     [activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn]
   );
 
-  // Single Source of Truth navigation groups filtered by role, enabled modules, and user personalization
+  // Single Source of Truth navigation groups filtered by server-derived permissions,
+  // active Workspace scope, enabled modules, and user personalization
   const navGroups = useMemo(() => {
-    const permitted = getVisibleNavigationGroups(activeRoleId, ctx.enabledModules);
+    const allowedPillars = hasProvider ? ctx.activeWorkspaceDef?.allowedPillars : undefined;
+    const permitted = getVisibleNavigationGroupsForContext(
+      activeRoleId,
+      hasProvider ? ctx.permissions : getPermissionsForRole(activeRoleId),
+      ctx.enabledModules,
+      allowedPillars
+    );
     if (!hasProvider) return permitted;
     const hidden = new Set(
       ctx.uiPrefs.hiddenNavGroups.filter((id) => id !== 'home' && id !== 'system_admin')
@@ -299,7 +348,21 @@ export function OsShellLayout({
         const bi = orderMap.has(b.id) ? orderMap.get(b.id)! : 100 + b.order;
         return ai - bi;
       });
-  }, [activeRoleId, ctx.enabledModules, hasProvider, ctx.uiPrefs.hiddenNavGroups, ctx.uiPrefs.navGroupOrder]);
+  }, [
+    activeRoleId,
+    ctx.enabledModules,
+    ctx.permissions,
+    ctx.activeWorkspaceDef?.allowedPillars,
+    hasProvider,
+    ctx.uiPrefs.hiddenNavGroups,
+    ctx.uiPrefs.navGroupOrder,
+  ]);
+
+  // Gate Quick Create strictly by real authorized permissions (never show blindly for restricted users)
+  const canCreateAny = useMemo(() => {
+    if (!hasProvider) return activeRoleId !== 'restricted';
+    return getAuthorizedQuickCreateActions(ctx.permissions).length > 0;
+  }, [hasProvider, ctx.permissions, activeRoleId]);
 
   // Normalize legacy 'ocr' alias to 'review' for active sub-route resolution
   const normalizedSubTarget = activeSubTarget === 'ocr' ? 'review' : activeSubTarget;
@@ -331,15 +394,10 @@ export function OsShellLayout({
           ? tr('جست‌وجو', 'Search')
           : null;
 
-  const handleInputChange = (val: string) => {
-    onCommandInputChange(val);
+  const handleSearchInputChange = (val: string) => {
+    setSearchInput(val);
     if (onSearchQueryChange) {
-      const nextIntent = detectCommandIntent(val);
-      if (nextIntent === 'search' || nextIntent === 'idle') {
-        onSearchQueryChange(val);
-      } else {
-        onSearchQueryChange('');
-      }
+      onSearchQueryChange(val);
     }
   };
 
@@ -375,16 +433,17 @@ export function OsShellLayout({
     <div
       data-accent={effectiveAccent}
       data-workspace={activePillar}
+      data-role={activeRoleId}
       className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex"
     >
-      {/* Desktop Collapsible Grouped Sidebar (Single Navigation Registry) */}
+      {/* Desktop Collapsible Minimal Vision Sidebar Rail */}
       <aside
         aria-label={tr('ناوبری اصلی', 'Main navigation')}
-        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 z-30 h-screen py-3.5 transition-[width] duration-200 ${
-          railCollapsed ? 'w-[88px]' : 'w-[256px]'
-        } ${isEn ? 'pl-3.5 pr-2' : 'pr-3.5 pl-2'}`}
+        className={`no-print hidden md:flex flex-col justify-between shrink-0 sticky top-0 z-30 h-screen sidebar-rail transition-[width] duration-200 ${
+          railCollapsed ? 'w-[74px]' : 'w-[248px]'
+        }`}
       >
-        <div className="glass-card p-3 flex flex-col justify-between h-full gap-3 overflow-hidden">
+        <div className="px-2.5 py-3.5 flex flex-col justify-between h-full gap-3 overflow-hidden">
           {/* Top: Brand, Collapse Toggle & Business Switcher */}
           <div className="space-y-3 min-h-0 flex-1 flex flex-col">
             <div className="relative shrink-0">
@@ -392,17 +451,17 @@ export function OsShellLayout({
                 <button
                   type="button"
                   onClick={() => businesses.length > 1 && setBizMenuOpen((v) => !v)}
-                  className={`${railCollapsed ? 'justify-center' : 'flex-1 min-w-0'} flex items-center gap-2.5 text-start p-1 rounded-2xl hover:bg-[var(--bg-surface-muted)] transition-colors cursor-pointer`}
+                  className={`${railCollapsed ? 'justify-center' : 'flex-1 min-w-0'} flex items-center gap-2.5 text-start p-1.5 rounded-2xl hover:bg-[var(--bg-surface-muted)]/60 transition-colors cursor-pointer`}
                 >
-                  <div className="w-9 h-9 rounded-2xl bg-[var(--brand-primary)] text-white flex items-center justify-center font-bold text-sm shrink-0">
+                  <div className="w-8 h-8 rounded-xl bg-[var(--brand-primary)] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-sm">
                     {isLtr ? 'B' : 'ب'}
                   </div>
                   {!railCollapsed && (
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-bold leading-tight truncate">
+                      <div className="text-[13px] font-bold leading-tight truncate tracking-tight">
                         {isLtr ? 'Beris' : 'بریس'}
                       </div>
-                      <div className="text-[11px] text-[var(--text-secondary)] truncate">{businessName}</div>
+                      <div className="text-[10.5px] text-[var(--text-secondary)] truncate">{businessName}</div>
                     </div>
                   )}
                 </button>
@@ -421,7 +480,7 @@ export function OsShellLayout({
                       : tr('جمع کردن منو', 'Collapse sidebar')
                   }
                   aria-expanded={!railCollapsed}
-                  className="w-8 h-8 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                  className="w-7 h-7 rounded-lg hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                 >
                   {isEn ? (
                     railCollapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />
@@ -456,6 +515,16 @@ export function OsShellLayout({
                 </div>
               )}
             </div>
+
+            {/* BERIS 3.0 Authorized Responsibility Workspace Switcher */}
+            {hasProvider && (
+              <WorkspaceSwitcher
+                collapsed={railCollapsed}
+                darkMode={darkMode}
+                isEn={isEn}
+                onSelectWorkspace={handleNavClick}
+              />
+            )}
 
             {/* Grouped Navigation from Single Registry */}
             <nav
@@ -574,24 +643,30 @@ export function OsShellLayout({
               })}
             </nav>
 
-            {/* Primary Quick Create Action */}
-            <button
-              type="button"
-              onClick={onOpenQuickAdd}
-              title={railCollapsed ? primaryActionLabel : undefined}
-              className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-4 h-4 shrink-0" />
-              {!railCollapsed && <span className="truncate">{primaryActionLabel}</span>}
-            </button>
+            {/* Permission-Gated Quick Create Action (hidden when user has zero create permissions) */}
+            {canCreateAny && (
+              <button
+                type="button"
+                onClick={onOpenQuickAdd}
+                title={railCollapsed ? primaryActionLabel : undefined}
+                className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                {!railCollapsed && <span className="truncate">{primaryActionLabel}</span>}
+              </button>
+            )}
           </div>
 
-          {/* Bottom: User + Demo-Only Role Switcher + Theme & Collapse */}
+          {/* Bottom: User + Demo-Only Role Preview + Theme & Personalize */}
           <div className="space-y-2.5 pt-3 border-t border-[var(--border-hairline)] shrink-0">
             {!railCollapsed && canSwitchRole && (
               <label className="block space-y-1">
-                <span className="text-[10px] text-[var(--text-secondary)] px-1">
-                  {tr('میز کار نقش فعال', 'Active Role Workspace')}
+                <span className="text-[10px] text-[var(--text-secondary)] px-1 inline-flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: activeRoleSwatch }}
+                  />
+                  <span>{tr('پیش‌نمایش نقش (دمو)', 'Demo Role Preview')}</span>
                 </span>
                 <select
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
@@ -613,12 +688,27 @@ export function OsShellLayout({
                 railCollapsed ? 'flex-col gap-1.5' : 'justify-between gap-2'
               } text-xs`}
             >
-              {!railCollapsed && (
-                <div className="min-w-0">
-                  <div className="font-semibold truncate">{userName}</div>
-                  <div className="text-[11px] text-[var(--text-secondary)] truncate">{shiftLabelFa}</div>
-                </div>
-              )}
+              <div className={`flex items-center gap-2 min-w-0 ${railCollapsed ? 'justify-center' : ''}`}>
+                <IdentityAvatar
+                  name={userName}
+                  userId={hasProvider ? ctx.activeUser?.id : userName}
+                  roleId={activeRoleId}
+                  colorBy={hasProvider && ctx.uiPrefs.accentTheme === 'role' ? 'role' : 'person'}
+                  size="sm"
+                  darkMode={darkMode}
+                />
+                {!railCollapsed && (
+                  <div className="min-w-0">
+                    <div className="font-semibold truncate">{userName}</div>
+                    <div
+                      className="text-[11px] truncate font-medium"
+                      style={{ color: activeRoleSwatch }}
+                    >
+                      {ROLE_WORKSPACES[activeRoleId]?.titleFa ?? shiftLabelFa}
+                    </div>
+                  </div>
+                )}
+              </div>
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
@@ -645,264 +735,290 @@ export function OsShellLayout({
 
       {/* Main Content Column */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Global Top Bar (Frosted glass surface with soft feathered blur edge below) */}
-        <header className="no-print sticky top-0 z-40 px-3 sm:px-6 pt-2.5 pb-2 header-frosted">
-          <div className="max-w-5xl mx-auto space-y-1.5">
-            <div className="glass-pill rounded-full h-[52px] px-2 sm:px-2.5 flex items-center gap-1.5 sm:gap-2">
-              {/* Mobile Navigation Drawer Trigger */}
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(true)}
-                aria-label={tr('باز کردن منوی ناوبری', 'Open navigation menu')}
-                className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
-              >
-                <Menu className="w-4 h-4" />
-              </button>
-
-              {/* Mobile Back Button */}
-              {canGoBack && onGoBack && (
+        {/* Global Top Bar — Collision-Free Fluid Flex -> Centered 3-Zone Grid on XL+ */}
+        <header className="no-print sticky top-0 z-40 px-3 sm:px-5 lg:px-7 xl:px-8 pt-2.5 pb-2 header-frosted">
+          <div className="w-full max-w-[1760px] mx-auto space-y-1.5">
+            <div className="flex items-center gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(340px,540px)_minmax(0,1fr)] xl:items-center xl:gap-3 min-w-0">
+              {/* RIGHT (RTL start): Suggested Quick Actions Cluster */}
+              <div className="flex items-center gap-1.5 shrink-0 xl:justify-self-start">
+                {/* Mobile Navigation Drawer Trigger */}
                 <button
                   type="button"
-                  onClick={onGoBack}
-                  aria-label={tr('برگشت به صفحه قبل', 'Go back')}
-                  className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
+                  onClick={() => setMobileDrawerOpen(true)}
+                  aria-label={tr('باز کردن منوی ناوبری', 'Open navigation menu')}
+                  className="md:hidden w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
                 >
-                  {isEn ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+                  <Menu className="w-4 h-4" />
                 </button>
-              )}
 
-              {/* Quick OCR Camera */}
-              <button
-                type="button"
-                onClick={onTriggerScanCamera}
-                aria-label={tr('اسکن فوری با دوربین', 'Quick camera scan')}
-                className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] hover:bg-[var(--brand-primary)] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-              >
-                <Camera className="w-4 h-4" />
-              </button>
-
-              {/* Voice trigger */}
-              <button
-                type="button"
-                onClick={onToggleVoice}
-                aria-label={
-                  isRecordingVoice
-                    ? tr('توقف ضبط صدا', 'Stop recording')
-                    : tr('دستور صوتی', 'Voice command')
-                }
-                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer transition-colors ${
-                  isRecordingVoice
-                    ? 'bg-[var(--status-danger)] text-white'
-                    : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-primary)]'
-                }`}
-              >
-                {isRecordingVoice ? <Square className="w-3.5 h-3.5" /> : <Mic className="w-4 h-4" />}
-              </button>
-
-              {/* Natural-language Search / Intent Input */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!commandInput.trim()) return;
-                  if (intent === 'search') {
-                    onSearchQueryChange?.(commandInput.trim());
-                  } else {
-                    onSubmitCommand(commandInput);
-                  }
-                }}
-                className="flex-1 min-w-0 flex items-center gap-1.5"
-              >
-                <input
-                  type="text"
-                  value={commandInput}
-                  onChange={(e) => handleInputChange(e.target.value)}
-                  placeholder={tr(
-                    'جست‌وجو در داده‌ها، ثبت فروش یا قانون دسترسی…',
-                    'Search data, draft a sale, or set a policy rule…'
-                  )}
-                  className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm px-1.5 focus:outline-none placeholder:text-[var(--text-secondary)]/80"
-                />
-                {intentLabel && (
-                  <span
-                    className={`hidden sm:inline-flex items-center gap-1 text-[10px] font-semibold whitespace-nowrap shrink-0 px-2 py-0.5 rounded-full ${
-                      intent === 'policy'
-                        ? 'bg-[var(--brand-gold-soft)] text-[var(--brand-gold)]'
-                        : intent === 'transaction'
-                          ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
-                          : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]'
-                    }`}
-                  >
-                    {intent === 'search' ? <Search className="w-3 h-3" /> : <Sparkles className="w-3 h-3" />}
-                    <span>{intentLabel}</span>
-                  </span>
-                )}
-                {commandInput.trim() && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleInputChange('')}
-                      aria-label={tr('پاک کردن عبارت', 'Clear input')}
-                      className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)]"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                    {intent !== 'search' && (
-                      <button
-                        type="submit"
-                        disabled={commandBusy}
-                        aria-label={tr('ارسال دستور', 'Submit command')}
-                        className="w-8 h-8 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50"
-                      >
-                        <Send className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </>
-                )}
-              </form>
-
-              {/* Unboxed Live Shift & Connection Metadata (desktop) */}
-              <div className="hidden lg:flex items-center gap-2 text-[11px] text-[var(--text-secondary)] px-2 border-s border-[var(--border-hairline)] whitespace-nowrap shrink-0 tabular-nums">
-                <span className="inline-flex items-center gap-1">
-                  <Clock className={`w-3.5 h-3.5 ${isInShift ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}`} />
-                  <span>{shiftLabelFa}</span>
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1">
-                  {isOffline ? (
-                    <>
-                      <WifiOff className="w-3.5 h-3.5 text-[var(--status-warning)]" />
-                      <span>
-                        {tr('آفلاین', 'Offline')}
-                        {pendingQueueCount > 0 ? ` (${fmtNum(pendingQueueCount)})` : ''}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Wifi className="w-3.5 h-3.5 text-[var(--status-success)]" />
-                      <span>{tr('آنلاین', 'Online')}</span>
-                    </>
-                  )}
-                </span>
-              </div>
-
-              {/* Help / Shortcuts Popover (desktop) */}
-              <div className="relative hidden lg:block">
-                <button
-                  type="button"
-                  onClick={() => setHelpOpen((v) => !v)}
-                  aria-label={tr('راهنما و کلیدهای میانبر', 'Help & keyboard shortcuts')}
-                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)]"
-                >
-                  <HelpCircle className="w-4 h-4" />
-                </button>
-                {helpOpen && (
-                  <div className="absolute end-0 mt-2 w-64 rounded-2xl frosted-surface border border-[var(--border-hairline)] shadow-2xl p-4 text-xs space-y-2 z-50">
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-[var(--text-primary)]">
-                        {tr('کلیدهای میانبر', 'Keyboard Shortcuts')}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setHelpOpen(false)}
-                        aria-label={tr('بستن راهنما', 'Close help')}
-                        className="text-[var(--text-secondary)] cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    <div className="space-y-1.5 text-[var(--text-secondary)] tabular-nums">
-                      <div className="flex justify-between">
-                        <span>{tr('نوار فرمان', 'Command Palette')}</span>
-                        <span className="font-semibold text-[var(--text-primary)]">Ctrl + K</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>{tr('ایجاد سریع', 'Quick Create')}</span>
-                        <span className="font-semibold text-[var(--text-primary)]">Ctrl + N</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span>{tr('بستن پنل‌ها', 'Close overlays')}</span>
-                        <span className="font-semibold text-[var(--text-primary)]">Esc</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Independent Notifications / SLA Bell */}
-              {onOpenNotifications && (
-                <button
-                  type="button"
-                  onClick={onOpenNotifications}
-                  aria-label={tr('اعلان‌ها و هشدارها', 'Notifications and alerts')}
-                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] relative"
-                >
-                  <Bell className="w-4 h-4" />
-                  {notificationCount > 0 && (
-                    <span className="absolute -top-0.5 -end-0.5 min-w-[16px] h-4 px-1 rounded-full bg-[var(--status-warning)] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                      {fmtNum(Math.min(notificationCount, 99))}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {/* Contextual AI Side Panel Trigger */}
-              {onOpenContextualAi && (
-                <button
-                  type="button"
-                  onClick={onOpenContextualAi}
-                  aria-label={tr('همکار هوشمند زمینه‌ای', 'Contextual AI panel')}
-                  className="w-9 h-9 rounded-full bg-[var(--brand-primary-soft)]/80 hover:bg-[var(--brand-primary)] text-[var(--brand-primary)] hover:text-white flex items-center justify-center shrink-0 cursor-pointer transition-colors"
-                >
-                  <Sparkles className="w-4 h-4" />
-                </button>
-              )}
-
-              {/* Compact Command Palette Trigger (desktop) */}
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                aria-label={tr('جست‌وجوی سریع', 'Quick search')}
-                className="hidden sm:flex w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)]"
-              >
-                <Command className="w-4 h-4" />
-              </button>
-
-              {/* Mobile Profile & Context Sheet Trigger */}
-              <button
-                type="button"
-                onClick={() => setMobileProfileOpen(true)}
-                aria-label={tr('پروفایل، نقش و تنظیمات سریع', 'Profile, role & quick settings')}
-                className="md:hidden w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
-              >
-                <User className="w-4 h-4" />
-              </button>
-
-              {/* Mobile Quick Add */}
-              <button
-                type="button"
-                onClick={onOpenQuickAdd}
-                aria-label={primaryActionLabel}
-                className="md:hidden w-9 h-9 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Quiet desktop context bar: back button + active breadcrumb + real warehouse selector + AI Authority Contract */}
-            <div className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]">
-              <div className="flex items-center gap-2 min-w-0 truncate">
+                {/* Back Button (mobile + desktop) */}
                 {canGoBack && onGoBack && (
                   <button
                     type="button"
                     onClick={onGoBack}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] font-medium shrink-0 cursor-pointer transition-colors"
+                    aria-label={tr('برگشت', 'Back')}
+                    className="h-10 px-2.5 xl:px-3.5 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center gap-1.5 shrink-0 cursor-pointer text-xs font-semibold text-[var(--text-primary)] transition-colors"
                   >
-                    {isEn ? <ArrowLeft className="w-3 h-3" /> : <ArrowRight className="w-3 h-3" />}
-                    <span>{tr('برگشت', 'Back')}</span>
+                    {isEn ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+                    <span className="hidden xl:inline">{tr('برگشت', 'Back')}</span>
                   </button>
                 )}
-                <span className="font-semibold text-[var(--text-primary)] truncate">
-                  {pillarTitle && pillarTitle !== pageTitle ? `${pillarTitle} / ${pageTitle}` : pageTitle}
+
+                {/* Desktop Quick Create Pill (strictly permission-gated; hidden for restricted users) */}
+                {canCreateAny && (
+                  <button
+                    type="button"
+                    onClick={onOpenQuickAdd}
+                    aria-label={primaryActionLabel}
+                    className="hidden md:inline-flex h-10 px-3 xl:px-3.5 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white shadow-md items-center gap-1.5 text-xs font-semibold shrink-0 cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4 shrink-0" />
+                    <span className="hidden xl:inline">{primaryActionLabel}</span>
+                  </button>
+                )}
+
+                {/* Simple / Pro Experience Mode Toggle (shown from XL+ so medium/narrow headers never crowd) */}
+                <button
+                  type="button"
+                  onClick={handleToggleUiMode}
+                  aria-label={
+                    activeUiMode === 'simple'
+                      ? tr('تغییر به نمای حرفه‌ای', 'Switch to Pro view')
+                      : tr('تغییر به نمای ساده', 'Switch to Simple view')
+                  }
+                  title={
+                    activeUiMode === 'simple'
+                      ? tr('حالت ساده فعال است — کلیک برای حرفه‌ای', 'Simple mode active — click for Pro')
+                      : tr('حالت حرفه‌ای فعال است — کلیک برای ساده', 'Pro mode active — click for Simple')
+                  }
+                  className="hidden xl:inline-flex h-10 px-2 rounded-full glass-pill items-center gap-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--brand-primary)]/40 transition-colors"
+                >
+                  <span
+                    className={`px-2 py-1 rounded-full transition-colors ${
+                      activeUiMode === 'simple'
+                        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {tr('ساده', 'Simple')}
+                  </span>
+                  <span
+                    className={`px-2 py-1 rounded-full transition-colors ${
+                      activeUiMode === 'pro'
+                        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]'
+                        : 'text-[var(--text-secondary)]'
+                    }`}
+                  >
+                    {tr('حرفه‌ای', 'Pro')}
+                  </span>
+                </button>
+              </div>
+
+              {/* CENTER: Dedicated Standalone Global Search Console (decoupled from bottom AI console) */}
+              <div className="flex-1 min-w-0 w-full max-w-[540px] mx-auto">
+                <div className="glass-pill rounded-full h-[46px] sm:h-[48px] px-3 sm:px-4 flex items-center w-full">
+                  <GlobalSearchBar
+                    value={searchInput}
+                    onChange={handleSearchInputChange}
+                    onSearchQueryChange={onSearchQueryChange}
+                    onOpenResult={(item) => {
+                      if (onOpenSearchResult) {
+                        onOpenSearchResult(item);
+                      } else {
+                        handleNavClick(item.pillar, item.subTarget);
+                      }
+                    }}
+                    authToken={authToken}
+                    businessId={activeBusinessId}
+                    userId={hasProvider ? ctx.activeUser?.id : userName}
+                    isEn={isEn}
+                  />
+                </div>
+              </div>
+
+              {/* LEFT (RTL end): Upgraded Status & Utility Controls Cluster */}
+              <div className="flex items-center gap-1.5 shrink-0 xl:justify-self-end">
+                {/* Desktop Upgraded Utility Glass Pill */}
+                <div className="hidden md:flex items-center gap-0.5 glass-pill rounded-full h-10 px-1.5">
+                  {/* Live Shift & Connection Indicator */}
+                  <div
+                    title={
+                      isOffline
+                        ? tr('آفلاین — در صف همگام‌سازی', 'Offline — queued for sync')
+                        : `${shiftLabelFa} · ${tr('متصل و آنلاین', 'Connected online')}`
+                    }
+                    className="hidden lg:inline-flex items-center gap-1.5 px-2.5 h-7 rounded-full text-[11px] font-medium text-[var(--text-secondary)] tabular-nums whitespace-nowrap"
+                  >
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        isOffline
+                          ? 'bg-[var(--status-warning)] animate-pulse'
+                          : isInShift
+                            ? 'bg-[var(--status-success)]'
+                            : 'bg-[var(--status-warning)]'
+                      }`}
+                    />
+                    <span className="hidden 2xl:inline text-[var(--text-primary)]">
+                      {shiftLabelFa}
+                    </span>
+                    {isOffline ? (
+                      <WifiOff className="w-3.5 h-3.5 text-[var(--status-warning)]" />
+                    ) : (
+                      <Wifi className="w-3.5 h-3.5 text-[var(--status-success)]" />
+                    )}
+                    {isOffline && pendingQueueCount > 0 && (
+                      <span className="text-[10px] font-bold text-[var(--status-warning)]">
+                        {fmtNum(pendingQueueCount)}
+                      </span>
+                    )}
+                  </div>
+
+                  <span
+                    aria-hidden="true"
+                    className="hidden lg:block w-px h-4 bg-[var(--border-hairline)] mx-0.5"
+                  />
+
+                  {/* Command Palette Trigger */}
+                  <button
+                    type="button"
+                    onClick={onOpenCommandPalette}
+                    aria-label={tr('پالت فرمان سریع', 'Command palette')}
+                    title={tr('پالت فرمان سریع (Ctrl+K)', 'Command palette (Ctrl+K)')}
+                    className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                  >
+                    <Command className="w-4 h-4" />
+                  </button>
+
+                  {/* Language Switch (FA/EN) */}
+                  {onToggleLanguage && (
+                    <button
+                      type="button"
+                      onClick={onToggleLanguage}
+                      aria-label={tr('تغییر زبان رابط کاربری', 'Toggle interface language')}
+                      title={isEn ? 'فارسی' : 'English'}
+                      className="h-8 px-2 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center gap-1 shrink-0 cursor-pointer text-[10.5px] font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <Languages className="w-3.5 h-3.5" />
+                      <span className="hidden xl:inline">{isEn ? 'FA' : 'EN'}</span>
+                    </button>
+                  )}
+
+                  {/* Quick Theme / Personalization Button */}
+                  <button
+                    type="button"
+                    onClick={() => setPersonalizeOpen(true)}
+                    aria-label={tr('تنظیم ظاهر و رنگ‌بندی', 'Theme & appearance')}
+                    title={tr('تنظیم ظاهر و رنگ‌بندی', 'Theme & appearance')}
+                    className="w-8 h-8 rounded-full hover:bg-[var(--brand-primary-soft)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--brand-primary)] transition-colors"
+                  >
+                    <Palette className="w-4 h-4" />
+                  </button>
+
+                  {/* Help & Shortcuts Popover */}
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setHelpOpen((v) => !v)}
+                      aria-label={tr('راهنما و کلیدهای میانبر', 'Help & keyboard shortcuts')}
+                      title={tr('راهنما و کلیدهای میانبر', 'Help & keyboard shortcuts')}
+                      className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] transition-colors"
+                    >
+                      <HelpCircle className="w-4 h-4" />
+                    </button>
+                    {helpOpen && (
+                      <div className="absolute end-0 mt-2.5 w-72 rounded-2xl frosted-surface border border-[var(--border-hairline)] shadow-2xl p-4 text-xs space-y-2.5 z-50">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[var(--text-primary)]">
+                            {tr('کلیدهای میانبر', 'Keyboard Shortcuts')}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setHelpOpen(false)}
+                            aria-label={tr('بستن راهنما', 'Close help')}
+                            className="text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <div className="space-y-1.5 text-[var(--text-secondary)] tabular-nums">
+                          <div className="flex justify-between">
+                            <span>{tr('جست‌وجوی سراسری بالا', 'Top Global Search')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">/</kbd>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{tr('کنسول فرمان هوشمند پایین', 'Bottom AI Console')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Ctrl + J</kbd>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{tr('پالت فرمان سریع', 'Command Palette')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Ctrl + K</kbd>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{tr('ایجاد سریع', 'Quick Create')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Ctrl + N</kbd>
+                          </div>
+                          <div className="flex justify-between">
+                            <span>{tr('بستن پنل‌ها', 'Close overlays')}</span>
+                            <kbd className="font-semibold text-[var(--text-primary)] px-1.5 py-0.5 rounded bg-[var(--bg-surface-muted)]">Esc</kbd>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Independent Notifications / SLA Bell */}
+                {onOpenNotifications && (
+                  <button
+                    type="button"
+                    onClick={onOpenNotifications}
+                    aria-label={tr('اعلان‌ها و هشدارها', 'Notifications and alerts')}
+                    className="w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-secondary)] hover:text-[var(--text-primary)] relative transition-colors"
+                  >
+                    <Bell className="w-4 h-4" />
+                    {notificationCount > 0 && (
+                      <span className="absolute -top-0.5 -end-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[var(--status-warning)] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm">
+                        {fmtNum(Math.min(notificationCount, 99))}
+                      </span>
+                    )}
+                  </button>
+                )}
+
+                {/* Mobile Profile & Context Sheet Trigger */}
+                <button
+                  type="button"
+                  onClick={() => setMobileProfileOpen(true)}
+                  aria-label={tr('پروفایل، نقش و تنظیمات سریع', 'Profile, role & quick settings')}
+                  className="md:hidden w-10 h-10 rounded-full glass-pill hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer text-[var(--text-primary)]"
+                >
+                  <User className="w-4 h-4" />
+                </button>
+
+                {/* Mobile Quick Add (permission-gated) */}
+                {canCreateAny && (
+                  <button
+                    type="button"
+                    onClick={onOpenQuickAdd}
+                    aria-label={primaryActionLabel}
+                    className="md:hidden w-10 h-10 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center shrink-0 cursor-pointer shadow-md"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Quiet desktop context bar: active breadcrumb + warehouse selector + AI Authority Contract */}
+            <div className="hidden md:flex items-center justify-between gap-4 px-2 text-[10.5px] text-[var(--text-secondary)]">
+              <div className="flex items-center gap-2 min-w-0 truncate">
+                <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--text-primary)] truncate">
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: activeRoleSwatch }}
+                  />
+                  <span className="truncate">
+                    {pillarTitle && pillarTitle !== pageTitle ? `${pillarTitle} / ${pageTitle}` : pageTitle}
+                  </span>
                 </span>
                 {hasProvider && ctx.warehouses.length > 1 && (
                   <>
@@ -940,10 +1056,34 @@ export function OsShellLayout({
           />
         </header>
 
-        {/* Scrollable Workspace Content */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 pt-3 sm:pt-4 max-w-5xl w-full mx-auto min-w-0 pb-[calc(6.25rem+env(safe-area-inset-bottom))] md:pb-12">
+        {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1760px] w-full mx-auto min-w-0 pb-6 md:pb-8">
           {children}
         </main>
+
+        {/* Always-Centered Floating Bottom AI Command Console inside the main content column */}
+        <AiDock
+          workspaceContextLabel={
+            hasProvider && ctx.activeWorkspaceDef
+              ? isEn
+                ? ctx.activeWorkspaceDef.labelEn
+                : ctx.activeWorkspaceDef.labelFa
+              : ROLE_WORKSPACES[activeRoleId]?.titleFa
+          }
+          commandInput={commandInput}
+          onCommandInputChange={onCommandInputChange}
+          onSubmitCommand={onSubmitCommand}
+          commandBusy={commandBusy}
+          intent={intent}
+          intentLabel={intentLabel}
+          isRecordingVoice={isRecordingVoice}
+          onToggleVoice={onToggleVoice}
+          onTriggerScanCamera={onTriggerScanCamera}
+          onTriggerUploadFile={onTriggerUploadFile}
+          onOpenContextualAi={onOpenContextualAi}
+          onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
+          isEn={isEn}
+        />
       </div>
 
       {/* Role-Adaptive Mobile Floating Glass Tab Bar */}

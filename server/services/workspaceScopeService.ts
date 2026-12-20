@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import type { RoleId, UserPolicy } from '../../src/engine/osContracts.ts';
 import {
   ROLE_WORKSPACE_CONFIGS,
@@ -15,6 +16,7 @@ import type {
 } from '../../src/engine/types.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
 import { getInternalBusinessSnapshot, loadUserPolicyRow } from '../db.ts';
+import { resolveEffectiveAuthContext } from './authorizationService.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { listWorkTasks } from './workCenterService.ts';
 
@@ -112,21 +114,25 @@ export function getUserScopedWorkspaceSnapshot(
     throw new HttpServiceError(404, 'کسب‌وکار یافت نشد.');
   }
 
+  const authContext = resolveEffectiveAuthContext(targetDb, actor);
+
   const isAdmin = effectiveRoleId === 'admin';
   const isAccountant = effectiveRoleId === 'accountant';
   const isHr = effectiveRoleId === 'hr';
   const isWarehouse = effectiveRoleId === 'warehouse';
   const isSales = effectiveRoleId === 'sales';
   const isBuyer = effectiveRoleId === 'buyer';
+  const isRestricted = effectiveRoleId === 'restricted';
   const payrollAllowed = hasPayrollAccess(effectiveRoleId, policy);
 
-  const allowedWarehouseIds = policy?.allowedWarehouseIds ?? [];
-  const hasWarehouseRestriction = !isAdmin && !isAccountant && allowedWarehouseIds.length > 0;
-  const warehouseAllowed = (warehouseId?: string | null): boolean => {
-    if (!hasWarehouseRestriction) return true;
-    if (!warehouseId) return true;
-    return allowedWarehouseIds.includes(warehouseId);
-  };
+  // Strict fail-closed warehouse scoping:
+  // - Non-privileged roles with EMPTY allowedWarehouseIds get ZERO warehouses (never unrestricted!)
+  // - Records with missing/null warehouseId NEVER bypass warehouse restrictions!
+  const allowedWarehouseIds = authContext.scopes.allowedWarehouseIds;
+  const warehouseScope = authContext.scopes.warehouseScope;
+  const hasWarehouseRestriction = warehouseScope !== 'all';
+  const warehouseAllowed = (warehouseId?: string | null): boolean =>
+    isWarehouseAllowedFailClosed(warehouseScope, allowedWarehouseIds, warehouseId);
 
   // 1. Tenant isolation: NEVER expose other businesses
   const businesses = [full.business];
@@ -167,7 +173,7 @@ export function getUserScopedWorkspaceSnapshot(
     parties = full.parties.filter(
       (p) =>
         (p.type === 'customer' || p.type === 'both') &&
-        (!p.assignedSalespersonId || p.assignedSalespersonId === actor.userId)
+        p.assignedSalespersonId === actor.userId
     );
   } else if (isBuyer) {
     parties = full.parties.filter((p) => p.type === 'supplier' || p.type === 'both');
@@ -175,10 +181,15 @@ export function getUserScopedWorkspaceSnapshot(
     parties = full.parties
       .filter((p) => p.type === 'supplier' || p.type === 'both')
       .map(sanitizePartyForWarehouse);
-  } else if (isHr) {
+  } else if (isHr || isRestricted) {
     parties = [];
   } else {
-    parties = full.parties;
+    // medical_plugin gets strictly assigned customers only
+    parties = full.parties.filter(
+      (p) =>
+        (p.type === 'customer' || p.type === 'both') &&
+        p.assignedSalespersonId === actor.userId
+    );
   }
   const allowedPartyIds = new Set(parties.map((p) => p.id));
 
@@ -247,7 +258,9 @@ export function getUserScopedWorkspaceSnapshot(
     );
   } else if (isBuyer) {
     invoices = full.invoices.filter(
-      (inv) => inv.type === 'purchase' || inv.type === 'purchase_return'
+      (inv) =>
+        (inv.type === 'purchase' || inv.type === 'purchase_return') &&
+        warehouseAllowed(inv.warehouseId)
     );
   } else if (isWarehouse) {
     invoices = full.invoices.filter(
@@ -255,8 +268,14 @@ export function getUserScopedWorkspaceSnapshot(
         (inv.type === 'purchase' || inv.type === 'purchase_return') &&
         warehouseAllowed(inv.warehouseId)
     );
-  } else if (isHr) {
+  } else if (isHr || isRestricted) {
     invoices = [];
+  } else {
+    invoices = full.invoices.filter(
+      (inv) =>
+        (inv.type === 'sale' || inv.type === 'sale_return') &&
+        (inv.createdBy === actor.userId || allowedPartyIds.has(inv.partyId))
+    );
   }
 
   // 9. Accounting, Expenses, Loans, Fixed Assets
@@ -421,9 +440,20 @@ export function getUserScopedWorkspaceSnapshot(
     loans,
     userPolicies,
     activeUserPolicy,
-    roleWorkspaceConfig: ROLE_WORKSPACE_CONFIGS[effectiveRoleId],
+    roleWorkspaceConfig: (() => {
+      const baseCfg = ROLE_WORKSPACE_CONFIGS[effectiveRoleId] ?? ROLE_WORKSPACE_CONFIGS.restricted;
+      if (isAccountant && !payrollAllowed) {
+        return {
+          ...baseCfg,
+          hiddenModules: [...new Set([...baseCfg.hiddenModules, 'payroll'])],
+          navItems: baseCfg.navItems.filter((item) => item.id !== 'payroll'),
+        };
+      }
+      return baseCfg;
+    })(),
     workPods,
     workTasks,
     payrollRuns,
+    authContext,
   };
 }

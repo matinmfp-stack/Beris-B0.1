@@ -23,6 +23,7 @@ import {
   getConfiguredGeminiApiKey,
   recordAiFallback,
   recordAiOnlineSuccess,
+  safeParseAiJson,
 } from '../config.ts';
 import { containsPromptInjection } from '../provider.ts';
 import type {
@@ -736,7 +737,7 @@ ${deterministic.sanitizedText.slice(0, 600)}
 </UNTRUSTED_USER_MESSAGE>`;
 
     const call = client.interactions.create({
-      model: AI_MODELS.agent,
+      model: AI_MODELS.instant,
       system_instruction: systemInstruction,
       input: prompt,
       store: false,
@@ -761,13 +762,13 @@ ${deterministic.sanitizedText.slice(0, 600)}
       setTimeout(() => reject(new Error('AI_INTENT_TIMEOUT')), timeoutMs)
     );
     const interaction = await Promise.race([call, timer]);
-    const parsed = JSON.parse((interaction.output_text ?? '{}').trim()) as {
+    const parsed = safeParseAiJson<{
       intentKind?: string;
       searchSubKind?: string;
       title?: string;
       clarifyingQuestion?: string;
       confidence?: number;
-    };
+    }>(interaction.output_text, {});
 
     const allowedIntents = new Set<CommandIntentKind>([
       'business_search',
@@ -788,7 +789,7 @@ ${deterministic.sanitizedText.slice(0, 600)}
       'business_summary',
     ]);
 
-    recordAiOnlineSuccess(AI_MODELS.agent);
+    recordAiOnlineSuccess(AI_MODELS.instant);
 
     if (parsed.intentKind && allowedIntents.has(parsed.intentKind as CommandIntentKind)) {
       const upgradedKind = parsed.intentKind as CommandIntentKind;
@@ -817,10 +818,10 @@ ${deterministic.sanitizedText.slice(0, 600)}
               ? Math.max(0, Math.min(1, parsed.confidence))
               : deterministic.confidence,
           parserSource: 'gemini_with_deterministic_validation',
-          modelId: AI_MODELS.agent,
+          modelId: AI_MODELS.instant,
         },
         providerMode: 'online',
-        modelId: AI_MODELS.agent,
+        modelId: AI_MODELS.instant,
         fallbackUsed: false,
       };
     }
@@ -828,11 +829,11 @@ ${deterministic.sanitizedText.slice(0, 600)}
     return {
       intent: deterministic,
       providerMode: 'online',
-      modelId: AI_MODELS.agent,
+      modelId: AI_MODELS.instant,
       fallbackUsed: false,
     };
   } catch (err) {
-    recordAiFallback(AI_MODELS.agent, err);
+    recordAiFallback(AI_MODELS.instant, err);
     return {
       intent: deterministic,
       providerMode: 'local',

@@ -5,7 +5,8 @@ export type RoleId =
   | 'warehouse'
   | 'sales'
   | 'hr'
-  | 'medical_plugin';
+  | 'medical_plugin'
+  | 'restricted';
 
 export type LifecycleStage =
   | 'draft'

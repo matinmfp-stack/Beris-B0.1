@@ -1,0 +1,930 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  Building2,
+  CheckCircle2,
+  FileText,
+  Landmark,
+  LifeBuoy,
+  PackageCheck,
+  RefreshCw,
+  RotateCcw,
+  Scale,
+  ShieldCheck,
+  ShoppingCart,
+  Truck,
+  Wallet,
+} from 'lucide-react';
+import { formatToman } from '../../engine/money.ts';
+import { toPersianDigits } from '../../engine/persian.ts';
+import { useI18n } from '../../i18n/index.tsx';
+import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
+import type { WorkspaceSnapshot } from '../../types/workspace.ts';
+import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.tsx';
+import { SalesLogisticsTab, type SalesLogisticsOverview } from './SalesLogisticsTab.tsx';
+import { SupportReturnsTab, type SupportOverview } from './SupportReturnsTab.tsx';
+import { TreasuryReconcileTab, type TreasuryOverview } from './TreasuryReconcileTab.tsx';
+
+type EnterpriseTab =
+  | 'sales'
+  | 'procurement'
+  | 'settlements'
+  | 'treasury'
+  | 'support'
+  | 'documents'
+  | 'organization';
+
+interface ProcurementOverview {
+  requisitions: Array<{
+    id: string;
+    number: string;
+    requestedByName: string;
+    status: string;
+    estimatedTotalRial: number;
+    lines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }>;
+    convertedPoId: string | null;
+    createdAtIso: string;
+  }>;
+  orders: Array<{
+    id: string;
+    number: string;
+    supplierId: string;
+    supplierName: string;
+    warehouseId: string;
+    status: string;
+    totalAmountRial: number;
+    lines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }>;
+    createdAtIso: string;
+  }>;
+  grns: Array<{
+    id: string;
+    number: string;
+    poId: string | null;
+    supplierName: string;
+    status: string;
+    totalReceivedValueRial: number;
+    receivedDateIso: string;
+  }>;
+  inspections: Array<{
+    id: string;
+    productName: string;
+    quarantinedQty: number;
+    acceptedQty: number;
+    damagedQty: number;
+    status: string;
+  }>;
+  matches: Array<{
+    id: string;
+    status: string;
+    summary: { poNumber?: string; grnNumber?: string; invoiceNumber?: string; discrepancyCount?: number };
+    discrepancies: Array<{ detailFa: string }>;
+  }>;
+  permissions: { canApprove: boolean; canReceive: boolean; canMatch: boolean };
+}
+
+interface SettlementOverview {
+  payments: Array<{
+    id: string;
+    direction: string;
+    partyName: string;
+    dateIso: string;
+    method: string;
+    totalAmountRial: number;
+    allocatedAmountRial: number;
+    unallocatedAmountRial: number;
+    status: string;
+    notes: string;
+  }>;
+  openInvoices: Array<{
+    invoiceId: string;
+    number: string;
+    type: string;
+    partyId: string;
+    partyName: string;
+    grandTotalRial: number;
+    outstandingRial: number;
+  }>;
+  canReverse: boolean;
+}
+
+interface OrgOverview {
+  departments: Array<{ id: string; name: string; code: string; active: boolean }>;
+  positions: Array<{
+    id: string;
+    title: string;
+    code: string;
+    permissionRole: string;
+    approvalLimitRial: number;
+    active: boolean;
+  }>;
+  assignments: Array<{
+    id: string;
+    userId: string;
+    userName: string;
+    positionTitle: string;
+    permissionRole: string;
+    isPrimary: boolean;
+    active: boolean;
+    effectiveFromIso: string;
+  }>;
+  delegations: Array<{
+    id: string;
+    fromUserName: string;
+    toUserName: string;
+    scopeRole: string;
+    endsAtIso: string;
+    active: boolean;
+  }>;
+  canManage: boolean;
+  isOwner: boolean;
+}
+
+interface EnterpriseOpsViewProps {
+  workspace: WorkspaceSnapshot;
+  authToken: string | null;
+  onRefreshWorkspace?: () => Promise<void>;
+  onToast?: (msg: string) => void;
+  initialTab?: EnterpriseTab;
+}
+
+export function EnterpriseOpsView({
+  workspace,
+  authToken,
+  onRefreshWorkspace,
+  onToast,
+  initialTab = 'procurement',
+}: EnterpriseOpsViewProps) {
+  const { lang, t } = useI18n();
+  const isEn = lang === 'en';
+  const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
+
+  const [tab, setTab] = useState<EnterpriseTab>(initialTab);
+  const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  const [salesData, setSalesData] = useState<SalesLogisticsOverview | null>(null);
+  const [procurement, setProcurement] = useState<ProcurementOverview | null>(null);
+  const [settlements, setSettlements] = useState<SettlementOverview | null>(null);
+  const [treasury, setTreasury] = useState<TreasuryOverview | null>(null);
+  const [support, setSupport] = useState<SupportOverview | null>(null);
+  const [docsData, setDocsData] = useState<DocumentsOverview | null>(null);
+  const [org, setOrg] = useState<OrgOverview | null>(null);
+
+  // Quick PR form state
+  const [prProductId, setPrProductId] = useState('');
+  const [prQty, setPrQty] = useState('1');
+  const [prPriceRial, setPrPriceRial] = useState('');
+
+  // Quick Mixed Settlement form state
+  const [stDirection, setStDirection] = useState<'receive' | 'pay'>('receive');
+  const [stPartyId, setStPartyId] = useState('');
+  const [stCashRial, setStCashRial] = useState('');
+  const [stBankRial, setStBankRial] = useState('');
+  const [stInvoiceId, setStInvoiceId] = useState('');
+
+  // Quick Dept / Position / Assignment state
+  const [deptName, setDeptName] = useState('');
+  const [deptCode, setDeptCode] = useState('');
+  const [posTitle, setPosTitle] = useState('');
+  const [posCode, setPosCode] = useState('');
+  const [posRole, setPosRole] = useState('buyer');
+  const [assignUserId, setAssignUserId] = useState('');
+  const [assignPosId, setAssignPosId] = useState('');
+
+  const loadTabData = useCallback(
+    async (target: EnterpriseTab) => {
+      setLoading(true);
+      setErrorMsg(null);
+      try {
+        if (target === 'sales') {
+          const data = await fetchApiJson<SalesLogisticsOverview>({
+            url: '/api/enterprise/sales-logistics',
+            token: authToken,
+          });
+          setSalesData(data);
+        } else if (target === 'procurement') {
+          const data = await fetchApiJson<ProcurementOverview>({
+            url: '/api/enterprise/procurement',
+            token: authToken,
+          });
+          setProcurement(data);
+        } else if (target === 'settlements') {
+          const data = await fetchApiJson<SettlementOverview>({
+            url: '/api/enterprise/settlements',
+            token: authToken,
+          });
+          setSettlements(data);
+        } else if (target === 'treasury') {
+          const data = await fetchApiJson<TreasuryOverview>({
+            url: '/api/enterprise/treasury',
+            token: authToken,
+          });
+          setTreasury(data);
+        } else if (target === 'support') {
+          const data = await fetchApiJson<SupportOverview>({
+            url: '/api/enterprise/support',
+            token: authToken,
+          });
+          setSupport(data);
+        } else if (target === 'documents') {
+          const data = await fetchApiJson<DocumentsOverview>({
+            url: '/api/enterprise/documents',
+            token: authToken,
+          });
+          setDocsData(data);
+        } else {
+          const data = await fetchApiJson<OrgOverview>({
+            url: '/api/enterprise/org',
+            token: authToken,
+          });
+          setOrg(data);
+        }
+      } catch (err) {
+        setErrorMsg(err instanceof Error ? err.message : t('خطا در دریافت اطلاعات.', 'Failed to load data.'));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [authToken, t]
+  );
+
+  useEffect(() => {
+    void loadTabData(tab);
+  }, [tab, loadTabData]);
+
+  const notifyOk = async (msg: string, reloadTab: EnterpriseTab) => {
+    setSuccessMsg(msg);
+    setErrorMsg(null);
+    onToast?.(msg);
+    await loadTabData(reloadTab);
+    if (onRefreshWorkspace) await onRefreshWorkspace();
+  };
+
+  const handleCreatePr = async () => {
+    const product = workspace.products.find((p) => p.id === prProductId) ?? workspace.products[0];
+    if (!product) {
+      setErrorMsg(t('ابتدا حداقل یک کالا تعریف کنید.', 'Create at least one product first.'));
+      return;
+    }
+    const qty = Math.max(1, Math.trunc(Number(prQty) || 1));
+    const unitPriceRial = prPriceRial ? Math.max(0, Math.trunc(Number(prPriceRial))) : product.costPriceRial;
+    try {
+      await mutateApiJson({
+        url: '/api/enterprise/procurement/requisitions',
+        method: 'POST',
+        token: authToken,
+        idempotencyKey: createIdempotencyKey(),
+        body: { lines: [{ productId: product.id, qty, unitPriceRial }] },
+      });
+      setPrQty('1');
+      setPrPriceRial('');
+      await notifyOk(t('درخواست خرید (PR) ثبت شد ✓', 'Purchase requisition created ✓'), 'procurement');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت درخواست خرید.', 'Failed to create PR.'));
+    }
+  };
+
+  const handleCreateMixedSettlement = async () => {
+    const partyId = stPartyId || workspace.parties[0]?.id;
+    if (!partyId) {
+      setErrorMsg(t('طرف‌حساب را انتخاب کنید.', 'Select a party.'));
+      return;
+    }
+    const instruments: Array<{ kind: 'cash' | 'bank_transfer'; amountRial: number }> = [];
+    const cash = Math.max(0, Math.trunc(Number(stCashRial) || 0));
+    const bank = Math.max(0, Math.trunc(Number(stBankRial) || 0));
+    if (cash > 0) instruments.push({ kind: 'cash', amountRial: cash });
+    if (bank > 0) instruments.push({ kind: 'bank_transfer', amountRial: bank });
+    if (instruments.length === 0) {
+      setErrorMsg(t('حداقل مبلغ نقد یا بانکی باید بزرگ‌تر از صفر باشد.', 'Enter cash or bank amount > 0.'));
+      return;
+    }
+    const total = cash + bank;
+    const inv = settlements?.openInvoices.find((i) => i.invoiceId === stInvoiceId);
+    const allocations = inv
+      ? [{ invoiceId: inv.invoiceId, amountRial: Math.min(total, inv.outstandingRial) }]
+      : [];
+
+    try {
+      await mutateApiJson({
+        url: '/api/enterprise/settlements',
+        method: 'POST',
+        token: authToken,
+        idempotencyKey: createIdempotencyKey(),
+        body: { direction: stDirection, partyId, instruments, allocations },
+      });
+      setStCashRial('');
+      setStBankRial('');
+      setStInvoiceId('');
+      await notifyOk(t('سند تسویه و تخصیص فاکتور ثبت شد ✓', 'Settlement & allocation posted ✓'), 'settlements');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت تسویه.', 'Failed to post settlement.'));
+    }
+  };
+
+  const tabs: Array<{ id: EnterpriseTab; label: string; icon: typeof Scale }> = [
+    { id: 'sales', label: t('فروش، رزرو و ارسال', 'Sales & Logistics'), icon: Truck },
+    { id: 'procurement', label: t('تدارکات و کنترل ۳طرفه', 'Procurement & 3-Way Match'), icon: ShoppingCart },
+    { id: 'settlements', label: t('تسویه ترکیبی و تخصیص', 'Mixed Settlements'), icon: Wallet },
+    { id: 'treasury', label: t('خزانه‌داری و تطبیق بانکی', 'Treasury & Match'), icon: Landmark },
+    { id: 'support', label: t('پشتیبانی و مرجوعی', 'Support & Returns'), icon: LifeBuoy },
+    { id: 'documents', label: t('مرکز اسناد', 'Document Center'), icon: FileText },
+    { id: 'organization', label: t('ساختار سازمانی و سمت‌ها', 'Org & Positions'), icon: Building2 },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold text-[var(--text-primary)]">
+            {t('مرکز کنترل عملیات و حاکمیت سازمانی', 'Enterprise Operations & Governance Center')}
+          </h2>
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            {t(
+              'فروش و ارسال با رزرو موجودی، تدارکات سه‌طرفه، تسویه ترکیبی، تطبیق بانکی چندسیگناله، پشتیبانی و مرجوعی قرنطینه، مرکز اسناد نسخه‌بندی‌شده و ساختار چندسمتی',
+              'Sales & reservations, 3-way procurement, mixed settlements, multi-signal treasury matching, support & quarantine returns, versioned docs, and org governance.'
+            )}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void loadTabData(tab)}
+          className="min-h-[38px] px-3.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          <span>{t('بروزرسانی', 'Refresh')}</span>
+        </button>
+      </div>
+
+      {/* Sub-navigation */}
+      <div className="flex flex-wrap items-center gap-1.5 p-1 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 w-fit">
+        {tabs.map((item) => {
+          const Icon = item.icon;
+          const active = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                setSuccessMsg(null);
+                setTab(item.id);
+              }}
+              className={`min-h-[36px] px-3.5 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                active
+                  ? 'bg-[var(--brand-primary)] text-white'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" />
+              <span>{item.label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="rounded-xl border border-[var(--status-danger)]/40 bg-[var(--status-danger)]/10 text-[var(--status-danger)] px-3.5 py-2.5 text-xs flex items-center gap-2"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
+      {successMsg && (
+        <div className="rounded-xl border border-[var(--status-success)]/35 bg-[var(--status-success)]/10 text-[var(--status-success)] px-3.5 py-2 text-xs font-medium inline-flex items-center gap-1.5 w-full">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{successMsg}</span>
+        </div>
+      )}
+
+      {/* TAB 0: SALES, RESERVATION & LOGISTICS */}
+      {tab === 'sales' && (
+        <SalesLogisticsTab
+          data={salesData}
+          workspace={workspace}
+          authToken={authToken}
+          onSuccess={(msg) => notifyOk(msg, 'sales')}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
+      {/* TAB 1: PROCUREMENT */}
+      {tab === 'procurement' && (
+        <div className="space-y-4">
+          <GlassCard as="section" className="space-y-3">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('ثبت درخواست خرید جدید (PR)', 'New Purchase Requisition (PR)')}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+              <select
+                value={prProductId}
+                onChange={(e) => setPrProductId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              >
+                {workspace.products.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={1}
+                value={prQty}
+                onChange={(e) => setPrQty(e.target.value)}
+                placeholder={t('تعداد', 'Qty')}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                value={prPriceRial}
+                onChange={(e) => setPrPriceRial(e.target.value)}
+                placeholder={t('قیمت واحد برآوردی (ریال)', 'Est. unit price (Rial)')}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+              />
+              <button
+                type="button"
+                onClick={() => void handleCreatePr()}
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer"
+              >
+                {t('ثبت درخواست خرید', 'Submit PR')}
+              </button>
+            </div>
+          </GlassCard>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <GlassCard as="section" className="space-y-2.5">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <Scale className="w-4 h-4 text-[var(--brand-primary)]" />
+                <span>
+                  {t('درخواست‌ها و سفارش‌های خرید', 'Requisitions & Purchase Orders')} ({fmtNum(procurement?.requisitions.length ?? 0)} / {fmtNum(procurement?.orders.length ?? 0)})
+                </span>
+              </h3>
+              {(procurement?.requisitions.length ?? 0) === 0 && (procurement?.orders.length ?? 0) === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t('هنوز درخواست یا سفارش خریدی ثبت نشده است.', 'No requisitions or orders recorded yet.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                  {procurement?.requisitions.slice(0, 6).map((pr) => (
+                    <div key={pr.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold">{pr.number}</span>
+                        <span className="text-[var(--text-secondary)]"> · {pr.requestedByName} · {formatToman(pr.estimatedTotalRial)}</span>
+                        <div className="text-[11px] text-[var(--text-secondary)]">{pr.status}</div>
+                      </div>
+                      {procurement.permissions.canApprove && pr.status === 'pending_approval' && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await mutateApiJson({
+                                url: `/api/enterprise/procurement/requisitions/${pr.id}/decision`,
+                                method: 'POST',
+                                token: authToken,
+                                body: { decision: 'approve' },
+                              });
+                              await notifyOk(t(`درخواست ${pr.number} تأیید شد ✓`, `${pr.number} approved ✓`), 'procurement');
+                            } catch (err) {
+                              setErrorMsg(err instanceof Error ? err.message : t('خطا در تأیید.', 'Approve failed.'));
+                            }
+                          }}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
+                        >
+                          {t('تأیید', 'Approve')}
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  {procurement?.orders.slice(0, 6).map((po) => (
+                    <div key={po.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold">{po.number}</span>
+                        <span className="text-[var(--text-secondary)]"> · {po.supplierName} · {formatToman(po.totalAmountRial)}</span>
+                        <div className="text-[11px] text-[var(--text-secondary)]">
+                          {po.status} · {t('بدون افزایش موجودی قبل از GRN', 'No stock impact until GRN')}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </GlassCard>
+
+            <GlassCard as="section" className="space-y-2.5">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <PackageCheck className="w-4 h-4 text-[var(--brand-primary)]" />
+                <span>
+                  {t('رسید کالا (GRN)، کنترل کیفیت و تطبیق ۳طرفه', 'GRNs, Quality Control & 3-Way Match')}
+                </span>
+              </h3>
+              {(procurement?.grns.length ?? 0) === 0 && (procurement?.inspections.length ?? 0) === 0 && (procurement?.matches.length ?? 0) === 0 ? (
+                <p className="text-xs text-[var(--text-secondary)]">
+                  {t('رسید کالا یا تطبیق سه‌طرفه‌ای هنوز ثبت نشده است.', 'No GRNs, QC records, or 3-way matches yet.')}
+                </p>
+              ) : (
+                <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                  {procurement?.grns.slice(0, 5).map((g) => (
+                    <div key={g.id} className="py-2">
+                      <span className="font-bold">{g.number}</span> · {g.supplierName} · {formatToman(g.totalReceivedValueRial)} ({g.status})
+                    </div>
+                  ))}
+                  {procurement?.inspections
+                    .filter((qc) => qc.status === 'pending')
+                    .map((qc) => (
+                      <div key={qc.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          {t('قرنطینه:', 'Quarantine:')} <strong>{qc.productName}</strong> ({fmtNum(qc.quarantinedQty)})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await mutateApiJson({
+                                url: `/api/enterprise/procurement/inspections/${qc.id}/resolve`,
+                                method: 'POST',
+                                token: authToken,
+                                body: { acceptedQty: qc.quarantinedQty, damagedQty: 0, notes: 'تأیید کیفیت سالم' },
+                              });
+                              await notifyOk(t('کالا از قرنطینه آزاد شد ✓', 'Released from quarantine ✓'), 'procurement');
+                            } catch (err) {
+                              setErrorMsg(err instanceof Error ? err.message : t('خطا در آزادسازی.', 'QC release failed.'));
+                            }
+                          }}
+                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                        >
+                          {t('آزادسازی سالم', 'Release OK')}
+                        </button>
+                      </div>
+                    ))}
+                  {procurement?.matches.slice(0, 5).map((m) => (
+                    <div key={m.id} className="py-2">
+                      <span className={m.status === 'matched' ? 'text-[var(--status-success)] font-bold' : 'text-[var(--status-danger)] font-bold'}>
+                        {m.status === 'matched' ? t('مطابق', 'Matched') : t('مغایرت', 'Discrepancy')}
+                      </span>{' '}
+                      · {m.summary.poNumber} / {m.summary.grnNumber} / {m.summary.invoiceNumber}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </GlassCard>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: MIXED SETTLEMENTS */}
+      {tab === 'settlements' && (
+        <div className="space-y-4">
+          <GlassCard as="section" className="space-y-3">
+            <h3 className="text-sm font-bold text-[var(--text-primary)]">
+              {t('ثبت دریافت/پرداخت ترکیبی و تخصیص فاکتور', 'Post Mixed Payment & Invoice Allocation')}
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+              <select
+                value={stDirection}
+                onChange={(e) => setStDirection(e.target.value as 'receive' | 'pay')}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              >
+                <option value="receive">{t('دریافت از مشتری', 'Customer Receipt')}</option>
+                <option value="pay">{t('پرداخت به تأمین‌کننده', 'Supplier Payment')}</option>
+              </select>
+              <select
+                value={stPartyId}
+                onChange={(e) => setStPartyId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              >
+                {workspace.parties.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={0}
+                value={stCashRial}
+                onChange={(e) => setStCashRial(e.target.value)}
+                placeholder={t('نقد (ریال)', 'Cash (Rial)')}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+              />
+              <input
+                type="number"
+                min={0}
+                value={stBankRial}
+                onChange={(e) => setStBankRial(e.target.value)}
+                placeholder={t('بانکی (ریال)', 'Bank (Rial)')}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+              />
+              <select
+                value={stInvoiceId}
+                onChange={(e) => setStInvoiceId(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              >
+                <option value="">{t('اعتبار آزاد (بدون تخصیص)', 'Unallocated credit')}</option>
+                {settlements?.openInvoices.map((inv) => (
+                  <option key={inv.invoiceId} value={inv.invoiceId}>
+                    {inv.number} ({formatToman(inv.outstandingRial)})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => void handleCreateMixedSettlement()}
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer"
+              >
+                {t('ثبت سند تسویه', 'Post Settlement')}
+              </button>
+            </div>
+          </GlassCard>
+
+          <GlassCard as="section" className="space-y-2.5">
+            <h3 className="text-sm font-bold">
+              {t('اسناد تسویه ثبت‌شده', 'Posted Settlement Payments')} ({fmtNum(settlements?.payments.length ?? 0)})
+            </h3>
+            {(settlements?.payments.length ?? 0) === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t('هنوز سند تسویه مستقلی ثبت نشده است.', 'No independent settlement payments posted yet.')}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] text-xs tabular-nums">
+                {settlements?.payments.map((p) => (
+                  <div key={p.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-bold">{p.partyName}</span>
+                      <span className="text-[var(--text-secondary)]">
+                        {' · '}{p.direction === 'receive' ? t('دریافت', 'Receipt') : t('پرداخت', 'Payment')}
+                        {' · '}{p.method}
+                        {' · '}{t('کل:', 'Total:')} {formatToman(p.totalAmountRial)}
+                        {' · '}{t('آزاد:', 'Unalloc:')} {formatToman(p.unallocatedAmountRial)}
+                      </span>
+                      <div className="text-[11px] text-[var(--text-secondary)]">{p.status} · {p.dateIso}</div>
+                    </div>
+                    {settlements.canReverse && p.status === 'posted' && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await mutateApiJson({
+                              url: `/api/enterprise/settlements/${p.id}/reverse`,
+                              method: 'POST',
+                              token: authToken,
+                              body: { reason: 'اصلاح سند تسویه از مرکز کنترل مالی' },
+                            });
+                            await notifyOk(t('سند تسویه برگردان شد ✓', 'Settlement reversed ✓'), 'settlements');
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : t('برگردان ناموفق بود.', 'Reverse failed.'));
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>{t('برگردان', 'Reverse')}</span>
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </GlassCard>
+        </div>
+      )}
+
+      {/* TAB 3: TREASURY & MULTI-SIGNAL RECONCILIATION */}
+      {tab === 'treasury' && (
+        <TreasuryReconcileTab
+          data={treasury}
+          authToken={authToken}
+          onSuccess={(msg) => notifyOk(msg, 'treasury')}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
+      {/* TAB 4: SUPPORT TICKETS & QUARANTINE RETURNS */}
+      {tab === 'support' && (
+        <SupportReturnsTab
+          data={support}
+          workspace={workspace}
+          authToken={authToken}
+          onSuccess={(msg) => notifyOk(msg, 'support')}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
+      {/* TAB 5: VERSIONED DOCUMENT CENTER */}
+      {tab === 'documents' && (
+        <DocumentCenterTab
+          data={docsData}
+          authToken={authToken}
+          onSuccess={(msg) => notifyOk(msg, 'documents')}
+          onError={(msg) => setErrorMsg(msg)}
+        />
+      )}
+
+      {/* TAB 6: ORGANIZATION & POSITIONS */}
+      {tab === 'organization' && (
+        <div className="space-y-4">
+          {org?.canManage && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <GlassCard as="section" className="space-y-2.5">
+                <h3 className="text-sm font-bold">{t('ایجاد واحد سازمانی', 'Create Department')}</h3>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={deptName}
+                    onChange={(e) => setDeptName(e.target.value)}
+                    placeholder={t('نام واحد (مثلاً تدارکات)', 'Department name')}
+                    className="min-h-[38px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                  />
+                  <input
+                    value={deptCode}
+                    onChange={(e) => setDeptCode(e.target.value)}
+                    placeholder={t('کد (PROC)', 'Code')}
+                    className="min-h-[38px] w-28 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await mutateApiJson({
+                          url: '/api/enterprise/org/departments',
+                          method: 'POST',
+                          token: authToken,
+                          body: { name: deptName, code: deptCode },
+                        });
+                        setDeptName('');
+                        setDeptCode('');
+                        await notifyOk(t('واحد سازمانی ایجاد شد ✓', 'Department created ✓'), 'organization');
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
+                      }
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {t('ثبت', 'Add')}
+                  </button>
+                </div>
+              </GlassCard>
+
+              <GlassCard as="section" className="space-y-2.5">
+                <h3 className="text-sm font-bold">{t('ایجاد سمت و سطح دسترسی', 'Create Position')}</h3>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    value={posTitle}
+                    onChange={(e) => setPosTitle(e.target.value)}
+                    placeholder={t('عنوان سمت', 'Position title')}
+                    className="min-h-[38px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                  />
+                  <input
+                    value={posCode}
+                    onChange={(e) => setPosCode(e.target.value)}
+                    placeholder={t('کد', 'Code')}
+                    className="min-h-[38px] w-24 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                  />
+                  <select
+                    value={posRole}
+                    onChange={(e) => setPosRole(e.target.value)}
+                    className="min-h-[38px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
+                  >
+                    <option value="buyer">buyer</option>
+                    <option value="warehouse">warehouse</option>
+                    <option value="sales">sales</option>
+                    <option value="accountant">accountant</option>
+                    <option value="hr">hr</option>
+                    <option value="quality">quality</option>
+                    <option value="logistics">logistics</option>
+                  </select>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await mutateApiJson({
+                          url: '/api/enterprise/org/positions',
+                          method: 'POST',
+                          token: authToken,
+                          body: { title: posTitle, code: posCode, permissionRole: posRole },
+                        });
+                        setPosTitle('');
+                        setPosCode('');
+                        await notifyOk(t('سمت سازمانی ایجاد شد ✓', 'Position created ✓'), 'organization');
+                      } catch (err) {
+                        setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
+                      }
+                    }}
+                    className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                  >
+                    {t('ثبت', 'Add')}
+                  </button>
+                </div>
+              </GlassCard>
+            </div>
+          )}
+
+          {org?.canManage && org.positions.length > 0 && (
+            <GlassCard as="section" className="space-y-2.5">
+              <h3 className="text-sm font-bold flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[var(--brand-primary)]" />
+                <span>{t('انتساب چندسمتی به کاربر', 'Assign Position to User')}</span>
+              </h3>
+              <div className="flex flex-wrap gap-2">
+                <select
+                  value={assignUserId}
+                  onChange={(e) => setAssignUserId(e.target.value)}
+                  className="min-h-[38px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                >
+                  {workspace.users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.name} ({u.role})
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={assignPosId}
+                  onChange={(e) => setAssignPosId(e.target.value)}
+                  className="min-h-[38px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                >
+                  {org.positions.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.title} ({p.permissionRole})
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const userId = assignUserId || workspace.users[0]?.id;
+                    const positionId = assignPosId || org.positions[0]?.id;
+                    if (!userId || !positionId) return;
+                    try {
+                      await mutateApiJson({
+                        url: '/api/enterprise/org/assignments',
+                        method: 'POST',
+                        token: authToken,
+                        body: { userId, positionId },
+                      });
+                      await notifyOk(t('سمت به کاربر تخصیص یافت ✓', 'Position assigned ✓'), 'organization');
+                    } catch (err) {
+                      setErrorMsg(err instanceof Error ? err.message : t('خطا.', 'Failed.'));
+                    }
+                  }}
+                  className="min-h-[38px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                >
+                  {t('انتساب', 'Assign')}
+                </button>
+              </div>
+            </GlassCard>
+          )}
+
+          <GlassCard as="section" className="space-y-2.5">
+            <h3 className="text-sm font-bold">
+              {t('احکام انتساب فعال', 'Active Position Assignments')} ({fmtNum(org?.assignments.filter((a) => a.active).length ?? 0)})
+            </h3>
+            {(org?.assignments.length ?? 0) === 0 ? (
+              <p className="text-xs text-[var(--text-secondary)]">
+                {t('هنوز حکم انتساب سمتی ثبت نشده است.', 'No position assignments recorded yet.')}
+              </p>
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] text-xs">
+                {org?.assignments.map((a) => (
+                  <div key={a.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <strong>{a.userName}</strong> — {a.positionTitle} ({a.permissionRole}) ·{' '}
+                      <span className="text-[var(--text-secondary)]">{a.active ? t('فعال', 'Active') : t('لغوشده', 'Revoked')}</span>
+                    </div>
+                    {org.canManage && a.active && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await mutateApiJson({
+                              url: `/api/enterprise/org/assignments/${a.id}/revoke`,
+                              method: 'POST',
+                              token: authToken,
+                              body: {},
+                            });
+                            await notifyOk(
+                              t('سمت لغو و نشست‌های فعال کاربر ابطال شد ✓', 'Assignment revoked & sessions invalidated ✓'),
+                              'organization'
+                            );
+                          } catch (err) {
+                            setErrorMsg(err instanceof Error ? err.message : t('خطا در لغو.', 'Revoke failed.'));
+                          }
+                        }}
+                        className="min-h-[30px] px-2.5 rounded-lg border border-[var(--status-danger)]/40 text-[var(--status-danger)] font-medium cursor-pointer"
+                      >
+                        {t('لغو و ابطال نشست', 'Revoke')}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </GlassCard>
+        </div>
+      )}
+    </div>
+  );
+}

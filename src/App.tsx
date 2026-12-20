@@ -27,6 +27,7 @@ import {
   PanelRightOpen,
   Plus,
   RotateCcw,
+  Scale,
   Search,
   Send,
   Settings,
@@ -102,6 +103,9 @@ const ChecksView = lazy(() =>
 const CommandModulesBrowser = lazy(() =>
   import('./components/CommandModulesBrowser.tsx').then((m) => ({ default: m.CommandModulesBrowser }))
 );
+const EnterpriseOpsView = lazy(() =>
+  import('./components/enterprise/EnterpriseOpsView.tsx').then((m) => ({ default: m.EnterpriseOpsView }))
+);
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal.tsx').then((m) => ({ default: m.CommandPaletteModal }))
 );
@@ -156,6 +160,9 @@ const WorkPodBoardView = lazy(() =>
 const WorkCenterView = lazy(() =>
   import('./components/workcenter/WorkCenterView.tsx').then((m) => ({ default: m.WorkCenterView }))
 );
+const DailyClosingSheet = lazy(() =>
+  import('./components/experience/DailyClosingSheet.tsx').then((m) => ({ default: m.DailyClosingSheet }))
+);
 
 function ViewFallbackSkeleton() {
   return (
@@ -176,7 +183,7 @@ import {
   flushOfflineMutationQueue,
   mutateApiJson,
 } from './lib/apiClient.ts';
-import { prepareUploadImageDataUrl } from './lib/imageUpload.ts';
+import { prepareUploadDocumentDataUrl } from './lib/imageUpload.ts';
 import {
   dismissSyncConflict,
   enqueueOfflineMutation,
@@ -216,7 +223,7 @@ export default function App() {
   const [section, setSection] = useState<NavSection>('home');
   const [businessSubTab, setBusinessSubTab] = useState<BusinessSubTab>('sales');
   const [workflowTab, setWorkflowTab] = useState<'inbox' | 'my_desk' | 'approvals' | 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant'>('approvals');
-  const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'modules' | 'settings'>('settings');
+  const [commandTab, setCommandTab] = useState<'analytics' | 'policies' | 'enterprise' | 'modules' | 'settings'>('settings');
   const [pendingPolicyPrompt, setPendingPolicyPrompt] = useState<string>('');
   const [financeSubTab, setFinanceSubTab] = useState<FinanceSubTab>('checks');
   const [analyticsSubTab, setAnalyticsSubTab] = useState<AnalyticsSubTab>('overview');
@@ -236,6 +243,7 @@ export default function App() {
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [contextualAiOpen, setContextualAiOpen] = useState(false);
+  const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
   const [fatigueConfirm, setFatigueConfirm] = useState<{
@@ -305,6 +313,7 @@ export default function App() {
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const docUploadInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const speechHandleRef = useRef<BrowserSpeechHandle | null>(null);
@@ -684,9 +693,25 @@ export default function App() {
       setAiStatus(data.aiStatus);
     }
 
-    const parsed = data.parsed;
+    const parsed = data.parsed as
+      | {
+          action?: string;
+          clarifyingQuestion?: string;
+          partyId?: string;
+          expenseAmountRial?: number;
+          expenseTitle?: string;
+          paymentMode?: string;
+          providerName?: string;
+          reply?: string;
+          suggestedActions?: Array<{ label: string; targetSection: string }>;
+        }
+      | undefined;
+
     if (!parsed || parsed.action === 'clarify') {
       setClarifyingQ(parsed?.clarifyingQuestion || 'لطفاً جزئیات بیشتری بنویسید.');
+      setDraftSheetOpen(true);
+    } else if (parsed.action === 'business_answer' && parsed.reply) {
+      setQueryMsg(parsed.reply);
       setDraftSheetOpen(true);
     } else if (parsed.action === 'query_customer' && parsed.partyId) {
       const balances = computePartyBalances(
@@ -1201,9 +1226,9 @@ export default function App() {
       navigateTo('assistant');
     } else {
       const target =
-        subTarget === 'policies' || subTarget === 'modules' || subTarget === 'settings'
+        subTarget === 'policies' || subTarget === 'enterprise' || subTarget === 'modules' || subTarget === 'settings'
           ? subTarget
-          : commandTab === 'policies' || commandTab === 'modules' || commandTab === 'settings'
+          : commandTab === 'policies' || commandTab === 'enterprise' || commandTab === 'modules' || commandTab === 'settings'
             ? commandTab
             : 'settings';
       navigateTo('settings', target);
@@ -1281,6 +1306,7 @@ export default function App() {
           }}
           warehouses={workspace.warehouses}
           enabledModules={enabledModules}
+          authContext={workspace.authContext}
         >
         <OsShellLayout
           activePillar={activePillar}
@@ -1319,11 +1345,17 @@ export default function App() {
           isRecordingVoice={isRecordingVoice}
           onToggleVoice={handleVoiceMic}
           onTriggerScanCamera={() => fileInputRef.current?.click()}
+          onTriggerUploadFile={() => docUploadInputRef.current?.click()}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onOpenQuickAdd={() => setNewMenuOpen(true)}
           primaryActionLabel={primaryActionLabel}
           canGoBack={navHistory.length > 0 || activePillar !== 'home'}
           onGoBack={goBack}
+          authToken={token}
+          onOpenSearchResult={(item) => {
+            setSearchQuery(item.title.split('·')[0]?.trim() || item.title);
+            handleSelectPillar(item.pillar, item.subTarget);
+          }}
           isLtr={isLtr}
         >
           {/* Shared Hidden Camera File Input for instant OCR capture from any screen */}
@@ -1337,10 +1369,30 @@ export default function App() {
               const file = e.target.files?.[0];
               if (!file) return;
               try {
-                const dataUrl = await prepareUploadImageDataUrl(file, { maxDimension: 1600, quality: 0.85 });
+                const dataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1600, quality: 0.85 });
                 await handlePhotoUploadDirect(dataUrl, file.name.replace(/\.[^.]+$/, ''));
               } catch (err) {
                 showToast(err instanceof Error ? err.message : 'خطا در خواندن تصویر');
+              } finally {
+                e.target.value = '';
+              }
+            }}
+          />
+
+          {/* Shared Hidden Document Upload Input (Images & PDF) triggered from Bottom AI Dock */}
+          <input
+            ref={docUploadInputRef}
+            type="file"
+            accept="image/*,.heic,.heif,application/pdf"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              try {
+                const dataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1600, quality: 0.85 });
+                await handlePhotoUploadDirect(dataUrl, file.name.replace(/\.[^.]+$/, ''));
+              } catch (err) {
+                showToast(err instanceof Error ? err.message : 'خطا در خواندن فایل سند');
               } finally {
                 e.target.value = '';
               }
@@ -1402,6 +1454,8 @@ export default function App() {
                       else setQuickModal(kind);
                     }}
                     onOpenPersonalWorkspace={() => navigateTo('business', 'my_desk')}
+                    onOpenDailyClosing={() => setDailyClosingOpen(true)}
+                    authToken={token}
                     uiMode={uiMode}
                     onToggleUiMode={(nextMode) => {
                       if (currentUser.role === 'owner' || currentUser.role === 'accountant') {
@@ -1475,6 +1529,7 @@ export default function App() {
                         currentUserId={currentUser.id}
                         currentUserName={currentUser.name}
                         activeRoleId={effectiveRoleId}
+                        onOpenDailyClosing={() => setDailyClosingOpen(true)}
                         onTransitionHandoff={async (itemId, nextStage) => {
                           const op =
                             nextStage === 'approved'
@@ -2113,6 +2168,7 @@ export default function App() {
                     <div className="flex sm:inline-flex items-center gap-1 p-1.5 rounded-2xl glass-pill overflow-x-auto max-w-full">
                       {[
                         { id: 'policies' as const, label: i18n.t('سیاست‌های دسترسی', 'Access Policies'), icon: User },
+                        { id: 'enterprise' as const, label: i18n.t('تدارکات و کنترل سازمانی', 'Enterprise & Procurement'), icon: Scale },
                         { id: 'modules' as const, label: i18n.t('ماژول‌ها و افزونه‌ها', 'Modules & Extensions'), icon: Cpu },
                         { id: 'settings' as const, label: i18n.t('تنظیمات', 'Settings'), icon: Settings },
                       ].map((tab) => {
@@ -2149,6 +2205,17 @@ export default function App() {
                           await apiMutate(`/api/os/policies/${userId}`, 'PUT', patch, 'ذخیره سیاست دسترسی');
                           showToast('سیاست دسترسی و شیفت کاربر ذخیره شد ✓');
                         }}
+                      />
+                    )}
+
+                    {commandTab === 'enterprise' && (
+                      <EnterpriseOpsView
+                        workspace={workspace}
+                        authToken={token}
+                        onRefreshWorkspace={async () => {
+                          if (token) await fetchWorkspace(token);
+                        }}
+                        onToast={showToast}
                       />
                     )}
 
@@ -2286,7 +2353,7 @@ export default function App() {
           onReverseInvoice={handleReverseInvoice}
         />
 
-        {/* QUICK CREATE MENU (Ctrl/Cmd + N — role & permission filtered) */}
+        {/* QUICK CREATE & ROLE-AWARE SESSION TASKS MENU (Ctrl/Cmd + N) */}
         <QuickCreateMenu
           open={newMenuOpen}
           onClose={() => setNewMenuOpen(false)}
@@ -2300,6 +2367,15 @@ export default function App() {
               if (kind === 'settlement') setInitialModalPartyId(undefined);
               setQuickModal(kind);
             }
+          }}
+          onRunAiPrompt={(prompt) => handleRunCommand(prompt)}
+          onTriggerScan={() => handleSelectPillar('work_center', 'ocr')}
+          onQuickNavigate={(target) => {
+            if (target === 'home') handleSelectPillar('home');
+            else if (target === 'work_center') handleSelectPillar('work_center');
+            else if (target === 'review') handleSelectPillar('work_center', 'review');
+            else if (target === 'settings') handleSelectPillar('system_admin');
+            else handleSelectPillar('business_space', target);
           }}
           notificationCount={pendingReviewsCount + dueSoonChecksCount + syncConflicts.length}
           syncConflictCount={syncConflicts.length}
@@ -2546,6 +2622,24 @@ export default function App() {
               );
             }}
           />
+
+          {/* Moment 7: Daily Closing Brief Sheet */}
+          <Suspense fallback={null}>
+            <DailyClosingSheet
+              open={dailyClosingOpen}
+              onClose={() => setDailyClosingOpen(false)}
+              authToken={token}
+              onNavigate={(pillar, subTarget) => {
+                if (pillar === 'workflow') navigateTo('business', subTarget ?? 'sales');
+                else if (pillar === 'finance_people') navigateTo('finance', subTarget ?? 'checks');
+                else navigateTo('settings', subTarget ?? 'settings');
+              }}
+              onRefreshWorkspace={async () => {
+                if (token) await fetchWorkspace(token);
+              }}
+              onToast={(msg) => showToast(msg)}
+            />
+          </Suspense>
 
           {/* Quick Action Modals */}
           <QuickActionModal

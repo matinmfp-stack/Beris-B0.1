@@ -1,12 +1,16 @@
-import { ArrowDown, ArrowUp, Check, Eye, EyeOff, Palette, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowUp, Briefcase, Check, Eye, EyeOff, Palette, RotateCcw, Sparkles, User } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import {
   ACCENT_THEME_OPTIONS,
+  getAccentMeta,
   getAccentSwatch,
+  getPersonAccent,
+  ROLE_ACCENT_META,
   WORKSPACE_ACCENT_META,
 } from '../lib/workspaceTheme.ts';
 import { getVisibleNavigationGroups } from '../navigation/navigationRegistry.ts';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
+import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 
 interface PersonalizeSheetProps {
   open: boolean;
@@ -25,6 +29,11 @@ export function PersonalizeSheet({
 }: PersonalizeSheetProps) {
   const ctx = useWorkspaceContext();
   const tr = (fa: string, en: string) => (isEn ? en : fa);
+
+  const activeUserName = ctx.activeUser?.name ?? tr('کاربر فعلی', 'Current User');
+  const activeUserId = ctx.activeUser?.id ?? activeUserName;
+  const personalAccent = getPersonAccent(activeUserId, ctx.activeRoleId);
+  const personalAccentMeta = getAccentMeta(personalAccent);
 
   const permittedGroups = getVisibleNavigationGroups(ctx.activeRoleId, ctx.enabledModules);
   const orderMap = new Map(ctx.uiPrefs.navGroupOrder.map((id, idx) => [id, idx]));
@@ -52,10 +61,10 @@ export function PersonalizeSheet({
       onClose={onClose}
       title={tr('شخصی‌سازی ظاهر و بخش‌ها', 'Personalize Appearance & Sections')}
       subtitle={tr(
-        'انتخاب رنگ محیط‌های کاری، ترتیب منوی کناری و نمایش بخش‌های پرکاربرد شما',
-        'Choose workspace colors, reorder sidebar sections, and show/hide menus'
+        'تعیین رنگ اختصاصی بر اساس عنوان کاری، هر شخص یا محیط‌های کاری و چیدمان منوی کناری',
+        'Set distinct colors by job role, person, or workspace, and customize sidebar sections'
       )}
-      maxWidthClass="max-w-[460px]"
+      maxWidthClass="max-w-[480px]"
       footer={
         <div className="flex items-center justify-between gap-2">
           <button
@@ -76,13 +85,93 @@ export function PersonalizeSheet({
         </div>
       }
     >
-      {/* Accent / Workspace Colors */}
-      <section className="space-y-3">
+      {/* Accent / Identity & Workspace Colors */}
+      <section className="space-y-2.5">
         <div className="flex items-center gap-2 text-sm font-semibold text-[var(--text-primary)]">
           <Palette className="w-4 h-4 text-[var(--brand-primary)]" />
-          <span>{tr('رنگ محیط‌های کاری', 'Workspace Colors')}</span>
+          <span>{tr('رنگ‌بندی ظاهری', 'Color Identity')}</span>
         </div>
 
+        {/* Mode 1: Distinct color per job title / role */}
+        <button
+          type="button"
+          onClick={() => ctx.setAccentTheme('role')}
+          className={`w-full p-3.5 rounded-2xl border text-start transition-colors cursor-pointer space-y-2.5 ${
+            ctx.uiPrefs.accentTheme === 'role'
+              ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]'
+              : 'border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 hover:bg-[var(--bg-surface-muted)]/60'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Briefcase className="w-4 h-4 text-[var(--brand-primary)]" />
+              <span className="text-xs font-bold text-[var(--text-primary)]">
+                {tr('بر اساس عنوان کاری — رنگ متفاوت برای هر نقش', 'By Job Role — Distinct color per role')}
+              </span>
+            </div>
+            {ctx.uiPrefs.accentTheme === 'role' && (
+              <Check className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+            {ROLE_ACCENT_META.map((item) => {
+              const isCurrent = item.role === ctx.activeRoleId;
+              return (
+                <div
+                  key={item.role}
+                  className={`flex items-center gap-1.5 text-[10.5px] truncate ${
+                    isCurrent ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-secondary)]'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: getAccentSwatch(item.accent, darkMode) }}
+                  />
+                  <span className="truncate">{isEn ? item.labelEn : item.labelFa}</span>
+                </div>
+              );
+            })}
+          </div>
+        </button>
+
+        {/* Mode 2: Distinct color per person */}
+        <button
+          type="button"
+          onClick={() => ctx.setAccentTheme('person')}
+          className={`w-full p-3.5 rounded-2xl border text-start transition-colors cursor-pointer flex items-center justify-between gap-3 ${
+            ctx.uiPrefs.accentTheme === 'person'
+              ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)]'
+              : 'border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 hover:bg-[var(--bg-surface-muted)]/60'
+          }`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <IdentityAvatar
+              name={activeUserName}
+              userId={activeUserId}
+              roleId={ctx.activeRoleId}
+              colorBy="person"
+              size="sm"
+              darkMode={darkMode}
+              solid
+            />
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                <User className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />
+                <span className="truncate">
+                  {tr('بر اساس شخص — رنگ اختصاصی هر کاربر', 'By Person — Unique color per user')}
+                </span>
+              </div>
+              <div className="text-[10.5px] text-[var(--text-secondary)] truncate mt-0.5">
+                {activeUserName} · {isEn ? personalAccentMeta.labelEn : personalAccentMeta.labelFa}
+              </div>
+            </div>
+          </div>
+          {ctx.uiPrefs.accentTheme === 'person' && (
+            <Check className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+          )}
+        </button>
+
+        {/* Mode 3: Distinct color per workspace pillar */}
         <button
           type="button"
           onClick={() => ctx.setAccentTheme('auto')}
@@ -96,7 +185,7 @@ export function PersonalizeSheet({
             <div className="flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-[var(--brand-primary)]" />
               <span className="text-xs font-bold text-[var(--text-primary)]">
-                {tr('خودکار — رنگ متفاوت برای هر محیط کاری', 'Auto — Distinct tint per workspace')}
+                {tr('بر اساس محیط کاری — رنگ متفاوت در هر بخش', 'By Workspace — Distinct tint per section')}
               </span>
             </div>
             {ctx.uiPrefs.accentTheme === 'auto' && (
@@ -119,32 +208,38 @@ export function PersonalizeSheet({
           </div>
         </button>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {ACCENT_THEME_OPTIONS.map((opt) => {
-            const active = ctx.uiPrefs.accentTheme === opt.id;
-            const swatch = darkMode ? opt.swatchDark : opt.swatchLight;
-            return (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => ctx.setAccentTheme(opt.id)}
-                className={`min-h-[42px] px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
-                  active
-                    ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--text-primary)] font-semibold'
-                    : 'border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/55 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0">
-                  <span
-                    className="w-3.5 h-3.5 rounded-full shrink-0 ring-2 ring-black/10 dark:ring-white/15"
-                    style={{ backgroundColor: swatch }}
-                  />
-                  <span className="truncate">{isEn ? opt.labelEn : opt.labelFa}</span>
-                </span>
-                {active && <Check className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />}
-              </button>
-            );
-          })}
+        {/* Manual palette override */}
+        <div className="pt-1">
+          <div className="text-[11px] font-medium text-[var(--text-secondary)] mb-2">
+            {tr('یا انتخاب دستی رنگ ثابت:', 'Or choose a fixed manual color:')}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {ACCENT_THEME_OPTIONS.map((opt) => {
+              const active = ctx.uiPrefs.accentTheme === opt.id;
+              const swatch = darkMode ? opt.swatchDark : opt.swatchLight;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => ctx.setAccentTheme(opt.id)}
+                  className={`min-h-[40px] px-3 rounded-xl border text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-colors ${
+                    active
+                      ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--text-primary)] font-semibold'
+                      : 'border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/55 text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <span
+                      className="w-3.5 h-3.5 rounded-full shrink-0 ring-2 ring-black/10 dark:ring-white/15"
+                      style={{ backgroundColor: swatch }}
+                    />
+                    <span className="truncate">{isEn ? opt.labelEn : opt.labelFa}</span>
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 text-[var(--brand-primary)] shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </section>
 

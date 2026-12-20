@@ -802,6 +802,7 @@ ${memoryBlock}`;
         model: AI_MODELS.agent,
         input: currentInput as Parameters<typeof client.interactions.create>[0]['input'],
         system_instruction: systemInstruction,
+        generation_config: { thinking_level: 'low' },
         tools: AGENT_TOOLS as Parameters<typeof client.interactions.create>[0]['tools'],
         store: false,
       });

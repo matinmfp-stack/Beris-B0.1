@@ -28,7 +28,9 @@ import type {
   WorkPriority,
   WorkTaskStatus,
 } from '../../types/workCenter.ts';
+import { PodSlaClearingStrip } from '../experience/PodSlaClearingStrip.tsx';
 import { GlassSheet } from '../os/GlassPrimitives.tsx';
+import { IdentityAvatar } from '../os/IdentityAvatar.tsx';
 import { WorkCenterDetailPanel } from './WorkCenterDetailPanel.tsx';
 
 export interface WorkCenterViewProps {
@@ -264,6 +266,9 @@ export function WorkCenterView({
 
   return (
     <div className="space-y-5">
+      {/* Live Work-Pod SLA Clearing Strip (Innovation #3) */}
+      <PodSlaClearingStrip authToken={authToken} />
+
       {/* Header Surface */}
       <section className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
@@ -535,7 +540,22 @@ export function WorkCenterView({
                       <span aria-hidden="true">·</span>
                       <span>{item.orgScope}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{item.currentOwnerName}</span>
+                      <span className="inline-flex items-center gap-1.5 text-[var(--text-primary)] font-medium">
+                        <IdentityAvatar
+                          name={item.currentOwnerName}
+                          userId={
+                            item.task?.assigneeId ??
+                            item.handoff?.assignedToUserId ??
+                            item.approval?.requesterId ??
+                            item.mission?.initiatedByUserId ??
+                            item.activity?.actorId ??
+                            item.currentOwnerName
+                          }
+                          colorBy="person"
+                          size="xs"
+                        />
+                        <span>{item.currentOwnerName}</span>
+                      </span>
                     </div>
                   </div>
 

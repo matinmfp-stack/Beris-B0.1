@@ -638,6 +638,7 @@ const ROLE_FA_LABEL: Record<RoleId, string> = {
   sales: 'فروشنده',
   hr: 'منابع انسانی',
   medical_plugin: 'افزونه پزشکی',
+  restricted: 'دسترسی محدود',
 };
 
 function getSingleClarifyingQuestion(item: OcrReviewItem): string | null {

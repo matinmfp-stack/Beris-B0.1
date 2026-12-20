@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   TrendingUp,
-  UserCheck,
   Warehouse,
 } from 'lucide-react';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
@@ -34,6 +33,7 @@ import {
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { type HomeInspectorPayload, KpiDetailPanel } from './home/KpiDetailPanel.tsx';
 import { GlassCard } from './os/GlassPrimitives.tsx';
+import { IdentityAvatar } from './os/IdentityAvatar.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 import type { WorkTaskStatus } from '../types/workCenter.ts';
 import type { QuickActionKind } from './TodayPulseView.tsx';
@@ -52,6 +52,7 @@ interface MyDeskViewProps {
   onOpenNewSale: () => void;
   onInspectTrace: (trace: SourceTrace) => void;
   onOpenHome?: () => void;
+  onOpenDailyClosing?: () => void;
   onQuickAction?: (kind: QuickActionKind) => void;
   onNavigatePillar?: (pillar: 'workflow' | 'finance_people' | 'command', subTarget: string) => void;
   uiMode?: 'simple' | 'pro';
@@ -81,6 +82,7 @@ export function MyDeskView({
   onOpenNewSale,
   onInspectTrace,
   onOpenHome,
+  onOpenDailyClosing,
   onQuickAction,
   onNavigatePillar,
   uiMode: uiModeProp,
@@ -216,15 +218,21 @@ export function MyDeskView({
       <GlassCard as="section" className="space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] flex items-center justify-center shrink-0">
-              <UserCheck className="w-5 h-5" />
-            </div>
+            <IdentityAvatar
+              name={currentUserName}
+              userId={currentUserId}
+              roleId={activeRoleId}
+              colorBy="person"
+              size="lg"
+              solid
+            />
             <div className="min-w-0">
               <h1 className="text-lg font-bold text-[var(--text-primary)]">
                 {t(`میز کار من — ${currentUserName}`, `My Desk — ${currentUserName}`)}
               </h1>
               <p className="text-xs text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-                {bundle.roleTitleFa} ·{' '}
+                <span className="font-semibold text-[var(--brand-primary)]">{bundle.roleTitleFa}</span>
+                {' · '}
                 {t(
                   'نمای شخصی‌شده از روز کاری، مسئولیت‌ها، تحویل‌ها و اختیارات مجاز شما.',
                   'Personalized view of your day, responsibilities, handoffs, and authorized limits.'
@@ -234,6 +242,15 @@ export function MyDeskView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onOpenDailyClosing && (
+              <button
+                type="button"
+                onClick={onOpenDailyClosing}
+                className="min-h-[38px] px-3 rounded-xl bg-[var(--bg-surface-muted)] text-xs font-medium text-[var(--text-primary)] cursor-pointer hover:bg-[var(--brand-primary-soft)] transition-colors whitespace-nowrap"
+              >
+                {t('جمع‌بندی پایان روز', 'Daily Closing')}
+              </button>
+            )}
             {onOpenHome && (
               <button
                 type="button"

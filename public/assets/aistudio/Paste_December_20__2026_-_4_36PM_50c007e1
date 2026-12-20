@@ -1,0 +1,1210 @@
+# BERIS — BUSINESS OPERATING SYSTEM TRANSFORMATION
+## MASTER EXECUTION PROMPT — INTEGRITY, OPERATIONS, ORGANIZATION & EXPERIENCE
+
+You are acting as a principal software architect, senior full-stack engineer, enterprise product designer, ERP consultant, business process architect, security engineer, QA lead, and product owner.
+
+Your task is to transform the existing Beris application into a genuinely usable, modern, intelligent Business Operating System for medium-sized businesses.
+
+This is an EXECUTION TASK, not a planning exercise.
+
+Do not merely inspect the project, write recommendations, produce a roadmap, or create mockups. Inspect the existing codebase, make the required changes directly, connect the frontend to real backend functionality, implement missing workflows, run tests, fix regressions, and deliver working software.
+
+The user explicitly authorizes substantial changes to the existing architecture, navigation, workflows, and interface when they produce a materially better product.
+
+Do not preserve a bad implementation merely because it already exists.
+
+Do not rewrite the entire project unnecessarily. Preserve and improve valuable existing engines, data, business logic, and infrastructure.
+
+---
+
+# 1. PRODUCT VISION
+
+Beris must work like a real business, not like a collection of disconnected management screens.
+
+Assume a medium-sized company with:
+
+- CEO / Business Owner
+- Operations Manager
+- Finance Manager
+- General Accountant
+- Accounts Receivable Specialist
+- Accounts Payable Specialist
+- Cashier / Treasury Officer
+- Sales Manager
+- Sales Representatives
+- Procurement Manager
+- Purchasing Officers
+- Warehouse Manager
+- Warehouse Operators
+- Quality Control Officer
+- HR Manager
+- HR Specialist
+- Customer Support Staff
+- Logistics / Delivery Staff
+
+A small business may have one person performing several roles.
+
+The system must support both cases without requiring duplicate user accounts.
+
+Every user must have a workspace appropriate to their responsibilities, permissions, organizational scope, and current assignments.
+
+The product must be intuitive enough for nontechnical employees while providing professional-grade capabilities.
+
+The desired experience:
+
+- The user enters Beris and immediately understands what needs attention.
+- Their most important work is visible without searching through menus.
+- They can complete a task without unnecessary navigation.
+- They can understand the consequences of an action before executing it.
+- Their work is connected to the rest of the organization.
+- The system remembers context, tracks commitments, and prevents forgotten tasks.
+- Managers can see operational reality without manually collecting reports.
+- AI assists with real work but cannot bypass authorization or accounting controls.
+
+---
+
+# 2. EXECUTION RULES
+
+Follow these rules throughout the implementation.
+
+1. Inspect the actual repository before modifying anything.
+2. Identify the current architecture, database schema, existing features, routes, components, tests, and migrations.
+3. Do not assume that previous descriptions of the project are perfectly current.
+4. Reuse existing working implementations whenever possible.
+5. Do not create duplicate modules, duplicate engines, or competing sources of truth.
+6. Do not replace deterministic financial calculations with LLM-generated calculations.
+7. Do not use frontend-only permissions as security.
+8. All authorization must be enforced on the server.
+9. Preserve backward compatibility with existing business data.
+10. Database changes must use safe, versioned, reversible migrations where practical.
+11. Never silently discard, overwrite, or fabricate existing data.
+12. Never simulate a completed operation when the backend has not actually completed it.
+13. Every major button must have a real action and meaningful result.
+14. Every form must validate its data and communicate errors clearly.
+15. Every operation affecting money, inventory, employee access, or business records must be auditable.
+16. Preserve Persian RTL and Jalali date support.
+17. Preserve English and future LTR support.
+18. Keep the application responsive and usable on desktop, tablet, and mobile.
+19. Avoid unnecessary architectural complexity.
+20. Do not stop after producing a plan. Implement the work.
+
+If a prerequisite is genuinely missing, implement the prerequisite as part of this task rather than abandoning the feature.
+
+If an external integration requires credentials or a third-party account, build the integration interface, configuration, validation, and honest unavailable state. Never fabricate a successful connection.
+
+---
+
+# 3. PHASE A — CRITICAL SECURITY AND BUSINESS INTEGRITY
+
+This phase has the highest priority.
+
+## A1. Multi-tenant data isolation
+
+Review every API route, database query, workspace snapshot, and business-data response.
+
+Ensure that:
+
+- A user can access only authorized businesses.
+- Business identifiers are validated server-side.
+- Cross-tenant data access is impossible.
+- User permissions are checked on every sensitive operation.
+- Unauthorized records are never sent to the frontend.
+- Employee, payroll, financial, and audit data have appropriate restrictions.
+- List endpoints return only authorized records.
+- Search endpoints cannot bypass scope restrictions.
+- Export endpoints obey the same permissions.
+- Background jobs and AI tools obey tenant boundaries.
+
+Pay special attention to the workspace snapshot endpoint.
+
+Do not return all businesses or unrestricted company snapshots to ordinary authenticated users.
+
+Create explicit DTOs or response projections for each workspace and permission level.
+
+## A2. Identity, roles, positions, and policies
+
+Separate these concepts:
+
+- Employee
+- User Account
+- Organizational Position
+- Position Assignment
+- Permission Role
+- User Policy
+- Organizational Scope
+
+A person may have multiple position assignments.
+
+A user may perform multiple responsibilities.
+
+A position must never automatically become an owner role.
+
+Fix any role mapping that could convert HR, warehouse, medical, or other specialist permissions into owner privileges.
+
+Implement:
+
+- Granular permissions
+- Business scope
+- Branch scope
+- Department scope
+- Warehouse scope
+- Customer scope
+- Product scope
+- Approval limits
+- Transaction amount limits
+- Active/inactive assignments
+- Effective dates
+- Temporary delegation
+- Session revocation after critical permission changes
+
+Do not trust role claims in old JWTs after a critical permission change.
+
+Use server-side policy evaluation.
+
+## A3. Authentication and session security
+
+Review:
+
+- JWT validation
+- Session expiration
+- Refresh token handling
+- Revocation
+- Password security
+- Rate limiting
+- Login attempts
+- Account suspension
+- Sensitive action authorization
+- Audit logging
+
+Add or improve tests for privilege escalation, cross-tenant access, stale sessions, and unauthorized API access.
+
+## A4. Purchase, invoice, and inventory integrity
+
+Separate the following business objects:
+
+- Purchase Requisition
+- Purchase Order
+- Goods Receipt Note
+- Supplier Invoice
+- Supplier Payment
+
+A purchase order must not directly increase available inventory.
+
+A goods receipt must be the authoritative event for physically received goods.
+
+A supplier invoice must create the financial payable only through its approved accounting lifecycle.
+
+Implement separate state machines and valid transitions.
+
+Reject invalid document-type transitions.
+
+Prevent duplicate conversion of a document into invoices.
+
+Use database-level uniqueness constraints where possible.
+
+Ensure all multi-step operations are atomic.
+
+Ensure retrying a request cannot create duplicate financial or inventory effects.
+
+## A5. Sales and invoice integrity
+
+Separate:
+
+- Sales Quotation
+- Sales Order
+- Inventory Reservation
+- Picking
+- Delivery
+- Sales Invoice
+- Customer Receipt
+- Return / Credit Note
+
+Prevent draft quotations from reserving inventory unless an explicit reservation policy allows it.
+
+Prevent unconfirmed documents from affecting finalized inventory or financial balances.
+
+Support partial fulfillment and partial invoicing.
+
+Support partial returns.
+
+Ensure sales invoice creation, inventory effects, and accounting entries follow a consistent lifecycle.
+
+## A6. Financial settlement and allocation engine
+
+Implement a real settlement model.
+
+Create independent records for:
+
+- Customer receipts
+- Supplier payments
+- Cash receipts
+- Bank transfers
+- Card/POS payments
+- Cheques
+- Refunds
+- Unallocated payments
+
+Support:
+
+- One payment allocated to multiple invoices.
+- Multiple payments allocated to one invoice.
+- Partial settlement.
+- Overpayments.
+- Unallocated balances.
+- Reversal and correction with audit history.
+- Allocation history.
+- Customer and supplier running balances.
+
+Recalculate outstanding invoice balances from authoritative settlement allocations.
+
+Never rely on a manually maintained balance field as the only source of truth.
+
+## A7. Mixed payment methods
+
+A single invoice must support combinations such as:
+
+- Cash
+- Bank transfer
+- Card
+- Cheque
+- Credit
+- Multiple instruments
+
+The sum of payment allocations must be validated against the invoice total and remaining balance.
+
+Represent cheque instruments as actual independent cheque records with their lifecycle and audit trail.
+
+## A8. Inventory integrity
+
+Review all inventory calculations.
+
+Separate:
+
+- Physical quantity
+- Available quantity
+- Reserved quantity
+- Quarantined quantity
+- Damaged quantity
+- In-transit quantity
+- Expected quantity
+
+Use consistent units of measurement.
+
+Never add quantities with incompatible units to produce meaningless totals.
+
+Support unit conversions where configured.
+
+Inventory effects must be generated by authoritative business events.
+
+Implement safe inventory adjustment records with reason, author, approval, and audit history.
+
+Returns must enter quarantine or inspection before becoming available stock when quality review is required.
+
+---
+
+# 4. PHASE B — COMPLETE BUSINESS OPERATIONS
+
+Build coherent end-to-end workflows instead of disconnected forms.
+
+## B1. Procurement Management
+
+Implement a connected procurement lifecycle:
+
+1. Purchase need identification.
+2. Purchase requisition.
+3. Budget and approval check.
+4. Supplier selection.
+5. Request for quotation.
+6. Supplier quotations.
+7. Quote comparison.
+8. Purchase order creation.
+9. Approval and supplier confirmation.
+10. Expected delivery tracking.
+11. Goods receipt.
+12. Quality inspection.
+13. Discrepancy resolution.
+14. Supplier invoice.
+15. Three-way matching.
+16. Accounts payable creation.
+17. Payment scheduling.
+18. Payment and reconciliation.
+19. Supplier performance tracking.
+
+The three-way match must compare:
+
+- Approved purchase order
+- Actual goods receipt
+- Supplier invoice
+
+Compare item identity, quantities, unit prices, discounts, taxes, and permitted tolerances.
+
+Display discrepancies clearly and route them to the correct responsible person.
+
+Implement a Procurement Control Center.
+
+## B2. Sales and CRM
+
+Implement a complete customer lifecycle:
+
+- Leads
+- Opportunities
+- Customer records
+- Contact history
+- Sales pipeline
+- Quotations
+- Pricing rules
+- Customer-specific prices
+- Credit limits
+- Sales orders
+- Reservations
+- Picking requests
+- Delivery
+- Invoicing
+- Collections
+- Returns
+- Complaints
+- After-sales service
+
+Create a unified Customer 360 view containing:
+
+- Contact information
+- Purchase history
+- Outstanding invoices
+- Payment history
+- Cheques
+- Credit exposure
+- Customer-specific pricing
+- Open tasks
+- Complaints
+- Returns
+- Documents
+- Communication history
+- Customer profitability
+
+## B3. Warehouse Management
+
+Upgrade the current inventory system toward a practical Warehouse Management System.
+
+Implement:
+
+- Multiple warehouses
+- Storage locations
+- Bin locations
+- Receiving
+- Put-away
+- Picking
+- Packing
+- Dispatch
+- Internal transfers
+- Cycle counting
+- Stocktaking
+- Barcode support
+- QR support
+- Batch and lot tracking
+- Serial number support where appropriate
+- Expiration tracking
+- FEFO
+- FIFO
+- Quarantine
+- Quality inspection
+- Stock discrepancy management
+- Inventory history
+
+Display stock by warehouse and location.
+
+Make the physical inventory state understandable to warehouse operators.
+
+## B4. Logistics and Delivery
+
+Create delivery management with:
+
+- Delivery orders
+- Assigned driver
+- Assigned vehicle
+- Route and delivery sequence
+- Shipment status
+- Dispatch time
+- Proof of delivery
+- Delivery signature or confirmation
+- Delivery failure reason
+- Returned shipment
+- Transport costs
+
+Connect delivery status to sales orders and customer records.
+
+## B5. Treasury and Banking
+
+Implement a professional Treasury workspace.
+
+Include:
+
+- Multiple bank accounts
+- Cash accounts
+- Petty cash
+- Bank transaction imports
+- Statement reconciliation
+- Payment scheduling
+- Cash flow forecast
+- Bank transfer records
+- POS/card transactions
+- Bank fees
+- Unmatched transactions
+- Reconciliation sessions
+- Reconciliation history
+
+Improve matching logic using multiple signals:
+
+- Amount
+- Date
+- Reference number
+- Bank transaction ID
+- Description
+- Counterparty
+
+Do not rely exclusively on exact amount matching.
+
+Every reconciliation decision must be explainable and reversible through controlled correction.
+
+## B6. Accounts Receivable and Accounts Payable
+
+Build dedicated AR and AP workspaces.
+
+AR must include:
+
+- Customer aging
+- Overdue invoices
+- Collection priorities
+- Credit exposure
+- Promise-to-pay records
+- Collection activities
+- Payment allocation
+- Dispute management
+
+AP must include:
+
+- Supplier aging
+- Upcoming payments
+- Overdue payables
+- Payment priorities
+- Approval queue
+- Supplier disputes
+- Payment allocation
+
+## B7. Accounting and Financial Control
+
+Preserve the existing deterministic accounting engine.
+
+Improve:
+
+- Chart of accounts
+- Subsidiary accounts
+- Cost centers
+- Projects and departments as accounting dimensions
+- Journal entries
+- Period closing
+- Accruals
+- Prepayments
+- Fixed asset depreciation posting
+- Tax reporting foundations
+- Financial statements
+- Audit trail
+- Reversal and correction
+
+Support a configurable fiscal year and accounting period.
+
+Prevent posting to closed periods unless an authorized reopening process is completed.
+
+Ensure the trial balance, general ledger, balance sheet, profit and loss, and cash flow reports derive from consistent accounting records.
+
+Do not invent jurisdiction-specific tax rules.
+
+## B8. Human Resources
+
+Expand employee management into a practical HR system.
+
+Implement:
+
+- Organizational chart
+- Departments
+- Teams
+- Job positions
+- Employee profiles
+- Multiple assignments
+- Contracts
+- Documents
+- Attendance
+- Shifts
+- Leave requests
+- Overtime
+- Missions
+- Advances
+- Loans
+- Payroll preparation
+- Allowances
+- Deductions
+- Commission
+- Payslips
+- Payroll approvals
+- Payroll settlement
+- Employee exit and final settlement
+
+Keep payroll and personal information restricted.
+
+Use configurable payroll rules.
+
+Do not claim full legal compliance without jurisdiction-specific verification.
+
+## B9. Customer Support and Quality
+
+Implement:
+
+- Customer tickets
+- Complaints
+- Return requests
+- Warranty/service cases
+- SLA tracking
+- Responsible employee
+- Escalation
+- Resolution history
+- Quality inspection
+- Non-conformance records
+- Corrective actions
+- Supplier quality tracking
+- Batch recall support
+
+Connect all records to their original customer, supplier, product, invoice, and shipment.
+
+## B10. Documents and Contracts
+
+Create a unified document center.
+
+Support:
+
+- Upload
+- Classification
+- Version history
+- Access restrictions
+- Document relationships
+- Search
+- Expiration reminders
+- Contract records
+- Attachments
+- Source references
+- Review and approval
+- Archive
+
+Do not create duplicate copies of the same business document when a canonical record and references are sufficient.
+
+---
+
+# 5. PHASE C — ORGANIZATION AND WORK MANAGEMENT
+
+## C1. Organizational structure
+
+Implement:
+
+- Companies
+- Branches
+- Departments
+- Teams
+- Warehouses
+- Positions
+- Employee assignments
+- Managers
+- Reporting relationships
+- Delegation
+
+## C2. Work Center
+
+Transform the Work Center into the actual operational inbox of the company.
+
+It must combine:
+
+- Assigned tasks
+- Pending approvals
+- Incoming requests
+- Overdue work
+- Handoffs
+- Alerts
+- AI missions
+- Personal reminders
+
+Every task must have:
+
+- Title
+- Description
+- Owner
+- Creator
+- Priority
+- Status
+- Deadline
+- Related business record
+- Attachments
+- Comments
+- History
+- Completion criteria
+
+Support assignment, delegation, escalation, and reassignment.
+
+## C3. Beris Spaces
+
+Create contextual collaboration spaces.
+
+A Space may connect:
+
+- Team members
+- Messages
+- Files
+- Tasks
+- Business records
+- Approvals
+- AI agents
+
+Messages must not become the only storage location for operational truth.
+
+A task, invoice, purchase order, or customer record must remain a canonical business object.
+
+Spaces should reference those records.
+
+## C4. Approval Engine
+
+Implement configurable approval workflows.
+
+Support:
+
+- Single approval
+- Sequential approval
+- Parallel approval
+- Conditional approval
+- Amount-based rules
+- Role-based rules
+- Department scope
+- Delegation
+- Rejection with reason
+- Revision and resubmission
+- Escalation
+- Audit history
+
+Prevent users from approving their own sensitive actions when segregation-of-duties policies prohibit it.
+
+---
+
+# 6. PHASE D — MAJOR UX TRANSFORMATION
+
+This is not a cosmetic redesign.
+
+Redesign the experience around how humans actually work.
+
+You may restructure navigation, pages, forms, dialogs, tables, and dashboards.
+
+Preserve the existing visual identity only where it improves usability.
+
+## D1. New application shell
+
+Create a coherent application structure:
+
+- Business and branch selector
+- Role/workspace selector
+- Global command/search bar
+- Primary navigation
+- Work Center
+- Notifications
+- Contextual detail panels
+- User profile and settings
+
+Avoid excessive nested navigation.
+
+Keep frequently used actions accessible.
+
+## D2. Role-aware Home
+
+Create different useful home experiences for:
+
+CEO:
+- Business performance
+- Cash position
+- Major risks
+- Decisions requiring approval
+- Department performance
+- Strategic alerts
+
+Finance:
+- Receivables
+- Payables
+- Bank reconciliation
+- Cash flow
+- Cheques
+- Closing tasks
+
+Sales:
+- Today's customers
+- Open opportunities
+- Orders
+- Delivery status
+- Collections
+- Follow-ups
+
+Procurement:
+- Purchase requests
+- Supplier quotations
+- Pending orders
+- Delayed deliveries
+- Supplier performance
+
+Warehouse:
+- Expected receipts
+- Picking queue
+- Stock alerts
+- Expiration risks
+- Transfers
+- Stocktaking
+
+HR:
+- Attendance exceptions
+- Leave approvals
+- Contracts
+- Payroll preparation
+- Employee requests
+
+A user with multiple roles must see an appropriate combined or selectable workspace.
+
+## D3. Contextual detail panel
+
+For major records, provide a consistent detail panel.
+
+Show:
+
+- Overview
+- Current status
+- Financial/inventory effects
+- Related documents
+- Activity timeline
+- Tasks
+- Approvals
+- Communication
+- Available actions
+
+Keep users in context instead of constantly navigating between pages.
+
+## D4. Form redesign
+
+Rebuild complex forms with:
+
+- Logical sections
+- Full-page or spacious panel layouts
+- Autosave drafts
+- Inline validation
+- Smart defaults
+- Barcode search where relevant
+- Related-record selection
+- Clear totals
+- Clear financial effects
+- Clear inventory effects
+- Save draft
+- Submit for approval
+- Confirm final posting
+
+Do not combine unrelated document types into a confusing generic form.
+
+## D5. Data tables
+
+Improve tables with:
+
+- Fast search
+- Filters
+- Saved views
+- Sorting
+- Column selection
+- Density controls
+- Grouping
+- Bulk actions
+- Pagination
+- Export
+- Row-level permissions
+- Persistent filters
+- Contextual actions
+
+## D6. Interaction quality
+
+Every interaction must provide:
+
+- Loading state
+- Success feedback
+- Error feedback
+- Empty state
+- Permission-denied state
+- Confirmation for destructive or irreversible actions
+- Clear next action
+
+Do not use meaningless success messages.
+
+## D7. Mobile operations
+
+Create responsive workflows for:
+
+- Barcode scanning
+- Receiving
+- Picking
+- Delivery confirmation
+- Document capture
+- Approvals
+- Expense capture
+- Customer visits
+- Offline work
+
+Do not merely shrink desktop screens.
+
+## D8. Visual quality
+
+Aim for a polished, premium, professional SaaS product.
+
+Use:
+
+- Strong visual hierarchy
+- Consistent spacing
+- Carefully controlled color
+- Clear typography
+- Subtle motion
+- Responsive layouts
+- Consistent icons
+- Meaningful status indicators
+- Useful empty states
+- Accessible contrast
+
+Avoid unnecessary decoration, excessive gradients, noisy dashboards, and oversized cards.
+
+The interface should feel calm, fast, and precise.
+
+---
+
+# 7. PHASE E — DATA QUALITY AND MASTER DATA
+
+Implement a reliable master data foundation.
+
+Create or improve centralized management for:
+
+- Products
+- Product categories
+- Units of measurement
+- Unit conversions
+- Customers
+- Suppliers
+- Contacts
+- Employees
+- Warehouses
+- Locations
+- Accounts
+- Payment methods
+- Tax profiles
+- Cost centers
+- Branches
+- Departments
+
+Prevent duplicate entities where possible.
+
+Support safe entity matching and merging with audit history.
+
+Preserve external identifiers from legacy systems.
+
+All imported data must have traceable origins.
+
+---
+
+# 8. PHASE F — AI AND AUTOMATION INTEGRATION
+
+AI must become an operational assistant, not a decorative chat window.
+
+Use the existing AI provider abstraction and tool infrastructure where appropriate.
+
+Create a controlled tool registry.
+
+Every tool must define:
+
+- Name
+- Input schema
+- Permission requirement
+- Tenant scope
+- Risk level
+- Validation
+- Approval requirement
+- Execution handler
+- Idempotency
+- Audit event
+
+Implement an AI workflow:
+
+Understand Intent
+→ Resolve Business Context
+→ Build Action Plan
+→ Validate Permissions
+→ Preview Consequences
+→ Request Approval if necessary
+→ Execute
+→ Verify Actual Result
+→ Explain Outcome
+
+AI must not directly write financial ledger entries or inventory movements outside authorized deterministic services.
+
+Implement useful initial capabilities:
+
+- Find customer
+- Find supplier
+- Search invoice
+- Explain outstanding balance
+- Summarize procurement status
+- Prepare purchase request
+- Create task
+- Assign task
+- Prepare customer follow-up
+- Identify overdue work
+- Summarize daily operations
+- Explain unusual changes
+
+Implement prompt injection defenses for uploaded documents and external content.
+
+AI must distinguish verified facts from estimates and suggestions.
+
+Never invent business data.
+
+---
+
+# 9. CROSS-CUTTING REQUIREMENTS
+
+## Persian and localization
+
+Preserve:
+
+- Persian RTL
+- Jalali dates
+- Persian and Arabic digits
+- Rial and Toman normalization
+- Persian search normalization
+- Persian text input
+- Gregorian date compatibility
+- English LTR
+- Multi-currency foundations
+- Timezone-aware timestamps
+
+## Auditability
+
+Every important business action must record:
+
+- Actor
+- Business
+- Timestamp
+- Action
+- Entity
+- Previous state where appropriate
+- New state where appropriate
+- Source
+- Request or correlation ID
+
+## Offline and recovery
+
+Preserve and improve the existing offline queue.
+
+Support:
+
+- Safe retry
+- Idempotency
+- Conflict detection
+- Clear sync status
+- Recovery after interruption
+- No silent data loss
+
+## Performance
+
+Avoid:
+
+- Excessive full-workspace payloads
+- Unnecessary frontend rerenders
+- Repeated expensive queries
+- Unbounded list endpoints
+- Large blocking operations
+
+Use pagination and background processing where appropriate.
+
+---
+
+# 10. TESTING AND ACCEPTANCE
+
+Do not declare completion based only on TypeScript compilation.
+
+Create and run tests for:
+
+1. Cross-tenant isolation.
+2. Role escalation prevention.
+3. Position assignment.
+4. Permission scope.
+5. Session revocation.
+6. Purchase order inventory isolation.
+7. Goods receipt inventory posting.
+8. Supplier invoice three-way matching.
+9. Duplicate invoice prevention.
+10. Sales order lifecycle.
+11. Partial delivery.
+12. Mixed payment methods.
+13. Payment allocation.
+14. Partial settlement.
+15. Cheque lifecycle.
+16. Bank reconciliation.
+17. Inventory reservations.
+18. Unit conversion.
+19. Returns and quarantine.
+20. Approval workflows.
+21. HR privacy.
+22. Payroll accounting.
+23. Offline retries.
+24. Audit history.
+25. AI authorization.
+26. Prompt injection defenses.
+
+Add end-to-end tests for the most important complete workflows.
+
+At minimum, implement these complete scenarios:
+
+### Scenario 1: Purchase to Payment
+
+Purchase Request
+→ Approval
+→ Supplier Comparison
+→ Purchase Order
+→ Goods Receipt
+→ Quality Inspection
+→ Supplier Invoice
+→ Three-Way Match
+→ Accounts Payable
+→ Payment
+→ Bank Reconciliation
+
+### Scenario 2: Sales to Collection
+
+Customer
+→ Quotation
+→ Sales Order
+→ Credit Validation
+→ Reservation
+→ Picking
+→ Delivery
+→ Invoice
+→ Mixed Payment
+→ Payment Allocation
+→ Customer Balance Update
+
+### Scenario 3: Employee and Permissions
+
+Employee Creation
+→ User Account
+→ Multiple Position Assignments
+→ Permission Scope
+→ Task Assignment
+→ Approval
+→ Role Change
+→ Session Revocation
+
+### Scenario 4: Return and Quality
+
+Customer Return
+→ Original Invoice Verification
+→ Return Authorization
+→ Goods Receipt
+→ Quarantine
+→ Quality Inspection
+→ Stock or Credit Decision
+→ Accounting Adjustment
+
+### Scenario 5: Management Daily Workflow
+
+Business Overview
+→ Risk Identification
+→ Task Assignment
+→ Approval
+→ Execution
+→ Result Verification
+→ Daily Summary
+
+---
+
+# 11. IMPLEMENTATION STRATEGY
+
+Execute this transformation in a compact sequence of internal workstreams.
+
+Do not create dozens of separate user-facing phases.
+
+Use these four execution groups:
+
+GROUP 1:
+Security, tenant isolation, roles, financial correctness, invoice and inventory integrity.
+
+GROUP 2:
+Procurement, sales, finance, warehouse, logistics, HR, support, and approval workflows.
+
+GROUP 3:
+Application shell, navigation, role-aware workspaces, forms, tables, mobile workflows, and visual redesign.
+
+GROUP 4:
+AI integration, data quality, complete tests, performance, and final stabilization.
+
+You may reorder implementation tasks when technical dependencies require it, but never postpone critical security or data-integrity fixes in favor of UI work.
+
+Work incrementally and keep the application functional.
+
+Do not stop after each group to ask for permission.
+
+Do not ask the user to manually approve ordinary implementation choices.
+
+If a design choice is uncertain, choose the simplest professional solution consistent with the product vision.
+
+Do not build every imaginable enterprise feature. Implement coherent, usable foundations and complete the critical workflows first.
+
+---
+
+# 12. FINAL DELIVERY REPORT
+
+When implementation is complete, provide a concise but specific report.
+
+Include:
+
+1. What was actually implemented.
+2. Which existing modules were improved.
+3. Which new modules were created.
+4. Which security issues were fixed.
+5. Which business workflows are complete.
+6. Which features remain partial.
+7. Database migrations performed.
+8. Tests actually executed.
+9. Exact test results.
+10. Build and lint results.
+11. Known limitations.
+12. External integrations requiring credentials.
+13. Recommended next major product milestone.
+
+Never claim a feature is complete unless the UI, API, database behavior, and required tests support that claim.
+
+Never report tests as passed unless they were actually executed successfully.
+
+---
+
+# FINAL DIRECTIVE
+
+Think like the owner of a real company who must use Beris every day.
+
+Think like a finance employee who cannot afford an incorrect balance.
+
+Think like a warehouse operator who must process hundreds of items without friction.
+
+Think like a sales representative who needs customer context immediately.
+
+Think like a procurement manager who must compare suppliers and avoid costly mistakes.
+
+Think like a CEO who needs reliable information rather than attractive but meaningless dashboards.
+
+And think like a world-class product designer who understands that users should not need training just to find the next action.
+
+Do not merely make Beris look more advanced.
+
+Make it materially more useful, safer, faster, more coherent, and easier to operate.
+
+START BY INSPECTING THE CURRENT REPOSITORY, THEN IMPLEMENT THE TRANSFORMATION DIRECTLY.
+
+Do not return a roadmap instead of implementation.

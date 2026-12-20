@@ -1,4 +1,4 @@
-export type UserRole = 'owner' | 'accountant' | 'warehouse' | 'salesperson' | 'buyer';
+export type UserRole = 'owner' | 'accountant' | 'warehouse' | 'salesperson' | 'buyer' | 'hr' | 'restricted';
 export type AppLanguage = 'fa' | 'en';
 export type EnabledModule = 'medical_supplies' | 'hr_payroll' | 'fixed_assets';
 export type UiExperienceMode = 'simple' | 'pro';

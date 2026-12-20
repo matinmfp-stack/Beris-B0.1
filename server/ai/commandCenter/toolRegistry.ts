@@ -59,11 +59,17 @@ function canReadFinance(ctx: ResolvedBusinessContext): ToolPermissionCheckResult
 function canReadInventory(ctx: ResolvedBusinessContext, input: Record<string, unknown>): ToolPermissionCheckResult {
   if (!ctx.policyActive) return { allowed: false, reasonFa: 'حساب کاربری غیرفعال است.' };
   if (!ctx.activeShift) return { allowed: false, reasonFa: 'خارج از ساعات مجاز شیفت کاری.' };
+  if (ctx.effectiveRole === 'hr' || ctx.effectiveRole === 'restricted') {
+    return { allowed: false, reasonFa: 'نقش فعلی شما مجوز دسترسی به انبار را ندارد.' };
+  }
+  const hasFullWhAccess = isPrivileged(ctx) || ctx.effectiveRole === 'accountant';
+  if (!hasFullWhAccess && ctx.allowedWarehouseIds.length === 0) {
+    return { allowed: false, reasonFa: 'هیچ انباری به حساب کاربری شما تخصیص داده نشده است.' };
+  }
   const requestedWh = typeof input.warehouseId === 'string' && input.warehouseId.trim() ? input.warehouseId.trim() : undefined;
   if (
     requestedWh &&
-    !isPrivileged(ctx) &&
-    ctx.allowedWarehouseIds.length > 0 &&
+    !hasFullWhAccess &&
     !ctx.allowedWarehouseIds.includes(requestedWh)
   ) {
     return { allowed: false, reasonFa: 'دسترسی به انبار انتخاب‌شده در محدوده مجاز شما نیست.' };
@@ -91,8 +97,8 @@ function canCreateTask(ctx: ResolvedBusinessContext, input: Record<string, unkno
   if (
     requestedWh &&
     !isPrivileged(ctx) &&
-    ctx.allowedWarehouseIds.length > 0 &&
-    !ctx.allowedWarehouseIds.includes(requestedWh)
+    ctx.effectiveRole !== 'accountant' &&
+    (ctx.allowedWarehouseIds.length === 0 || !ctx.allowedWarehouseIds.includes(requestedWh))
   ) {
     return { allowed: false, reasonFa: 'ایجاد وظیفه برای انبار خارج از محدوده مجاز نیست.' };
   }

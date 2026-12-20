@@ -82,6 +82,9 @@ import { registerMasterDataRoutes, validateOptionalImageDataUrl } from './server
 import { registerOsCoreRoutes } from './server/routes/osCore.ts';
 import { registerAiCommandCenterRoutes } from './server/routes/aiCommandCenter.ts';
 import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
+import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
+import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
+import { registerSearchRoutes } from './server/routes/search.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -613,7 +616,7 @@ app.post(
 app.post(
   '/api/invoices',
   requireAuth,
-  requireRole(['owner', 'accountant', 'salesperson']),
+  requireRole(['owner', 'accountant', 'salesperson', 'buyer']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
@@ -633,6 +636,19 @@ app.post(
       docKind = 'invoice',
       warehouseId,
     } = req.body ?? {};
+
+    if (s.role === 'salesperson' && (type === 'purchase' || type === 'purchase_return')) {
+      res.status(403).json({
+        error: 'فروشنده مجوز ثبت فاکتور خرید یا برگشت از خرید را ندارد.',
+      });
+      return;
+    }
+    if (s.role === 'buyer' && (type === 'sale' || type === 'sale_return')) {
+      res.status(403).json({
+        error: 'کارشناس خرید فقط مجاز به ثبت اسناد خرید است.',
+      });
+      return;
+    }
 
     try {
       const result = executeIdempotentMutation(db, {
@@ -1618,7 +1634,7 @@ app.get('/api/ai/status', requireAuth, (req: AuthenticatedRequest, res) => {
   res.json({ aiStatus: getDefaultAiStatus(modeParam) });
 });
 
-// AI Command Parser (never computes numbers; returns structured draft or clarifying question)
+// AI Command Parser (never computes numbers; understands full scoped business context!)
 app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { text, providerMode } = req.body ?? {};
@@ -1627,24 +1643,107 @@ app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) 
     return;
   }
 
-  const parties = db
-    .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
-  const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+  let scopedParties: Array<{ id: string; name: string; type: string }> = [];
+  let scopedProducts: Array<{ id: string; name: string; unit: string; unitPriceRial: number; stockQty?: number }> = [];
+  let businessSummary: {
+    businessName: string;
+    tradeSegment: string;
+    activeRole: string;
+    warehouses: string[];
+    cashAndBankTomanText: string;
+    receivables7dText: string;
+    payables7dText: string;
+    operatingProfitText: string;
+    bouncedChecksCount: number;
+    dueSoonChecksCount: number;
+    lowStockNames: string[];
+    overdueCustomers: Array<{ name: string; balanceText: string; overdueDays: number }>;
+    pendingReviewsCount: number;
+  } | undefined;
+
+  try {
+    const snapshot = getUserScopedWorkspaceSnapshot(
+      db,
+      { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
+      { includeWorkTasks: false }
+    );
+    scopedParties = snapshot.parties.map((p) => ({ id: p.id, name: p.name, type: p.type }));
+    scopedProducts = snapshot.products.map((p) => ({
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      unitPriceRial: p.unitPriceRial,
+      stockQty: p.stockQty,
+    }));
+
+    const today = todayIsoDate();
+    const liquidity = computeLiquiditySummary(
+      snapshot.journalEntries,
+      snapshot.invoices,
+      snapshot.checks,
+      today
+    );
+    const pnl = computeProfitAndLoss(snapshot.journalEntries);
+    const partyBalances = computePartyBalances(
+      snapshot.parties,
+      snapshot.invoices,
+      snapshot.checks,
+      snapshot.journalEntries,
+      today
+    );
+    businessSummary = {
+      businessName: snapshot.business.name,
+      tradeSegment: snapshot.business.tradeSegment,
+      activeRole: s.role,
+      warehouses: snapshot.warehouses.map((w) => w.name),
+      cashAndBankTomanText: formatToman(liquidity.totalLiquidRial),
+      receivables7dText: formatToman(liquidity.receivablesDue7DaysRial),
+      payables7dText: formatToman(liquidity.payablesDue7DaysRial),
+      operatingProfitText: formatToman(pnl.operatingProfitRial),
+      bouncedChecksCount: snapshot.checks.filter((c) => c.status === 'bounced').length,
+      dueSoonChecksCount: snapshot.checks.filter(
+        (c) =>
+          (c.status === 'in_flow' || c.status === 'deposited') &&
+          getCheckReminderStage(c.dueDateIso, today) !== null
+      ).length,
+      lowStockNames: snapshot.products
+        .filter((p) => p.stockQty <= p.minStockThreshold)
+        .slice(0, 8)
+        .map((p) => p.name),
+      overdueCustomers: partyBalances
+        .filter((p) => p.netReceivableRial > 0)
+        .sort((a, b) => b.netReceivableRial - a.netReceivableRial)
+        .slice(0, 5)
+        .map((p) => ({
+          name: p.partyName,
+          balanceText: formatToman(p.netReceivableRial),
+          overdueDays: p.maxOverdueDays,
+        })),
+      pendingReviewsCount: snapshot.reviewQueue.filter((r) => r.status === 'pending').length,
+    };
+  } catch {
+    const rawParties = db
+      .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
+      .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
+    const rawProducts = db
+      .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
+      .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    scopedParties = rawParties;
+    scopedProducts = rawProducts.map((p) => ({
+      id: p.id,
+      name: p.name,
+      unit: p.unit,
+      unitPriceRial: p.unit_price_rial,
+    }));
+  }
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
     const { result: parsed, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
       provider.parseCommand(String(text), {
-        parties,
-        products: products.map((p) => ({
-          id: p.id,
-          name: p.name,
-          unit: p.unit,
-          unitPriceRial: p.unit_price_rial,
-        })),
+        parties: scopedParties,
+        products: scopedProducts,
+        businessSummary,
       })
     );
 
@@ -1818,29 +1917,56 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
   }
 });
 
-// AI Photo -> Invoice OCR (isolated behind provider interface, inserts into Review Queue, NEVER auto-saves!)
+// AI Photo / PDF -> Invoice OCR (isolated behind provider interface, inserts into Review Queue, NEVER auto-saves!)
 app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
-  const { imageDataUrl, title = 'عکس فاکتور جدید', providerMode } = req.body ?? {};
-  if (!imageDataUrl || typeof imageDataUrl !== 'string' || !imageDataUrl.startsWith('data:image/')) {
-    res.status(400).json({ error: 'تصویر معتبر فاکتور ارسال نشده است.' });
+  const { imageDataUrl, title = 'سند فاکتور جدید', providerMode } = req.body ?? {};
+  const isImageData =
+    typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:image/');
+  const isPdfData =
+    typeof imageDataUrl === 'string' && imageDataUrl.startsWith('data:application/pdf;base64,');
+  if (!imageDataUrl || typeof imageDataUrl !== 'string' || (!isImageData && !isPdfData)) {
+    res.status(400).json({ error: 'فایل معتبر تصویر (JPG/PNG/WebP) یا PDF ارسال نشده است.' });
     return;
   }
 
-  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match) {
-    res.status(400).json({ error: 'فرمت تصویر پشتیبانی نمی‌شود.' });
-    return;
-  }
   let mimeType: string;
   let base64Data: string;
-  try {
-    const validated = validateBase64Image(match[2], match[1]);
-    mimeType = validated.mimeType;
-    base64Data = validated.cleanBase64;
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
-    return;
+  if (isPdfData) {
+    const cleanPdfBase64 = imageDataUrl.slice('data:application/pdf;base64,'.length).trim();
+    if (!cleanPdfBase64 || !/^[A-Za-z0-9+/=]+$/.test(cleanPdfBase64)) {
+      res.status(400).json({ error: 'ساختار فایل PDF نامعتبر است.' });
+      return;
+    }
+    const approxBytes = Math.floor((cleanPdfBase64.length * 3) / 4);
+    if (approxBytes <= 0 || approxBytes > 6 * 1024 * 1024) {
+      res.status(400).json({ error: 'حجم فایل PDF باید کمتر از ۶ مگابایت باشد.' });
+      return;
+    }
+    if (providerMode === 'local') {
+      res.status(503).json({
+        error:
+          'استخراج خودکار فایل PDF نیازمند سرویس آنلاین هوش مصنوعی (پیکربندی کلید API سرور) است و در حالت آفلاین انجام نمی‌شود.',
+        aiStatus: getDefaultAiStatus('local'),
+      });
+      return;
+    }
+    mimeType = 'application/pdf';
+    base64Data = cleanPdfBase64;
+  } else {
+    const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) {
+      res.status(400).json({ error: 'فرمت تصویر پشتیبانی نمی‌شود.' });
+      return;
+    }
+    try {
+      const validated = validateBase64Image(match[2], match[1]);
+      mimeType = validated.mimeType;
+      base64Data = validated.cleanBase64;
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
+      return;
+    }
   }
 
   const parties = db
@@ -2275,6 +2401,9 @@ registerMasterDataRoutes(app);
 registerOsCoreRoutes(app);
 registerWorkCenterRoutes(app);
 registerAiCommandCenterRoutes(app);
+registerExperienceOsRoutes(app);
+registerEnterpriseOpsRoutes(app);
+registerSearchRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {

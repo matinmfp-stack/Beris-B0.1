@@ -24,12 +24,24 @@ export function GlassCard({
   children,
   className = '',
   as: Tag = 'div',
+  'aria-label': ariaLabel,
+  'data-testid': dataTestId,
 }: {
   children: ReactNode;
   className?: string;
   as?: 'div' | 'section' | 'article';
+  'aria-label'?: string;
+  'data-testid'?: string;
 }) {
-  return <Tag className={`glass-card p-5 ${className}`}>{children}</Tag>;
+  return (
+    <Tag
+      className={`glass-card p-5 ${className}`}
+      aria-label={ariaLabel}
+      data-testid={dataTestId}
+    >
+      {children}
+    </Tag>
+  );
 }
 
 /**

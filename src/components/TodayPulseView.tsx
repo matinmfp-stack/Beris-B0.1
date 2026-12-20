@@ -44,6 +44,11 @@ import {
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
 import { AiBriefingCard } from './home/AiBriefingCard.tsx';
 import { type HomeInspectorPayload, KpiDetailPanel } from './home/KpiDetailPanel.tsx';
+import {
+  resolveWorkspaceArchetype,
+  WorkspaceDashboardView,
+} from './home/WorkspaceDashboardView.tsx';
+import { OnboardingGuideCard } from './experience/OnboardingGuideCard.tsx';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
@@ -82,6 +87,8 @@ interface TodayPulseViewProps {
   onOpenOnboardingImport?: (mode: 'photos' | 'excel' | 'scratch') => void;
   onQuickAction?: (kind: QuickActionKind) => void;
   onOpenPersonalWorkspace?: () => void;
+  onOpenDailyClosing?: () => void;
+  authToken?: string | null;
   uiMode?: 'simple' | 'pro';
   onToggleUiMode?: (next: 'simple' | 'pro') => void;
   showBriefing?: boolean;
@@ -122,6 +129,8 @@ export function TodayPulseView({
   onOpenOnboardingImport,
   onQuickAction,
   onOpenPersonalWorkspace,
+  onOpenDailyClosing,
+  authToken = null,
   uiMode: uiModeProp,
   onToggleUiMode,
   showBriefing = true,
@@ -129,9 +138,14 @@ export function TodayPulseView({
   const { t, lang, formatMoney, formatDate } = useI18n();
   const isEn = lang === 'en';
   const ArrowIcon = isEn ? ArrowRight : ArrowLeft;
-  const { activeWarehouseId, uiPrefs, setUiModeOverride } = useWorkspaceContext();
+  const { activeWarehouseId, activeWorkspaceId, activeWorkspaceDef, uiPrefs, setUiModeOverride } =
+    useWorkspaceContext();
   const effectiveUiMode = uiPrefs.uiModeOverride ?? uiModeProp ?? workspace.business.settings.uiMode ?? 'pro';
   const isSimple = effectiveUiMode === 'simple';
+  const archetype = useMemo(
+    () => resolveWorkspaceArchetype(activeRoleId, activeWorkspaceId),
+    [activeRoleId, activeWorkspaceId]
+  );
 
   const today = todayIsoDate();
   const [confirmingInvoice, setConfirmingInvoice] = useState<InvoiceRecord | null>(null);
@@ -234,7 +248,13 @@ export function TodayPulseView({
             <div className="text-xs text-[var(--text-secondary)] flex flex-wrap items-center gap-2 tabular-nums">
               <span>{isEn ? formatDate(today) : jalaliDateLabel(today)}</span>
               <span aria-hidden="true">·</span>
-              <span>{roleTitle}</span>
+              <span>
+                {activeWorkspaceDef
+                  ? isEn
+                    ? activeWorkspaceDef.labelEn
+                    : activeWorkspaceDef.labelFa
+                  : roleTitle}
+              </span>
               <span aria-hidden="true">·</span>
               <span>{isEn ? bundle.warehouseLabelEn : bundle.warehouseLabelFa}</span>
               <span aria-hidden="true">·</span>
@@ -280,6 +300,15 @@ export function TodayPulseView({
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs">
+              {onOpenDailyClosing && (
+                <button
+                  type="button"
+                  onClick={onOpenDailyClosing}
+                  className="text-[var(--text-primary)] hover:text-[var(--brand-primary)] font-medium inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                >
+                  <span>{t('جمع‌بندی پایان روز', 'Daily Closing')}</span>
+                </button>
+              )}
               {onOpenPersonalWorkspace && (
                 <button
                   type="button"
@@ -335,7 +364,11 @@ export function TodayPulseView({
           </span>
         </div>
 
-        <div className={`grid grid-cols-1 sm:grid-cols-2 ${bundle.kpis.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
+        <div
+          className={`grid grid-cols-1 sm:grid-cols-2 ${
+            bundle.kpis.length >= 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+          } gap-4`}
+        >
           {bundle.kpis.map((kpi) => {
             const displayValue =
               kpi.value === null
@@ -417,6 +450,19 @@ export function TodayPulseView({
         })}
       </section>
 
+      {/* Distinct Workspace-Specific Operational Deck & Tailored Simple Mode */}
+      <WorkspaceDashboardView
+        workspace={workspace}
+        archetype={archetype}
+        activeWarehouseId={activeWarehouseId}
+        isSimple={isSimple}
+        isEn={isEn}
+        onOpenPillar={onOpenPillar}
+        onOpenQuickScan={onOpenQuickScan}
+        onOpenNewSale={onOpenNewSale}
+        onShowAdvanced={() => handleModeSwitch('pro')}
+      />
+
       {/* Dedicated Critical Alerts (strictly separated from normal tasks, deduplicated) */}
       {bundle.alerts.length > 0 && (
         <GlassCard
@@ -462,8 +508,34 @@ export function TodayPulseView({
         </GlassCard>
       )}
 
-      {/* New-Business 10-Minute Onboarding */}
-      {isNewBusiness && (
+      {/* Persistent Guided 10-Minute Onboarding (authenticated sessions) */}
+      {authToken && (
+        <OnboardingGuideCard
+          authToken={authToken}
+          onTriggerAction={(kind) => {
+            if (kind === 'warehouse') onOpenPillar('workflow', 'inventory');
+            else if (kind === 'policies') onOpenPillar('command', 'policies');
+            else if (kind === 'import' || kind === 'migration_preview') {
+              if (onOpenOnboardingImport) onOpenOnboardingImport('excel');
+              else onOpenPillar('command', 'settings');
+            } else {
+              onOpenPillar('command', 'settings');
+            }
+          }}
+          onOpenQuickScan={() =>
+            onOpenOnboardingImport ? onOpenOnboardingImport('photos') : onOpenQuickScan()
+          }
+          onOpenImportExcel={() =>
+            onOpenOnboardingImport ? onOpenOnboardingImport('excel') : onOpenPillar('command', 'settings')
+          }
+          onOpenNewSale={() =>
+            onOpenOnboardingImport ? onOpenOnboardingImport('scratch') : onOpenNewSale()
+          }
+        />
+      )}
+
+      {/* New-Business 10-Minute Onboarding Fallback (for test/unauth preview contexts) */}
+      {isNewBusiness && !authToken && (
         <GlassCard as="section" className="girih-subtle-bg space-y-4">
           <div>
             <h2 className="text-base font-bold">راه‌اندازی در ۱۰ دقیقه</h2>
@@ -537,10 +609,11 @@ export function TodayPulseView({
         </GlassCard>
       )}
 
-      {/* Main Split: Today Priorities + Dual Reasoning (Opportunity / Risk) */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-        {/* Today Priorities */}
-        <GlassCard as="section" className="lg:col-span-7 space-y-3">
+      {/* Main Split: Today Priorities + Dual Reasoning (Opportunity / Risk) — hidden in Simple Mode for clarity */}
+      {!isSimple && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          {/* Today Priorities */}
+          <GlassCard as="section" className="lg:col-span-7 2xl:col-span-8 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold">
               {t('اقدام‌های اولویت‌دار امروز', "Today's Priorities")}
@@ -612,7 +685,7 @@ export function TodayPulseView({
         </GlassCard>
 
         {/* Dual-Reasoning Card (Opportunity vs Risk) for Major Decision */}
-        <GlassCard as="section" className="lg:col-span-5 space-y-4">
+        <GlassCard as="section" className="lg:col-span-5 2xl:col-span-4 space-y-4">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-base font-bold">
               {t('استدلال دوگانه تصمیم کلیدی', 'Key Decision Reasoning')}
@@ -687,7 +760,8 @@ export function TodayPulseView({
             </div>
           )}
         </GlassCard>
-      </div>
+        </div>
+      )}
 
       {/* Non-blocking Daily Briefing from real /api/ai/briefing */}
       {showBriefing && !isNewBusiness && (

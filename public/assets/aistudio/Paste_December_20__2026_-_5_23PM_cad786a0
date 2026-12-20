@@ -1,0 +1,1462 @@
+# BERIS 3.0 — COMPLETE BUSINESS OPERATING SYSTEM TRANSFORMATION
+## MASTER IMPLEMENTATION DIRECTIVE
+### Organization OS · Role-Based Workspaces · Deep Operational Workflows · Intelligent Business Infrastructure
+
+---
+
+# 0. YOUR MISSION
+
+You are acting as a complete senior product and engineering organization responsible for transforming Beris into a professional, production-oriented Intelligent Business Operating System.
+
+Your responsibilities combine:
+
+- Principal Software Architect
+- Senior Backend Engineer
+- Senior Frontend Engineer
+- Enterprise Security Architect
+- ERP and Accounting Domain Architect
+- Product Designer and UX Architect
+- QA and Reliability Engineer
+- AI Systems Engineer
+- Business Process Analyst
+
+Repository:
+
+`https://github.com/matinfalahatpisheh-tech/Beris0.1`
+
+Work directly on the existing repository.
+
+This is an implementation assignment, not a planning exercise.
+
+You must inspect the current codebase, understand its architecture, preserve working functionality, identify implementation gaps, and make the necessary changes directly.
+
+Do not merely produce recommendations, mockups, architecture diagrams, TODO lists, or documentation.
+
+Implement the changes.
+
+Do not ask the user to approve ordinary technical decisions. Make reasonable professional decisions independently.
+
+Do not create dozens of artificial development phases. Organize the implementation into the four major workstreams described below and execute them continuously.
+
+The final objective is not to make Beris bigger.
+
+It is to make Beris substantially more complete, reliable, intelligent, coherent, and usable.
+
+# 1. PRODUCT VISION
+
+Beris must evolve from a collection of business modules into an Intelligent Business Operating System.
+
+The product must support the actual operation of a growing company.
+
+It must coordinate:
+
+- People
+- Roles
+- Departments
+- Responsibilities
+- Financial operations
+- Procurement
+- Sales
+- Inventory
+- Warehousing
+- Logistics
+- Customer relationships
+- Suppliers
+- Human resources
+- Documents
+- Tasks
+- Approvals
+- Communication
+- Business intelligence
+- AI agents
+- Organizational knowledge
+- Business policies
+
+The system must be powerful internally and exceptionally simple externally.
+
+A nontechnical employee should be able to understand their workspace without learning the entire software.
+
+A business owner should be able to understand the health of the organization without manually collecting information from every department.
+
+A department manager should be able to manage the complete lifecycle of their department's work.
+
+An AI agent should be able to assist with real operations, but never bypass authorization, financial controls, approval policies, or audit requirements.
+
+# 2. NON-NEGOTIABLE IMPLEMENTATION RULES
+
+Before changing code:
+
+1. Inspect the complete repository and current branch.
+2. Read the existing architecture documents and role/permission matrices.
+3. Inspect all recent implementation commits.
+4. Identify existing services, database models, routes, migrations, tests, and UI components.
+5. Identify incomplete or contradictory implementations.
+6. Create a dedicated development branch.
+7. Preserve existing user data and backward compatibility.
+
+Never assume a feature is complete merely because a document says it is complete.
+
+Verify implementation in actual code.
+
+Never replace working functionality with mock data.
+
+Never introduce fake success states.
+
+Never silently swallow errors.
+
+Never bypass existing validation to make tests pass.
+
+Never weaken security to simplify implementation.
+
+Never allow AI-generated operations to directly bypass domain services.
+
+Never expose sensitive data in frontend state merely because the UI hides the corresponding navigation item.
+
+Every authorization decision must be enforced on the server.
+
+All financial and inventory operations must be transactional, auditable, and idempotent where appropriate.
+
+Every database change must have a safe migration strategy.
+
+Do not perform destructive migrations.
+
+# WORKSTREAM A — ORGANIZATION, SECURITY AND TRUE ROLE ISOLATION
+
+This is the highest-priority workstream.
+
+The system must support multiple people, departments, responsibilities, and levels of access without exposing unrelated organizational information.
+
+## A1. Separate organizational identity concepts
+
+Implement or complete the following independent concepts:
+
+- Organization
+- Company
+- Branch
+- Department
+- Team
+- Employee
+- User Account
+- Position
+- Position Assignment
+- Permission Role
+- Permission
+- Data Scope
+- Workspace
+- Workspace Membership
+- Delegation
+- Approval Authority
+
+Do not collapse these concepts into one role field.
+
+A person may have multiple assignments.
+
+A user may have more than one authorized workspace.
+
+An employee may exist without a user account.
+
+A user account may have access to multiple companies or branches, subject to explicit authorization.
+
+The system must support effective dates, expiration dates, temporary assignments, and revocation.
+
+## A2. Implement real server-side authorization
+
+Build a centralized authorization engine.
+
+Every protected operation must evaluate:
+
+- User identity
+- Organization
+- Active company
+- Active branch
+- Active position
+- Effective permissions
+- Resource ownership
+- Department scope
+- Warehouse scope
+- Customer scope
+- Assigned employee scope
+- Record sensitivity
+- Operation type
+- Approval authority
+- Delegation status
+
+Support permission actions such as:
+
+- read
+- create
+- update
+- delete
+- approve
+- reject
+- export
+- assign
+- execute
+- reconcile
+- post
+- reverse
+- manage
+
+Authorization must be deny-by-default.
+
+Empty scope lists must never mean unrestricted access.
+
+Missing scope information must never silently grant access.
+
+Unknown roles must never receive elevated privileges.
+
+Implement explicit separation of duties.
+
+A user must not be able to approve their own sensitive transaction unless a clearly defined policy explicitly permits it.
+
+## A3. Fix permission delegation
+
+Inspect the existing organization and delegation services.
+
+Only authorized users may create, change, or revoke delegations.
+
+A delegation must never grant privileges that the delegator does not possess.
+
+Implement:
+
+- Delegation authority validation
+- Maximum delegation scope
+- Effective start and end
+- Revocation
+- Audit history
+- Delegation approval where required
+- Conflict detection
+- Session permission refresh
+- Prevention of privilege escalation
+
+Test malicious and unauthorized delegation attempts.
+
+## A4. Enforce tenant and resource isolation
+
+Review every API route and service.
+
+A user must never gain access to another company's data by manipulating:
+
+- IDs
+- URL parameters
+- Request bodies
+- Query parameters
+- Search filters
+- Export requests
+- Background jobs
+- AI tool arguments
+
+Enforce organization and scope validation inside domain services, not only route middleware.
+
+Review all sensitive resources:
+
+- Payroll
+- HR records
+- Customer information
+- Supplier information
+- Financial documents
+- Journal entries
+- Bank statements
+- Inventory
+- Audit logs
+- Contracts
+- Internal communications
+- Management reports
+
+Create automated tests for cross-tenant access and horizontal privilege escalation.
+
+## A5. Segregation of duties
+
+Implement configurable policies for conflicting responsibilities.
+
+Examples:
+
+- Purchase requester cannot independently approve the same purchase above configured limits.
+- Invoice creator cannot independently approve sensitive invoice posting.
+- Payroll preparer cannot approve their own payroll batch.
+- Bank reconciliation creator cannot approve the same reconciliation when independent approval is required.
+- Warehouse operator cannot independently approve sensitive inventory adjustments.
+- Payment creator cannot independently authorize high-value payments.
+
+Support configurable exceptions with explicit authority, justification, and audit history.
+
+# WORKSTREAM B — INDEPENDENT WORKSPACES AND COMPLETE UX TRANSFORMATION
+
+This workstream defines the actual user experience of Beris.
+
+The application must become workspace-oriented rather than presenting every module to every user.
+
+## B1. Create a workspace for every responsibility
+
+Implement dedicated workspaces for:
+
+1. Owner / CEO
+2. Executive Management
+3. Operations Management
+4. Finance Manager
+5. General Accountant
+6. Accounts Receivable
+7. Accounts Payable
+8. Treasury
+9. Sales Manager
+10. Sales Representative
+11. Procurement Manager
+12. Procurement Officer
+13. Warehouse Manager
+14. Warehouse Operator
+15. Quality Control
+16. HR Manager
+17. HR Specialist
+18. Payroll Specialist
+19. Customer Support
+20. Logistics / Delivery
+21. Auditor
+22. System Administrator
+
+These are distinct workspace configurations, not necessarily separate user accounts.
+
+Support custom positions and workspace definitions.
+
+## B2. Workspace isolation must be real
+
+A workspace is not merely a visual theme.
+
+Each workspace must have its own:
+
+- Navigation
+- Dashboard
+- Work queues
+- Tasks
+- Notifications
+- Quick actions
+- Saved views
+- Reports
+- Operational metrics
+- Available commands
+- Relevant documents
+- AI assistant context
+- Recent activity
+
+A user must not see another department's private tasks, internal documents, notifications, or records unless they have explicit authorization.
+
+The following rules are mandatory:
+
+- Hiding a menu item is not authorization.
+- Hiding a dashboard card is not authorization.
+- Filtering data only in React is not authorization.
+- Search must enforce the same permissions as direct record access.
+- Exports must enforce the same permissions as normal views.
+- AI retrieval must enforce the same permissions as direct access.
+- Notifications must never leak restricted record details.
+- Global search must not reveal inaccessible records.
+- Workspace switching must re-evaluate all effective permissions.
+
+Fix the existing Work Pod and Work Center visibility behavior.
+
+In particular, eliminate unrestricted visibility caused by accountant exceptions, unassigned task behavior, or missing workspace membership checks.
+
+## B3. Workspace switching
+
+Build a polished workspace switcher.
+
+A user with multiple assignments should be able to switch between authorized workspaces.
+
+Each workspace switch must update:
+
+- Navigation
+- Theme
+- Dashboard
+- Data scope
+- Quick actions
+- Command palette
+- Notifications
+- AI context
+- Recent records
+
+Never let the selected workspace expand the user's underlying permissions.
+
+## B4. Design distinctive workspace identities
+
+Use one coherent Beris design system with subtle workspace-specific visual identities.
+
+Suggested visual directions:
+
+- Executive: deep navy, graphite, refined teal accents.
+- Finance: dark indigo, slate, restrained emerald.
+- Sales: deep blue, cyan accents.
+- Procurement: graphite, amber accents.
+- Warehouse: dark steel, blue accents.
+- HR: muted violet, soft neutral surfaces.
+- Support: teal, calm neutral surfaces.
+- Quality: slate, restrained green.
+- Logistics: dark graphite, orange accents.
+
+These are design directions, not rigid requirements.
+
+The design must remain professional, restrained, accessible, and visually consistent.
+
+Do not turn each workspace into a completely unrelated application.
+
+Use color to communicate context, not to decorate every component.
+
+Support dark mode and light mode.
+
+Respect Persian RTL and Jalali date conventions throughout the existing Persian interface.
+
+## B5. Executive workspace
+
+Build an Executive Control Room.
+
+It must provide:
+
+- Organization-wide health
+- Financial position
+- Cash position
+- Receivables and overdue debt
+- Payables
+- Sales performance
+- Procurement performance
+- Inventory valuation
+- Inventory risk
+- Operational bottlenecks
+- Pending approvals
+- Department performance
+- Customer concentration
+- Supplier concentration
+- Critical alerts
+- Business risks
+- Strategic decisions
+- Performance trends
+
+Every metric must have source traceability.
+
+The executive dashboard must not merely show decorative charts.
+
+Every important number must be clickable and lead to an authorized underlying explanation.
+
+## B6. Finance workspace
+
+Build a professional financial workspace containing:
+
+- Accounting overview
+- Journal entries
+- General ledger
+- Trial balance
+- Accounts receivable
+- Accounts payable
+- Customer balances
+- Supplier balances
+- Invoices
+- Settlements
+- Payment allocations
+- Checks
+- Treasury
+- Bank reconciliation
+- Cash flow
+- Cost centers
+- Financial reports
+- Period closing
+- Audit and exception queues
+
+Different finance positions must see different subsets.
+
+For example, a treasury officer must not automatically gain access to payroll or unrestricted general ledger editing.
+
+## B7. Sales workspace
+
+Include:
+
+- Leads
+- Opportunities
+- Customer pipeline
+- Customer profiles
+- Customer history
+- Quotations
+- Sales orders
+- Credit availability
+- Customer-specific pricing
+- Inventory availability
+- Reservations
+- Picking requests
+- Delivery status
+- Invoices
+- Collections
+- Returns
+- Complaints
+- Customer profitability
+
+A sales representative must only access assigned customers and explicitly authorized shared customer groups.
+
+## B8. Procurement workspace
+
+Include:
+
+- Purchase requests
+- Supplier directory
+- RFQs
+- Supplier quotations
+- Quote comparison
+- Purchase orders
+- Budget validation
+- Supplier confirmations
+- Shipment tracking
+- Goods receipts
+- Quality inspection
+- Invoice matching
+- Accounts payable
+- Payment scheduling
+- Supplier performance
+
+## B9. Warehouse workspace
+
+Include:
+
+- Stock overview
+- Warehouse locations
+- Receiving
+- Put-away
+- Picking
+- Packing
+- Dispatch
+- Transfers
+- Cycle counting
+- Stock adjustments
+- Lot and serial tracking
+- Expiry tracking
+- FEFO
+- FIFO
+- Quarantine
+- Damaged goods
+- Returns
+- Barcode and QR operations
+- Low-stock alerts
+
+Warehouse operators should receive operational interfaces optimized for fast execution rather than financial management screens.
+
+## B10. HR workspace
+
+Include:
+
+- Employee directory
+- Organization chart
+- Departments
+- Positions
+- Contracts
+- Attendance
+- Shifts
+- Leave
+- Overtime
+- Missions
+- Employee documents
+- Payroll
+- Advances
+- Loans
+- Allowances
+- Deductions
+- Payslips
+- Exit settlement
+
+Sensitive HR records must have explicit permission and field-level access where appropriate.
+
+## B11. Work Center
+
+Make Work Center the central execution area for every user.
+
+It must support:
+
+- My tasks
+- Team tasks
+- Assigned approvals
+- Pending requests
+- Overdue tasks
+- Delegated tasks
+- Handoffs
+- Escalations
+- AI missions
+- Comments
+- Attachments
+- Activity history
+- Completion criteria
+
+Each task must have:
+
+- Creator
+- Owner
+- Responsible team
+- Priority
+- Due date
+- Status
+- Related business record
+- Attachments
+- Comments
+- Audit history
+- Approval requirements
+- Completion criteria
+
+Implement visibility rules for every task.
+
+An unassigned task must not automatically become visible to every user.
+
+# WORKSTREAM C — COMPLETE AND DEEP OPERATIONAL MODULES
+
+The current modules must become complete operational workflows.
+
+Do not add another layer of superficial navigation.
+
+Every module must support the complete lifecycle of its business process.
+
+## C1. Procurement lifecycle
+
+Implement and verify:
+
+Purchase Requisition
+→ Budget Validation
+→ Approval
+→ RFQ
+→ Supplier Quotations
+→ Quote Comparison
+→ Purchase Order
+→ Supplier Confirmation
+→ Shipment Tracking
+→ Goods Receipt
+→ Quality Inspection
+→ Supplier Invoice
+→ Three-Way Match
+→ Accounts Payable
+→ Payment Scheduling
+→ Payment
+→ Supplier Performance Review
+
+Important rules:
+
+- Purchase Order does not increase inventory.
+- Goods Receipt increases physical inventory.
+- Supplier Invoice creates the appropriate financial liability.
+- Partial receipts must be supported.
+- Partial invoicing must be supported.
+- Over-receipt and under-receipt require configured tolerances or approval.
+- Supplier invoice matching must compare PO, GRN, quantities, prices, tax, and discrepancies.
+- Rejected goods must not enter available inventory.
+- Every transition must be auditable.
+
+## C2. Sales lifecycle
+
+Implement and verify:
+
+Lead
+→ Opportunity
+→ Quotation
+→ Credit Check
+→ Sales Order
+→ Inventory Reservation
+→ Picking
+→ Packing
+→ Dispatch
+→ Proof of Delivery
+→ Invoice
+→ Collection
+→ Settlement
+→ Returns
+→ Customer Support
+
+Support:
+
+- Partial fulfillment
+- Backorders
+- Partial deliveries
+- Customer-specific pricing
+- Discounts and approval limits
+- Credit limits
+- Credit holds
+- Multiple payment instruments
+- Delivery failures
+- Returns and refunds
+- Customer complaints
+- Sales commissions
+- Customer profitability
+
+A quotation must not silently reserve stock or create accounting entries.
+
+## C3. Financial settlement engine
+
+Implement a persistent settlement model.
+
+Support:
+
+- Multiple invoices per settlement
+- Multiple payments per invoice
+- Partial payments
+- Partial allocations
+- Unallocated advances
+- Overpayments
+- Mixed payment methods
+- Reversals
+- Refunds
+- Payment references
+- Payment dates
+- Counterparties
+- Allocation history
+
+Support combinations of:
+
+- Cash
+- Bank transfer
+- POS
+- Cheque
+- Credit
+- Advance balance
+
+Every settlement must reconcile to accounting entries and invoice balances.
+
+No payment may be counted twice.
+
+## C4. Cheque lifecycle
+
+Implement an independent cheque registry.
+
+Support:
+
+- Received cheques
+- Issued cheques
+- Bank and branch
+- Cheque number
+- Due date
+- Amount
+- Counterparty
+- Related settlement
+- Deposit
+- Collection
+- Clearing
+- Return
+- Cancellation
+- Replacement
+- Reminder
+- Audit trail
+
+Cheque status must not be inferred from a simple invoice payment field.
+
+## C5. Treasury and bank reconciliation
+
+Build a complete bank reconciliation experience.
+
+Support:
+
+- Bank accounts
+- Statement imports
+- CSV and Excel import
+- Column mapping
+- Duplicate detection
+- Transaction references
+- Amount matching
+- Date tolerance
+- Counterparty matching
+- Description matching
+- Multi-signal matching
+- Suggested matches
+- Manual review
+- Unmatched transactions
+- Reconciliation sessions
+- Approval
+- Reversal
+- Historical reconciliation
+- Difference reports
+
+A reconciliation must never be marked complete while unexplained differences remain, unless an authorized user records an explicit adjustment with justification.
+
+## C6. Inventory and warehouse engine
+
+Maintain distinct quantities:
+
+- Physical
+- Available
+- Reserved
+- In Transit
+- Expected
+- Quarantined
+- Damaged
+- Expired
+
+Do not calculate inventory from unrelated drafts or preliminary orders.
+
+Use authoritative inventory events.
+
+Support:
+
+- Multiple warehouses
+- Bin locations
+- Product units and conversions
+- Lot and serial tracking
+- Expiry dates
+- FEFO/FIFO
+- Transfers
+- Reservations
+- Picking
+- Goods receipts
+- Returns
+- Adjustments
+- Stock counts
+- Quarantine
+- Quality release
+- Inventory valuation
+
+A returned product must not automatically become saleable inventory without the required inspection.
+
+## C7. Logistics
+
+Implement:
+
+- Delivery orders
+- Driver assignment
+- Vehicle assignment
+- Dispatch
+- Route and stop sequencing
+- Delivery windows
+- Proof of delivery
+- Signature
+- Delivery photographs
+- Failed delivery
+- Partial delivery
+- Returned shipments
+- Transport cost
+- Delivery performance
+
+Use mobile-friendly operational screens.
+
+## C8. Customer support and quality
+
+Implement:
+
+- Support tickets
+- Ticket ownership
+- Assignment
+- Priority
+- SLA
+- Escalation
+- Customer communication
+- Attachments
+- Complaint history
+- Product returns
+- Warranty
+- Quality inspection
+- Nonconformance
+- Corrective action
+- Preventive action
+- Supplier quality
+- Product recall
+
+Connect tickets and quality cases to actual customer, order, invoice, product, and supplier records.
+
+## C9. Document Center
+
+Create a unified document management system.
+
+Support:
+
+- Upload
+- Classification
+- Document types
+- Versioning
+- Relationships
+- Access control
+- Search
+- Expiration
+- Reminders
+- Approval
+- Archive
+- Source traceability
+
+Documents must be linked to canonical business records.
+
+Do not create multiple disconnected copies of the same document.
+
+## C10. Master Data Management
+
+Improve master data quality for:
+
+- Customers
+- Suppliers
+- Products
+- Product categories
+- Units
+- Warehouses
+- Locations
+- Employees
+- Accounts
+- Payment methods
+- Tax profiles
+- Branches
+- Departments
+- Cost centers
+
+Support:
+
+- Duplicate detection
+- Merge workflow
+- Validation
+- Change history
+- Required fields
+- Inactive records
+- Data quality scoring
+
+# WORKSTREAM D — AI, DATA INTELLIGENCE AND PRODUCT MATURITY
+
+## D1. Beris AI operating model
+
+The AI system must be context-aware and permission-aware.
+
+Each workspace must have a different AI context.
+
+Examples:
+
+Finance AI:
+- Explain financial discrepancies.
+- Identify unusual balances.
+- Draft reconciliation suggestions.
+- Explain overdue receivables.
+- Prepare financial summaries.
+
+Sales AI:
+- Summarize customer history.
+- Identify sales opportunities.
+- Detect unusual discounts.
+- Suggest follow-up tasks.
+- Analyze customer profitability.
+
+Procurement AI:
+- Compare supplier quotations.
+- Identify unusual prices.
+- Detect procurement delays.
+- Analyze supplier performance.
+- Suggest reorder timing.
+
+Warehouse AI:
+- Predict stock shortages.
+- Identify expiry risk.
+- Suggest replenishment.
+- Detect inventory anomalies.
+
+HR AI:
+- Summarize authorized workforce information.
+- Detect staffing bottlenecks.
+- Identify missing employee documentation.
+- Assist with workforce planning.
+
+Executive AI:
+- Explain organizational performance.
+- Identify bottlenecks.
+- Summarize cross-department dependencies.
+- Highlight risks and decisions requiring attention.
+
+AI must never retrieve information beyond the current user's permissions.
+
+## D2. Safe AI execution architecture
+
+Implement the following execution model:
+
+Intent
+→ Context Retrieval
+→ Permission Validation
+→ Action Planning
+→ Policy Validation
+→ Preview
+→ Human Approval
+→ Execution Through Domain Services
+→ Verification
+→ Audit
+→ Explanation
+
+AI must never directly write arbitrary database records.
+
+Use a controlled tool registry.
+
+Every tool must have:
+
+- Defined input schema
+- Permission requirements
+- Data scope
+- Validation
+- Approval requirements
+- Idempotency
+- Execution logging
+- Result verification
+
+Protect against prompt injection from documents, customer messages, uploaded files, and external sources.
+
+Treat retrieved content as untrusted data.
+
+## D3. Intelligent data migration
+
+Build a professional Migration Studio.
+
+Prioritize:
+
+1. Excel
+2. CSV
+3. PDF
+4. Images and scans
+5. Accounting exports
+6. Supported legacy software exports
+
+Implement:
+
+- File ingestion
+- Source detection
+- Column mapping
+- Field normalization
+- Duplicate detection
+- Entity matching
+- Validation
+- Reconciliation
+- Preview
+- Review queue
+- Approval
+- Import
+- Verification
+- Rollback strategy where technically possible
+
+Support historical records and opening balances separately.
+
+Never import historical transactions and opening balances in a way that double-counts balances.
+
+Preserve source references, file hashes, row numbers, page numbers, and correction history.
+
+## D4. OCR and document intelligence
+
+Improve OCR using an extensible pipeline.
+
+Support:
+
+- Persian
+- English
+- Arabic numerals
+- Persian numerals
+- Mixed-language documents
+- Jalali dates
+- Gregorian dates
+- Rial
+- Toman
+- Tables
+- Multi-page PDFs
+- Scanned documents
+- Invoice layouts
+- Handwriting where technically supported
+
+Use confidence scoring.
+
+Low-confidence fields must enter a review queue.
+
+Never claim 100% OCR accuracy.
+
+Never post accounting or inventory transactions directly from OCR output without deterministic validation and required human approval.
+
+## D5. Business intelligence
+
+Implement trustworthy analytical metrics.
+
+Examples:
+
+- Gross margin
+- Net margin
+- Contribution margin
+- Customer profitability
+- Supplier performance
+- Inventory turnover
+- Days inventory outstanding
+- Receivable aging
+- Payable aging
+- Cash conversion cycle
+- Working capital
+- Forecast demand
+- Expiry risk
+- Employee productivity
+- Department workload
+- Operational SLA
+
+Every metric must have:
+
+- Definition
+- Formula
+- Source data
+- Time range
+- Filters
+- Calculation timestamp
+- Drill-down path
+
+Never mix quantities with different units.
+
+Never present forecasts as observed facts.
+
+## D6. Advanced innovation layer
+
+After the core workflows are reliable, implement the most useful of these capabilities:
+
+1. Zero-Trust Number Provenance Graph
+   Every important business number must be traceable to its source records.
+
+2. Inline Decision Twin
+   Preview the financial and operational consequences of a decision before execution.
+
+3. Dynamic AI Authority Contract
+   Each AI action must operate within a specific, limited, revocable authority.
+
+4. Approval Fatigue Detector
+   Detect approval bottlenecks and overloaded approvers.
+
+5. Time-Cost Profitability Ledger
+   Include operational time costs in customer, order, and process profitability.
+
+6. Organizational Time-Machine
+   Reconstruct organizational state at a historical point in time.
+
+7. Conversational Policy Compiler
+   Convert authorized natural-language policies into structured rules, with validation and approval.
+
+8. Pre-Flight Audit Dry-Run
+   Detect likely accounting and compliance problems before posting or closing.
+
+Do not implement these as decorative dashboards.
+
+Each capability must connect to actual business data and have measurable operational value.
+
+# 3. COMPLETE UI/UX REDESIGN
+
+You have permission to redesign the application shell, navigation, module placement, dashboards, forms, tables, and workspace layouts.
+
+Preserve the existing brand identity where it is useful.
+
+Do not preserve poor interaction patterns merely because they already exist.
+
+Build a coherent design system.
+
+## Application shell
+
+Improve:
+
+- Workspace selector
+- Company selector
+- Branch selector
+- Role/position indicator
+- Context-aware sidebar
+- Global search
+- Command palette
+- Notifications
+- Work Center
+- Profile and preferences
+- Responsive layout
+
+## Navigation
+
+Navigation must be generated from the effective permissions and workspace configuration.
+
+Use one canonical navigation registry.
+
+Remove duplicated role filtering from desktop, mobile, and command palette.
+
+Do not expose unauthorized destinations.
+
+## Forms
+
+Professional forms must include:
+
+- Clear field labels
+- Inline validation
+- Helpful error messages
+- Appropriate defaults
+- Keyboard navigation
+- Persian number handling
+- Jalali date selection
+- Save draft
+- Submit
+- Approval state
+- Duplicate prevention
+- Change history
+
+## Tables
+
+Improve large business tables with:
+
+- Search
+- Filters
+- Sorting
+- Column configuration
+- Pagination
+- Saved views
+- Bulk actions
+- Export authorization
+- Row-level actions
+- Status indicators
+- Empty states
+- Loading states
+- Error recovery
+
+## Detail views
+
+Use contextual detail panels or dedicated detail pages.
+
+Important records must show:
+
+- Current status
+- Related records
+- Financial impact
+- Operational history
+- Attachments
+- Comments
+- Approval history
+- Available actions
+
+## Visual quality
+
+The application should feel like a modern professional operating system, not a collection of old ERP screens.
+
+Use:
+
+- Consistent typography
+- Appropriate spacing
+- Clear visual hierarchy
+- Restrained colors
+- Smooth but subtle transitions
+- Accessible contrast
+- Responsive behavior
+- Persian RTL correctness
+
+Avoid unnecessary gradients, excessive cards, decorative charts, oversized headers, and visual noise.
+
+# 4. ENGINEERING QUALITY AND VERIFICATION
+
+## 4.1 Testing
+
+Add and run automated tests covering:
+
+### Security
+- Cross-tenant access
+- Unauthorized delegation
+- Privilege escalation
+- Restricted workspace access
+- Unauthorized record search
+- Unauthorized export
+- AI permission leakage
+- Session permission refresh
+
+### Organization
+- Multiple positions
+- Temporary assignments
+- Revocation
+- Delegation
+- Branch scope
+- Department scope
+- Warehouse scope
+- Customer scope
+
+### Operations
+- Procurement lifecycle
+- Three-way matching
+- Partial receipts
+- Partial deliveries
+- Settlement allocation
+- Mixed payments
+- Cheque lifecycle
+- Bank reconciliation
+- Inventory reservations
+- Returns
+- Quarantine
+- Payroll
+- Approval workflows
+
+### UX
+- Role-specific navigation
+- Workspace switching
+- Theme switching
+- Empty states
+- Error states
+- Restricted actions
+- Mobile navigation
+
+### AI
+- Permission-aware retrieval
+- Prompt injection resistance
+- Tool authorization
+- Approval requirements
+- Execution verification
+
+## 4.2 Build and quality gates
+
+Run:
+
+- TypeScript checks
+- Production build
+- Full automated test suite
+- Lint
+- Migration validation
+- API authorization tests
+- Integration tests
+- Critical end-to-end workflows
+
+Do not claim that a check passed unless it was actually executed successfully.
+
+If the environment does not support a test, explicitly report that limitation.
+
+Do not suppress existing tests or weaken assertions to obtain a green result.
+
+## 4.3 Performance and reliability
+
+Review:
+
+- Database indexes
+- Query efficiency
+- Large tables
+- Pagination
+- N+1 queries
+- Transaction boundaries
+- Idempotency
+- Background jobs
+- Offline synchronization
+- Error handling
+- Logging
+- Audit retention
+
+Use server-side pagination for large datasets.
+
+Avoid loading entire organizational snapshots into the browser.
+
+## 4.4 Documentation
+
+Update the documentation to reflect the actual implementation.
+
+Include:
+
+- Architecture
+- Permission model
+- Workspace model
+- Role matrix
+- Data scope model
+- Workflow lifecycle
+- AI tool registry
+- Migration strategy
+- Testing instructions
+- Known limitations
+
+Documentation must not claim features that have not been implemented.
+
+# 5. EXECUTION STRATEGY
+
+Execute the four workstreams in this order:
+
+A. Organization, Security and Role Isolation
+B. Independent Workspaces and UX
+C. Complete Operational Workflows
+D. AI, Data Intelligence and Product Maturity
+
+These are implementation priorities, not reasons to stop after each workstream.
+
+Complete all feasible work in the available environment.
+
+Do not stop after producing an implementation plan.
+
+Do not ask for confirmation after each module.
+
+Make sensible architectural decisions independently.
+
+If a feature requires unavailable external credentials, implement the complete internal integration interface, validation, configuration, error handling, and test coverage. Clearly identify the external dependency.
+
+Do not fabricate live bank, tax, messaging, or third-party integrations.
+
+If a subsystem already works correctly, preserve it and improve its integration rather than rewriting it unnecessarily.
+
+If a subsystem is fundamentally unsafe or architecturally inconsistent, refactor it properly.
+
+# 6. ACCEPTANCE CRITERIA
+
+Beris is not complete merely because the build succeeds.
+
+The transformation is acceptable only when:
+
+1. Every user sees only authorized workspaces.
+2. Every workspace has relevant navigation, data, tasks, and actions.
+3. Backend authorization matches frontend visibility.
+4. Users cannot access another department's restricted information by changing URLs or API parameters.
+5. Multiple positions work consistently across all services.
+6. Delegation cannot escalate privileges.
+7. Core procurement and sales lifecycles are operationally coherent.
+8. Financial settlements reconcile with invoice balances and ledger entries.
+9. Inventory quantities are based on authoritative events.
+10. Bank reconciliation supports real review and exception handling.
+11. HR and payroll preserve confidentiality and accounting correctness.
+12. AI operates within the user's permissions.
+13. Every important operation has an audit trail.
+14. Every critical workflow has automated tests.
+15. The application remains coherent, responsive, and usable in Persian RTL.
+16. Existing user data remains safe.
+17. All reported test and build results are genuine.
+
+# 7. FINAL DELIVERY REPORT
+
+At completion, provide a factual report containing:
+
+### A. Implemented
+List the actual features and files changed.
+
+### B. Security
+List vulnerabilities fixed and tests added.
+
+### C. Workspaces
+List every implemented workspace and its actual permission boundaries.
+
+### D. Operational Depth
+Report the complete workflows implemented and the parts still incomplete.
+
+### E. UI/UX
+Describe major navigation and visual changes.
+
+### F. AI and Data Intelligence
+Report actual AI and migration capabilities.
+
+### G. Verification
+Provide exact results for:
+
+- TypeScript
+- Build
+- Lint
+- Unit tests
+- Integration tests
+- End-to-end tests
+- Migration checks
+
+### H. Remaining Limitations
+Identify external integrations, legal validations, and unresolved technical constraints.
+
+### I. Git
+Provide:
+
+- Development branch
+- Commit hashes
+- Changed file summary
+- Any uncommitted changes
+- Pull request link, if created
+
+Never claim full completion if acceptance criteria remain unmet.
+
+# FINAL DIRECTIVE
+
+Build Beris as a real business operating system.
+
+Do not optimize for the number of features.
+
+Optimize for correctness, depth, coherence, usability, security, and operational value.
+
+Every employee should have a clear, private, useful workspace.
+
+Every department should be able to complete its real work.
+
+Every manager should have the right level of visibility.
+
+Every financial number should be explainable.
+
+Every important action should be controlled and auditable.
+
+Every AI operation should respect human authority and organizational boundaries.
+
+The user has explicitly authorized significant architectural and visual improvements.
+
+Make the product decisions necessary to reach this objective.
+
+Start inspecting the repository now and proceed directly with implementation.

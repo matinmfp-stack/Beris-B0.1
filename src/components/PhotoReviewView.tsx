@@ -7,7 +7,7 @@ import type { WorkPod } from '../engine/osContracts.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import { buildOcrDocumentDraft } from '../engine/policies.ts';
 import type { OcrReviewItem, Party, SourceTrace, UserAccount } from '../engine/types.ts';
-import { prepareUploadImageDataUrl } from '../lib/imageUpload.ts';
+import { prepareUploadDocumentDataUrl } from '../lib/imageUpload.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface PhotoReviewViewProps {
@@ -99,7 +99,7 @@ export function PhotoReviewView({
       const file = files[idx];
       setUploadProgress({ current: idx + 1, total: files.length });
       try {
-        const dataUrl = await prepareUploadImageDataUrl(file, { maxDimension: 1600, quality: 0.85 });
+        const dataUrl = await prepareUploadDocumentDataUrl(file, { maxDimension: 1600, quality: 0.85 });
         await onUploadPhoto(dataUrl, file.name.replace(/\.[^.]+$/, ''));
       } catch (err) {
         errors.push(`${file.name}: ${err instanceof Error ? err.message : 'خطای استخراج'}`);
@@ -186,12 +186,12 @@ export function PhotoReviewView({
             {uploading && uploadProgress
               ? uploadProgress.total > 1
                 ? `در حال خواندن ${toPersianDigits(uploadProgress.current)} از ${toPersianDigits(uploadProgress.total)}…`
-                : 'در حال خواندن تصویر…'
-              : 'بارگذاری عکس فاکتور (تکی یا گروهی)'}
+                : 'در حال خواندن سند…'
+              : 'بارگذاری عکس یا PDF فاکتور'}
           </span>
           <input
             type="file"
-            accept="image/*,.heic,.heif"
+            accept="image/*,.heic,.heif,application/pdf"
             multiple
             onChange={handleFilesChange}
             className="hidden"

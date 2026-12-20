@@ -1,8 +1,16 @@
 import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
 import {
+  pickDefaultWorkspaceId,
+  resolveAuthorizedWorkspaces,
+  type WorkspaceDefinition,
+  type WorkspaceId,
+} from '../engine/workspaces.ts';
+import {
   getPermissionsForRole,
+  mapEffectiveAuthToNavPermissions,
   type PermissionKey,
 } from '../navigation/navigationRegistry.ts';
 
@@ -44,6 +52,8 @@ const DEFAULT_NAV_GROUP_ORDER = [
 ];
 
 const VALID_ACCENT_THEMES = new Set<AccentThemeId>([
+  'role',
+  'person',
   'auto',
   'teal',
   'indigo',
@@ -52,6 +62,9 @@ const VALID_ACCENT_THEMES = new Set<AccentThemeId>([
   'violet',
   'amber',
   'rose',
+  'cobalt',
+  'plum',
+  'cyan',
 ]);
 
 function makeDefaultPrefs(): WorkspaceUiPreferences {
@@ -60,7 +73,7 @@ function makeDefaultPrefs(): WorkspaceUiPreferences {
     expandedGroups: DEFAULT_EXPANDED_GROUPS,
     workspaceDensity: 'detailed',
     personalShortcuts: DEFAULT_PERSONAL_SHORTCUTS,
-    accentTheme: 'auto',
+    accentTheme: 'role',
     hiddenNavGroups: [],
     navGroupOrder: DEFAULT_NAV_GROUP_ORDER,
   };
@@ -79,7 +92,7 @@ function loadPreferences(businessId: string, userId: string): WorkspaceUiPrefere
     const accent =
       parsed.accentTheme && VALID_ACCENT_THEMES.has(parsed.accentTheme)
         ? parsed.accentTheme
-        : 'auto';
+        : 'role';
     return {
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
       expandedGroups: {
@@ -140,6 +153,11 @@ export interface WorkspaceContextValue {
   setActiveWarehouseId: (warehouseId: string) => void;
   enabledModules: EnabledModule[];
   permissions: Set<PermissionKey>;
+  authContext?: EffectivePermissionContext | null;
+  authorizedWorkspaces: WorkspaceDefinition[];
+  activeWorkspaceId: WorkspaceId | null;
+  activeWorkspaceDef: WorkspaceDefinition | null;
+  setActiveWorkspaceId: (workspaceId: WorkspaceId) => boolean;
   can: (permission: PermissionKey) => boolean;
   uiPrefs: WorkspaceUiPreferences;
   setSidebarCollapsed: (collapsed: boolean) => void;
@@ -154,17 +172,24 @@ export interface WorkspaceContextValue {
   resetShellPrefs: () => void;
 }
 
+const FAIL_CLOSED_PERMS = new Set<PermissionKey>();
+
 const defaultWorkspaceContext: WorkspaceContextValue = {
   activeUser: null,
-  activeRoleId: 'admin',
+  activeRoleId: 'restricted',
   canSwitchDemoRole: false,
   activeOrganization: null,
   warehouses: [],
   activeWarehouseId: 'all',
   setActiveWarehouseId: () => {},
   enabledModules: [],
-  permissions: getPermissionsForRole('admin'),
-  can: (permission) => getPermissionsForRole('admin').has(permission),
+  permissions: FAIL_CLOSED_PERMS,
+  authContext: null,
+  authorizedWorkspaces: [],
+  activeWorkspaceId: null,
+  activeWorkspaceDef: null,
+  setActiveWorkspaceId: () => false,
+  can: () => false,
   uiPrefs: makeDefaultPrefs(),
   setSidebarCollapsed: () => {},
   toggleSidebarCollapsed: () => {},
@@ -192,6 +217,7 @@ interface WorkspaceProviderProps {
   };
   warehouses: Warehouse[];
   enabledModules: EnabledModule[];
+  authContext?: EffectivePermissionContext | null;
   children: ReactNode;
 }
 
@@ -207,6 +233,7 @@ export function WorkspaceProvider({
   activeOrganization,
   warehouses,
   enabledModules,
+  authContext,
   children,
 }: WorkspaceProviderProps) {
   const [activeWarehouseId, setActiveWarehouseId] = useState<string>('all');
@@ -313,8 +340,45 @@ export function WorkspaceProvider({
     updatePrefs(() => makeDefaultPrefs());
   }, [updatePrefs]);
 
-  const permissions = useMemo(() => getPermissionsForRole(activeRoleId), [activeRoleId]);
+  const permissions = useMemo(
+    () =>
+      authContext && authContext.effectiveRoleId === activeRoleId
+        ? mapEffectiveAuthToNavPermissions(authContext)
+        : getPermissionsForRole(activeRoleId),
+    [authContext, activeRoleId]
+  );
   const can = useCallback((permission: PermissionKey) => permissions.has(permission), [permissions]);
+
+  const authorizedWorkspaces = useMemo(
+    () => resolveAuthorizedWorkspaces(authContext, activeRoleId),
+    [authContext, activeRoleId]
+  );
+
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<WorkspaceId | null>(null);
+
+  const activeWorkspaceId = useMemo<WorkspaceId | null>(() => {
+    if (selectedWorkspaceId && authorizedWorkspaces.some((w) => w.id === selectedWorkspaceId)) {
+      return selectedWorkspaceId;
+    }
+    return pickDefaultWorkspaceId(authorizedWorkspaces, activeRoleId);
+  }, [selectedWorkspaceId, authorizedWorkspaces, activeRoleId]);
+
+  const activeWorkspaceDef = useMemo<WorkspaceDefinition | null>(
+    () => authorizedWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null,
+    [authorizedWorkspaces, activeWorkspaceId]
+  );
+
+  // Guarded switcher: NEVER allows entering an unauthorized workspace
+  const setActiveWorkspaceId = useCallback(
+    (workspaceId: WorkspaceId): boolean => {
+      if (!authorizedWorkspaces.some((w) => w.id === workspaceId)) {
+        return false;
+      }
+      setSelectedWorkspaceId(workspaceId);
+      return true;
+    },
+    [authorizedWorkspaces]
+  );
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
@@ -327,6 +391,11 @@ export function WorkspaceProvider({
       setActiveWarehouseId,
       enabledModules,
       permissions,
+      authContext: authContext ?? null,
+      authorizedWorkspaces,
+      activeWorkspaceId,
+      activeWorkspaceDef,
+      setActiveWorkspaceId,
       can,
       uiPrefs,
       setSidebarCollapsed,
@@ -349,6 +418,11 @@ export function WorkspaceProvider({
       activeWarehouseId,
       enabledModules,
       permissions,
+      authContext,
+      authorizedWorkspaces,
+      activeWorkspaceId,
+      activeWorkspaceDef,
+      setActiveWorkspaceId,
       can,
       uiPrefs,
       setSidebarCollapsed,

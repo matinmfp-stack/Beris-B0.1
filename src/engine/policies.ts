@@ -32,17 +32,25 @@ export function userRoleToRoleId(role: UserRole): RoleId {
       return 'warehouse';
     case 'salesperson':
       return 'sales';
+    case 'hr':
+      return 'hr';
+    case 'restricted':
     default:
-      return 'admin';
+      // Fail closed: unrecognized roles MUST NEVER escalate to admin!
+      return 'restricted';
   }
 }
 
 export function roleIdToUserRole(roleId: RoleId): UserRole {
   switch (roleId) {
     case 'admin':
-    case 'hr':
-    case 'medical_plugin':
       return 'owner';
+    case 'hr':
+      // HR is a specialized function and must NEVER become owner!
+      return 'hr';
+    case 'medical_plugin':
+      // Medical plugin is a module entitlement, NOT owner privilege!
+      return 'salesperson';
     case 'accountant':
       return 'accountant';
     case 'buyer':
@@ -51,6 +59,9 @@ export function roleIdToUserRole(roleId: RoleId): UserRole {
       return 'warehouse';
     case 'sales':
       return 'salesperson';
+    case 'restricted':
+    default:
+      return 'restricted';
   }
 }
 
@@ -125,9 +136,18 @@ export const ROLE_WORKSPACES: Record<RoleId, RoleWorkspaceConfig> = {
     role: 'medical_plugin',
     titleFa: 'افزونه کلینیک و مصرفی',
     homeRoute: '/plugins/medical',
-    hiddenModules: [],
+    hiddenModules: ['payroll', 'journal_close', 'user_admin'],
     navItems: [
       { id: 'consumables', labelFa: 'مصرفی و انقضا', route: '/plugins/medical', primaryActionLabelFa: 'ثبت مصرف' },
+    ],
+  },
+  restricted: {
+    role: 'restricted',
+    titleFa: 'دسترسی محدود',
+    homeRoute: '/work/my-desk',
+    hiddenModules: ['payroll', 'sales_crm', 'warehouse_count', 'journal_close', 'user_admin', 'medical_records'],
+    navItems: [
+      { id: 'desk', labelFa: 'میز کار محدود', route: '/work/my-desk', primaryActionLabelFa: 'مشاهده وضعیت' },
     ],
   },
 };
@@ -180,7 +200,7 @@ export function createDefaultUserPolicy(
         approvalLimitRial: 50_000_000_000,
         allowedWarehouseIds: warehouseList,
         allowedCustomerGroupIds: allGroups,
-        canOverrideAfterHours: true,
+        canOverrideAfterHours: false,
         requiresSecondApproverAboveRial: 5_000_000_000,
         canAccessPayroll: false,
       };
@@ -227,6 +247,19 @@ export function createDefaultUserPolicy(
         requiresSecondApproverAboveRial: 1_500_000_000,
         canAccessPayroll: false,
       };
+    case 'restricted':
+      return {
+        userId: user.id,
+        fullName: user.name,
+        role: 'restricted',
+        active: true,
+        shift: { ...DEFAULT_SHIFT_WINDOW },
+        approvalLimitRial: 0,
+        allowedWarehouseIds: [],
+        allowedCustomerGroupIds: [],
+        canOverrideAfterHours: false,
+        canAccessPayroll: false,
+      };
     case 'warehouse':
     default:
       return {
@@ -237,7 +270,7 @@ export function createDefaultUserPolicy(
         shift: { ...DEFAULT_SHIFT_WINDOW },
         approvalLimitRial: 1_000_000_000,
         allowedWarehouseIds: warehouseList,
-        allowedCustomerGroupIds: allGroups,
+        allowedCustomerGroupIds: [],
         canOverrideAfterHours: false,
         canAccessPayroll: false,
       };
@@ -306,7 +339,16 @@ export function evaluateActionPolicy(params: {
   if (!isWithinShift && !policy.canOverrideAfterHours) {
     return { allowed: false, reasonFa: 'خارج از ساعت شیفت مجاز است؛ نیاز به تایید مدیر دارید.' };
   }
-  if (warehouseId && policy.allowedWarehouseIds.length > 0 && !policy.allowedWarehouseIds.includes(warehouseId)) {
+  const requiresWarehouseScope =
+    policy.role !== 'admin' && policy.role !== 'accountant' && policy.role !== 'hr';
+  if (requiresWarehouseScope) {
+    if (policy.allowedWarehouseIds.length === 0) {
+      return { allowed: false, reasonFa: 'هیچ انباری به این کاربر تخصیص داده نشده است.' };
+    }
+    if (!warehouseId || !policy.allowedWarehouseIds.includes(warehouseId)) {
+      return { allowed: false, reasonFa: 'این انبار نامشخص است یا در محدوده دسترسی فردی شما نیست.' };
+    }
+  } else if (warehouseId && policy.allowedWarehouseIds.length > 0 && !policy.allowedWarehouseIds.includes(warehouseId)) {
     return { allowed: false, reasonFa: 'این انبار در محدوده دسترسی فردی شما نیست.' };
   }
   if (action === 'approve_posting' && amountRial > policy.approvalLimitRial) {
@@ -357,8 +399,10 @@ export function evaluateUserPolicyAction(input: PolicyEvaluationInput): PolicyEv
 
   if (
     customerGroupId &&
-    policy.allowedCustomerGroupIds.length > 0 &&
-    !policy.allowedCustomerGroupIds.includes(customerGroupId)
+    policy.role !== 'admin' &&
+    policy.role !== 'accountant' &&
+    (policy.allowedCustomerGroupIds.length === 0 ||
+      !policy.allowedCustomerGroupIds.includes(customerGroupId))
   ) {
     return {
       allowed: false,

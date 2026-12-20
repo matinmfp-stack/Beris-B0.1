@@ -1,3 +1,4 @@
+import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type {
   PayrollRun,
   RoleWorkspaceConfig,
@@ -70,4 +71,6 @@ export interface WorkspaceSnapshot {
   workPods?: WorkPod[];
   workTasks?: WorkTask[];
   payrollRuns?: PayrollRun[];
+  /** Authoritative server-generated effective permissions & data scopes (V2.0). */
+  authContext?: EffectivePermissionContext;
 }

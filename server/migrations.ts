@@ -841,6 +841,439 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 13,
+    name: '013_experience_os_onboarding_and_closing',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS business_onboarding_state (
+          business_id TEXT PRIMARY KEY,
+          completed_steps_json TEXT NOT NULL DEFAULT '[]',
+          skipped_steps_json TEXT NOT NULL DEFAULT '[]',
+          active_step_id TEXT,
+          dismissed INTEGER NOT NULL DEFAULT 0,
+          updated_by_user_id TEXT,
+          updated_at_iso TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS daily_closing_logs (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          date_iso TEXT NOT NULL,
+          note_text TEXT NOT NULL DEFAULT '',
+          kept_risk_ids_json TEXT NOT NULL DEFAULT '[]',
+          deferred_task_ids_json TEXT NOT NULL DEFAULT '[]',
+          completed_task_ids_json TEXT NOT NULL DEFAULT '[]',
+          summary_snapshot_json TEXT NOT NULL DEFAULT '{}',
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, user_id, date_iso)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_daily_closing_biz_date
+          ON daily_closing_logs(business_id, date_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_daily_closing_user_date
+          ON daily_closing_logs(business_id, user_id, date_iso DESC);
+      `);
+    },
+  },
+  {
+    id: 14,
+    name: '014_enterprise_os_integrity_core',
+    run: (db) => {
+      // A8: Separate physical inventory states on products
+      addColumnIfMissing(db, 'products', 'quarantined_qty', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing(db, 'products', 'damaged_qty', 'INTEGER NOT NULL DEFAULT 0');
+      addColumnIfMissing(db, 'products', 'reserved_qty', 'INTEGER NOT NULL DEFAULT 0');
+
+      db.exec(`
+        -- A2 / C1: Organizational Structure, Positions, Multi-Assignments & Temporary Delegations
+        CREATE TABLE IF NOT EXISTS org_departments (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          code TEXT NOT NULL,
+          parent_id TEXT,
+          manager_user_id TEXT,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, code)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_departments_biz
+          ON org_departments(business_id, active);
+
+        CREATE TABLE IF NOT EXISTS org_positions (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          department_id TEXT,
+          title TEXT NOT NULL,
+          code TEXT NOT NULL,
+          permission_role TEXT NOT NULL,
+          approval_limit_rial INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, code)
+        );
+        CREATE INDEX IF NOT EXISTS idx_org_positions_biz
+          ON org_positions(business_id, department_id, active);
+
+        CREATE TABLE IF NOT EXISTS position_assignments (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          employee_id TEXT,
+          position_id TEXT NOT NULL,
+          is_primary INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          effective_from_iso TEXT NOT NULL,
+          effective_to_iso TEXT,
+          assigned_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_pos_assign_biz_user
+          ON position_assignments(business_id, user_id, active);
+
+        CREATE TABLE IF NOT EXISTS permission_delegations (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          from_user_id TEXT NOT NULL,
+          to_user_id TEXT NOT NULL,
+          scope_role TEXT NOT NULL,
+          max_amount_rial INTEGER NOT NULL DEFAULT 0,
+          reason TEXT NOT NULL,
+          starts_at_iso TEXT NOT NULL,
+          ends_at_iso TEXT NOT NULL,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_delegations_biz_to
+          ON permission_delegations(business_id, to_user_id, active);
+
+        -- A4 / B1: Separate Procurement Lifecycle (PR -> PO -> GRN -> QC -> 3-Way Match)
+        CREATE TABLE IF NOT EXISTS purchase_requisitions (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          requested_by_user_id TEXT NOT NULL,
+          requested_by_name TEXT NOT NULL,
+          department_id TEXT,
+          needed_by_iso TEXT,
+          status TEXT NOT NULL DEFAULT 'draft',
+          lines_json TEXT NOT NULL,
+          estimated_total_rial INTEGER NOT NULL DEFAULT 0,
+          notes TEXT NOT NULL DEFAULT '',
+          approved_by_user_id TEXT,
+          approved_at_iso TEXT,
+          rejection_reason TEXT,
+          converted_po_id TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_pr_biz_status
+          ON purchase_requisitions(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS purchase_orders (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          requisition_id TEXT,
+          supplier_id TEXT NOT NULL,
+          supplier_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'draft',
+          lines_json TEXT NOT NULL,
+          total_amount_rial INTEGER NOT NULL DEFAULT 0,
+          expected_date_iso TEXT,
+          notes TEXT NOT NULL DEFAULT '',
+          created_by_user_id TEXT NOT NULL,
+          approved_by_user_id TEXT,
+          approved_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_po_biz_status
+          ON purchase_orders(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS goods_receipt_notes (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          po_id TEXT,
+          supplier_id TEXT NOT NULL,
+          supplier_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          received_date_iso TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'posted',
+          lines_json TEXT NOT NULL,
+          total_received_value_rial INTEGER NOT NULL DEFAULT 0,
+          notes TEXT NOT NULL DEFAULT '',
+          received_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_grn_biz_po
+          ON goods_receipt_notes(business_id, po_id, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS quality_inspections (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          source_type TEXT NOT NULL,
+          source_id TEXT NOT NULL,
+          product_id TEXT NOT NULL,
+          product_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          quarantined_qty INTEGER NOT NULL DEFAULT 0,
+          accepted_qty INTEGER NOT NULL DEFAULT 0,
+          damaged_qty INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending',
+          notes TEXT NOT NULL DEFAULT '',
+          inspector_user_id TEXT,
+          inspected_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_qc_biz_status
+          ON quality_inspections(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS three_way_match_records (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          po_id TEXT NOT NULL,
+          grn_id TEXT NOT NULL,
+          invoice_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          tolerance_bps INTEGER NOT NULL DEFAULT 100,
+          discrepancy_json TEXT NOT NULL DEFAULT '[]',
+          summary_json TEXT NOT NULL DEFAULT '{}',
+          matched_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, invoice_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_3wm_biz_po
+          ON three_way_match_records(business_id, po_id, created_at_iso DESC);
+
+        -- A6 / A7: Independent Financial Settlement Payments & Multi-Invoice Allocations
+        CREATE TABLE IF NOT EXISTS settlement_payments (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          party_id TEXT NOT NULL,
+          party_name TEXT NOT NULL,
+          date_iso TEXT NOT NULL,
+          method TEXT NOT NULL,
+          total_amount_rial INTEGER NOT NULL,
+          allocated_amount_rial INTEGER NOT NULL DEFAULT 0,
+          unallocated_amount_rial INTEGER NOT NULL DEFAULT 0,
+          reference_number TEXT NOT NULL DEFAULT '',
+          bank_account_label TEXT NOT NULL DEFAULT '',
+          instruments_json TEXT NOT NULL DEFAULT '[]',
+          journal_entry_id TEXT,
+          status TEXT NOT NULL DEFAULT 'posted',
+          reverses_payment_id TEXT,
+          notes TEXT NOT NULL DEFAULT '',
+          created_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stl_pay_biz_party
+          ON settlement_payments(business_id, party_id, status, date_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS settlement_allocations (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          payment_id TEXT NOT NULL,
+          invoice_id TEXT NOT NULL,
+          allocated_amount_rial INTEGER NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stl_alloc_biz_inv
+          ON settlement_allocations(business_id, invoice_id, status);
+        CREATE INDEX IF NOT EXISTS idx_stl_alloc_biz_pay
+          ON settlement_allocations(business_id, payment_id, status);
+      `);
+    },
+  },
+  {
+    id: 15,
+    name: '015_enterprise_os_full_operations',
+    run: (db) => {
+      db.exec(`
+        -- A5 / B2: Sales Orders & Explicit Inventory Reservations
+        CREATE TABLE IF NOT EXISTS sales_orders (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          party_id TEXT NOT NULL,
+          party_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'draft',
+          lines_json TEXT NOT NULL,
+          total_amount_rial INTEGER NOT NULL DEFAULT 0,
+          expected_delivery_iso TEXT,
+          notes TEXT NOT NULL DEFAULT '',
+          created_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_so_biz_status
+          ON sales_orders(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS inventory_reservations (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          sales_order_id TEXT NOT NULL,
+          product_id TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          reserved_qty INTEGER NOT NULL,
+          released_qty INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'active',
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_inv_res_biz_so
+          ON inventory_reservations(business_id, sales_order_id, status);
+
+        -- B4: Logistics & Delivery Orders
+        CREATE TABLE IF NOT EXISTS delivery_orders (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          sales_order_id TEXT,
+          party_id TEXT NOT NULL,
+          party_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          driver_name TEXT NOT NULL DEFAULT '',
+          vehicle_info TEXT NOT NULL DEFAULT '',
+          route_label TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'picking',
+          lines_json TEXT NOT NULL,
+          transport_cost_rial INTEGER NOT NULL DEFAULT 0,
+          dispatched_at_iso TEXT,
+          delivered_at_iso TEXT,
+          proof_of_delivery_note TEXT NOT NULL DEFAULT '',
+          failure_reason TEXT NOT NULL DEFAULT '',
+          created_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_delivery_biz_status
+          ON delivery_orders(business_id, status, created_at_iso DESC);
+
+        -- B5: Treasury, Bank Accounts & Multi-Signal Statement Reconciliation
+        CREATE TABLE IF NOT EXISTS bank_accounts (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          label TEXT NOT NULL,
+          account_type TEXT NOT NULL DEFAULT 'bank',
+          bank_name TEXT NOT NULL DEFAULT '',
+          iban_or_number TEXT NOT NULL DEFAULT '',
+          opening_balance_rial INTEGER NOT NULL DEFAULT 0,
+          active INTEGER NOT NULL DEFAULT 1,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bank_acc_biz
+          ON bank_accounts(business_id, active);
+
+        CREATE TABLE IF NOT EXISTS bank_statements (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          bank_account_id TEXT NOT NULL,
+          tx_date_iso TEXT NOT NULL,
+          direction TEXT NOT NULL,
+          amount_rial INTEGER NOT NULL,
+          reference_number TEXT NOT NULL DEFAULT '',
+          counterparty_name TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'unmatched',
+          matched_payment_id TEXT,
+          match_score INTEGER NOT NULL DEFAULT 0,
+          match_explanation_json TEXT NOT NULL DEFAULT '[]',
+          reconciled_by_user_id TEXT,
+          reconciled_at_iso TEXT,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_bank_stmt_biz_status
+          ON bank_statements(business_id, status, tx_date_iso DESC);
+
+        -- B9: Customer Support Tickets & Quarantine Return Authorizations
+        CREATE TABLE IF NOT EXISTS support_tickets (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          party_id TEXT,
+          party_name TEXT NOT NULL DEFAULT '',
+          category TEXT NOT NULL DEFAULT 'complaint',
+          priority TEXT NOT NULL DEFAULT 'medium',
+          status TEXT NOT NULL DEFAULT 'open',
+          subject TEXT NOT NULL,
+          description TEXT NOT NULL DEFAULT '',
+          related_entity_type TEXT,
+          related_entity_id TEXT,
+          assigned_to_user_id TEXT,
+          sla_due_iso TEXT,
+          resolution_note TEXT NOT NULL DEFAULT '',
+          created_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_tickets_biz_status
+          ON support_tickets(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS customer_returns (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          number TEXT NOT NULL,
+          original_invoice_id TEXT,
+          party_id TEXT NOT NULL,
+          party_name TEXT NOT NULL,
+          warehouse_id TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'quarantined',
+          lines_json TEXT NOT NULL,
+          total_return_rial INTEGER NOT NULL DEFAULT 0,
+          created_by_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, number)
+        );
+        CREATE INDEX IF NOT EXISTS idx_cust_ret_biz_status
+          ON customer_returns(business_id, status, created_at_iso DESC);
+
+        -- B10: Unified Versioned Document Center
+        CREATE TABLE IF NOT EXISTS enterprise_documents (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          title TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'general',
+          access_scope TEXT NOT NULL DEFAULT 'internal',
+          linked_entity_type TEXT,
+          linked_entity_id TEXT,
+          expires_at_iso TEXT,
+          status TEXT NOT NULL DEFAULT 'active',
+          current_version INTEGER NOT NULL DEFAULT 1,
+          version_history_json TEXT NOT NULL DEFAULT '[]',
+          reference_url_or_code TEXT NOT NULL DEFAULT '',
+          summary TEXT NOT NULL DEFAULT '',
+          owner_user_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ent_docs_biz_cat
+          ON enterprise_documents(business_id, category, status);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {

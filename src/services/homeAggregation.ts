@@ -1513,9 +1513,11 @@ export function buildPersonalWorkspaceBundle(params: {
     ? `${policy.shift.startTime} – ${policy.shift.endTime} · ${inShift ? 'In Shift' : 'Off Shift'}`
     : 'Unrestricted';
 
-  const allowedWarehouseNames =
-    !policy || policy.allowedWarehouseIds.length === 0
-      ? workspace.warehouses.map((w) => w.name)
+  const isFullWhRole = activeRoleId === 'admin' || activeRoleId === 'accountant';
+  const allowedWarehouseNames = isFullWhRole
+    ? workspace.warehouses.map((w) => w.name)
+    : !policy || policy.allowedWarehouseIds.length === 0
+      ? []
       : workspace.warehouses
           .filter((w) => policy.allowedWarehouseIds.includes(w.id))
           .map((w) => w.name);
@@ -1540,10 +1542,19 @@ export function buildPersonalWorkspaceBundle(params: {
       id: 'resp_warehouse',
       titleFa: 'محدوده انبارهای مجاز',
       titleEn: 'Authorized Warehouses',
-      basisFa: policy?.allowedWarehouseIds.length ? 'تخصیص صریح در سیاست دسترسی' : 'دسترسی عمومی انبارهای سازمان',
+      basisFa: isFullWhRole
+        ? 'دسترسی کامل نظارتی/مالی سازمان'
+        : policy?.allowedWarehouseIds.length
+          ? 'تخصیص صریح در سیاست دسترسی'
+          : 'بدون انبار تخصیص‌یافته (سیاست Fail-Closed)',
       basisEn: 'Warehouse access policy',
-      scopeFa: allowedWarehouseNames.length > 0 ? allowedWarehouseNames.join('، ') : 'انباری تعریف نشده',
-      scopeEn: allowedWarehouseNames.length > 0 ? allowedWarehouseNames.join(', ') : 'None configured',
+      scopeFa:
+        allowedWarehouseNames.length > 0
+          ? allowedWarehouseNames.join('، ')
+          : isFullWhRole
+            ? 'انباری تعریف نشده'
+            : 'هیچ انباری تخصیص نیافته است',
+      scopeEn: allowedWarehouseNames.length > 0 ? allowedWarehouseNames.join(', ') : 'None assigned',
       policyBound: true,
     },
   ];

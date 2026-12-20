@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { isWarehouseAllowedFailClosed } from '../../src/engine/authorization.ts';
 import { findExpiringBatches } from '../../src/engine/inventory.ts';
 import { jalaliDateLabel, todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
@@ -404,11 +405,26 @@ function isPayrollRelatedTask(task: WorkTask): boolean {
   );
 }
 
+function isFinanceOrAuditTask(task: WorkTask): boolean {
+  if (
+    task.relatedEntityType &&
+    ['invoice', 'check', 'settlement', 'bank_statement', 'journal', 'expense', 'purchase_order', 'three_way_match'].includes(
+      task.relatedEntityType
+    )
+  ) {
+    return true;
+  }
+  return /فاکتور|حسابداری|سند|بانک|چک|تسویه|مغایرت|مالیات|بستانکار|بدهکار|invoice|ledger|bank|check/i.test(
+    `${task.title} ${task.description} ${task.relatedDocLabel ?? ''}`
+  );
+}
+
 export function canViewTask(
   task: WorkTask,
   actor: LifecycleActor,
   roleId: RoleId,
-  policy: UserPolicy | null
+  policy: UserPolicy | null,
+  memberPodIds?: ReadonlySet<string>
 ): boolean {
   if (task.businessId !== actor.businessId) return false;
   if (policy && !policy.active) return false;
@@ -421,26 +437,36 @@ export function canViewTask(
     return false;
   }
 
-  // 2. Warehouse scope check (non-admin/accountant)
+  // 2. Strict fail-closed warehouse scope check (empty allowedWarehouseIds = ZERO warehouse tasks!)
   if (
     task.scopeWarehouseId &&
     roleId !== 'admin' &&
-    roleId !== 'accountant' &&
-    policy &&
-    policy.allowedWarehouseIds.length > 0 &&
-    !policy.allowedWarehouseIds.includes(task.scopeWarehouseId)
+    roleId !== 'accountant'
   ) {
-    return false;
+    const whScope = roleId === 'hr' || roleId === 'restricted' ? 'none' : 'explicit_only';
+    const allowed = isWarehouseAllowedFailClosed(
+      whScope,
+      policy?.allowedWarehouseIds ?? [],
+      task.scopeWarehouseId
+    );
+    if (!allowed) return false;
   }
 
-  // 3. Privileged visibility (after payroll gate above)
-  if (roleId === 'admin') return true;
-  if (roleId === 'accountant') return true;
+  // 3. Admin/Owner sees all business tasks
+  if (roleId === 'admin' || actor.role === 'owner') return true;
+
+  // 4. Direct involvement (creator or assignee)
+  if (task.creatorId === actor.userId || task.assigneeId === actor.userId) return true;
+
+  // 5. Explicit Work Pod membership (never leak unassigned tasks globally!)
+  if (task.podId && memberPodIds?.has(task.podId)) return true;
+
+  // 6. Scoped departmental visibility (accountant ONLY finance/audit tasks, HR ONLY HR/payroll tasks)
+  if (roleId === 'accountant' && isFinanceOrAuditTask(task)) return true;
   if (roleId === 'hr' && isPayrollRelatedTask(task)) return true;
 
-  // 4. Creator / assignee / unassigned in allowed scope
-  if (task.creatorId === actor.userId || task.assigneeId === actor.userId) return true;
-  return !task.assigneeId;
+  // Unassigned tasks outside actor's pod/department are NOT globally visible (BERIS 3.0 B2/B11)
+  return false;
 }
 
 export function canActOnTask(
@@ -474,18 +500,30 @@ export function canActOnTask(
   return true;
 }
 
+function getActorMemberPodIds(
+  podsMap: Map<string, { id: string; nameFa: string; memberUserIds: string[] }>,
+  userId: string
+): Set<string> {
+  const set = new Set<string>();
+  for (const pod of podsMap.values()) {
+    if (pod.memberUserIds.includes(userId)) set.add(pod.id);
+  }
+  return set;
+}
+
 export function listWorkTasks(
   db: DatabaseSync,
   actor: LifecycleActor
 ): WorkTask[] {
   const { roleId, policy } = getEffectiveRoleId(db, actor);
   const podsMap = getPodsMap(db, actor.businessId);
+  const memberPodIds = getActorMemberPodIds(podsMap, actor.userId);
   const rows = db
     .prepare('SELECT * FROM work_tasks WHERE business_id = ? ORDER BY updated_at_iso DESC LIMIT 500')
     .all(actor.businessId) as Array<Record<string, unknown>>;
   return rows
     .map((r) => mapTaskRow(r, podsMap))
-    .filter((t) => canViewTask(t, actor, roleId, policy));
+    .filter((t) => canViewTask(t, actor, roleId, policy, memberPodIds));
 }
 
 export function createWorkTaskTx(
@@ -527,12 +565,12 @@ export function createWorkTaskTx(
     const scopeWarehouseId = input.scopeWarehouseId ? String(input.scopeWarehouseId).trim() : undefined;
     if (
       scopeWarehouseId &&
-      !isPrivilegedRole(roleId) &&
-      policy &&
-      policy.allowedWarehouseIds.length > 0 &&
-      !policy.allowedWarehouseIds.includes(scopeWarehouseId)
+      !isPrivilegedRole(roleId)
     ) {
-      throw new HttpServiceError(403, 'ایجاد وظیفه برای انبار خارج از محدوده مجاز نیست.');
+      const whScope = roleId === 'hr' || roleId === 'restricted' ? 'none' : 'explicit_only';
+      if (!isWarehouseAllowedFailClosed(whScope, policy?.allowedWarehouseIds ?? [], scopeWarehouseId)) {
+        throw new HttpServiceError(403, 'ایجاد وظیفه برای انبار خارج از محدوده مجاز نیست.');
+      }
     }
 
     const usersMap = getUsersMap(db, actor.businessId);
@@ -821,7 +859,7 @@ function canAccessHandoff(
   roleId: RoleId,
   podsMap: Map<string, { id: string; nameFa: string; memberUserIds: string[] }>
 ): boolean {
-  if (isPrivilegedRole(roleId)) return true;
+  if (roleId === 'admin' || actor.role === 'owner') return true;
   if (item.createdByUserId === actor.userId || item.assignedToUserId === actor.userId) return true;
   const pod = podsMap.get(item.podId);
   return Boolean(pod?.memberUserIds.includes(actor.userId));

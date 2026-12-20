@@ -1,8 +1,13 @@
 import { GoogleGenAI } from '@google/genai';
 
+// Default models verified live against @google/genai 3.9.0 Interactions API:
+// - gemini-3.5-flash-lite: ~600-800ms ultra-fast intent parsing & routing
+// - gemini-helium: reliable multimodal OCR, PDF extraction, reasoning & tool-calling agent
+// (Avoid defaulting to gemini-4-hydrogen when it experiences 503 capacity spikes.)
 export const AI_MODELS = {
-  fastMultimodal: process.env.GEMINI_FAST_MODEL?.trim() || 'gemini-4-hydrogen',
-  agent: process.env.GEMINI_AGENT_MODEL?.trim() || 'gemini-4-hydrogen',
+  instant: process.env.GEMINI_INSTANT_MODEL?.trim() || 'gemini-3.5-flash-lite',
+  fastMultimodal: process.env.GEMINI_FAST_MODEL?.trim() || 'gemini-helium',
+  agent: process.env.GEMINI_AGENT_MODEL?.trim() || 'gemini-helium',
   transcribe: process.env.GEMINI_TRANSCRIBE_MODEL?.trim() || 'gemini-3.5-transcribe',
   tts: process.env.GEMINI_TTS_MODEL?.trim() || 'gemini-3.8-flash-lite-tts',
 } as const;
@@ -61,6 +66,64 @@ export function createGeminiAudioClient(apiKey?: string): GoogleGenAI {
   });
 }
 
+/**
+ * Safely parses JSON returned by Gemini models even when wrapped in markdown
+ * code fences (```json ... ```) or accompanied by brief prose.
+ */
+export function safeParseAiJson<T>(rawText: string | undefined | null, fallback?: T): T {
+  const trimmed = (rawText ?? '').trim();
+  if (!trimmed) {
+    if (fallback !== undefined) return fallback;
+    throw new Error('پاسخ خالی از سرویس هوش مصنوعی دریافت شد.');
+  }
+
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
+
+  try {
+    return JSON.parse(unfenced) as T;
+  } catch {
+    const objStart = unfenced.indexOf('{');
+    const objEnd = unfenced.lastIndexOf('}');
+    if (objStart >= 0 && objEnd > objStart) {
+      try {
+        return JSON.parse(unfenced.slice(objStart, objEnd + 1)) as T;
+      } catch {
+        // Fall through to array / error check
+      }
+    }
+    const arrStart = unfenced.indexOf('[');
+    const arrEnd = unfenced.lastIndexOf(']');
+    if (arrStart >= 0 && arrEnd > arrStart) {
+      try {
+        return JSON.parse(unfenced.slice(arrStart, arrEnd + 1)) as T;
+      } catch {
+        // Fall through
+      }
+    }
+    if (fallback !== undefined) return fallback;
+    throw new Error('ساختار خروجی هوش مصنوعی قابل خواندن نبود.');
+  }
+}
+
+export async function runWithAiTimeout<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label = 'AI_TIMEOUT'
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(label)), timeoutMs);
+  });
+  try {
+    return await Promise.race([promise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 export function formatGeminiErrorSummary(err: unknown, modelId: string): {
   persianReason: string;
   isRateLimit: boolean;
@@ -82,6 +145,12 @@ export function formatGeminiErrorSummary(err: unknown, modelId: string): {
     return {
       isRateLimit: false,
       persianReason: `مدل ${modelId} در این حساب در دسترس نیست (بازگشت به موتور محلی)`,
+    };
+  }
+  if (raw.includes('TIMEOUT') || raw.includes('503') || /high demand|unavailable/i.test(raw)) {
+    return {
+      isRateLimit: false,
+      persianReason: `سرویس ${modelId} موقتاً شلوغ یا کند بود (بازگشت خودکار به مسیر پشتیبان)`,
     };
   }
   return {
@@ -106,7 +175,7 @@ export function recordAiOnlineSuccess(modelId: string): AiRuntimeStatus {
 export function recordAiFallback(
   attemptedModel: string,
   err: unknown,
-  cooldownMs = 60_000
+  cooldownMs = 45_000
 ): AiRuntimeStatus {
   const { persianReason, isRateLimit } = formatGeminiErrorSummary(err, attemptedModel);
   const status: AiRuntimeStatus = {
@@ -118,7 +187,7 @@ export function recordAiFallback(
   };
   runtimeTelemetry = {
     status,
-    cooldownUntilMs: isRateLimit ? Date.now() + cooldownMs : Date.now() + 15_000,
+    cooldownUntilMs: isRateLimit ? Date.now() + cooldownMs : Date.now() + 8_000,
   };
   return status;
 }

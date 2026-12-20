@@ -23,6 +23,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule } from '../engine/types.ts';
 import type { NavSection } from '../types/workspace.ts';
@@ -605,14 +606,13 @@ export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
     'view_home',
     'view_work_center',
     'view_ai_workforce',
-    'view_settings',
   ];
 
   switch (role) {
     case 'admin':
-    case 'medical_plugin':
       return new Set<PermissionKey>([
         ...base,
+        'view_settings',
         'view_sales',
         'view_purchases',
         'view_inventory',
@@ -631,6 +631,8 @@ export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
         'create_product',
       ]);
     case 'accountant':
+      // Focused Finance Desk: NO user admin, NO policies, NO HR/payroll by default,
+      // NO unrestricted sales/purchase/warehouse creation!
       return new Set<PermissionKey>([
         ...base,
         'view_sales',
@@ -639,16 +641,10 @@ export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
         'view_parties',
         'view_finance',
         'view_accounting',
-        'view_hr_assets',
         'view_intelligence',
-        'view_policies',
-        'create_sale',
-        'create_purchase',
         'create_check',
         'create_settlement',
         'create_expense',
-        'create_party',
-        'create_product',
       ]);
     case 'sales':
       return new Set<PermissionKey>([
@@ -668,7 +664,6 @@ export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
         'view_purchases',
         'view_inventory',
         'view_parties',
-        'view_finance',
         'view_intelligence',
         'create_purchase',
         'create_party',
@@ -684,16 +679,74 @@ export function getPermissionsForRole(role: RoleId): Set<PermissionKey> {
         'create_product',
       ]);
     case 'hr':
+      // HR focuses on employees & payroll prep — NEVER owner/admin policies!
       return new Set<PermissionKey>([
         ...base,
         'view_hr_assets',
-        'view_intelligence',
-        'view_policies',
         'create_expense',
       ]);
+    case 'medical_plugin':
+      // Module entitlement ONLY — NEVER admin/owner permissions!
+      return new Set<PermissionKey>([
+        ...base,
+        'view_sales',
+        'view_inventory',
+        'view_parties',
+      ]);
+    case 'restricted':
     default:
-      return new Set<PermissionKey>(base);
+      // Fail closed for unknown/unassigned roles
+      return new Set<PermissionKey>(['view_home', 'view_work_center']);
   }
+}
+
+/**
+ * Derives UI navigation permissions directly from the authoritative server-generated
+ * EffectivePermissionContext (never trusts static client templates alone).
+ */
+export function mapEffectiveAuthToNavPermissions(
+  authContext: EffectivePermissionContext
+): Set<PermissionKey> {
+  if (!authContext.active) return new Set<PermissionKey>();
+  const has = (code: EffectivePermissionContext['permissions'][number]) =>
+    authContext.permissions.includes(code);
+
+  const perms = new Set<PermissionKey>(['view_home', 'view_work_center']);
+  if (authContext.effectiveRoleId !== 'restricted') {
+    perms.add('view_ai_workforce');
+  }
+  if (has('sales.customer.read') || has('sales.order.manage') || has('sales.invoice.create')) {
+    perms.add('view_sales');
+    perms.add('view_parties');
+  }
+  if (has('procurement.supplier.read') || has('procurement.request.create')) {
+    perms.add('view_purchases');
+    perms.add('view_parties');
+  }
+  if (has('inventory.item.read')) perms.add('view_inventory');
+  if (has('finance.check.read') || has('finance.settlement.read') || has('finance.bank_account.read')) {
+    perms.add('view_finance');
+  }
+  if (has('finance.journal.read')) perms.add('view_accounting');
+  if (authContext.scopes.payrollAllowed || has('hr.employee.read')) perms.add('view_hr_assets');
+  if (has('finance.reports.read') || has('sales.quote.create') || has('procurement.request.create')) {
+    perms.add('view_intelligence');
+  }
+  if (has('system.permissions.manage') || has('system.users.manage')) perms.add('view_policies');
+  if (has('system.settings.manage') || authContext.isOwnerOrAdmin) perms.add('view_settings');
+
+  if (has('sales.invoice.create')) perms.add('create_sale');
+  if (has('procurement.purchase_order.create') || has('procurement.request.create')) {
+    perms.add('create_purchase');
+  }
+  if (has('finance.check.manage')) perms.add('create_check');
+  if (has('finance.settlement.create')) perms.add('create_settlement');
+  if (has('finance.expense.manage')) perms.add('create_expense');
+  if (has('sales.customer.manage') || has('procurement.request.create')) perms.add('create_party');
+  if (has('inventory.movement.create') || has('procurement.purchase_order.create')) {
+    perms.add('create_product');
+  }
+  return perms;
 }
 
 export function canAccessNavItem(
@@ -744,11 +797,57 @@ export function getVisibleNavigationGroups(
     .sort((a, b) => a.order - b.order);
 }
 
-export function getQuickCreateActionsForRole(role: RoleId): QuickCreateActionDef[] {
-  const permissions = getPermissionsForRole(role);
+/**
+ * Dynamic Sidebar resolver backed strictly by server-verified permissions
+ * and active Workspace scope. Never grants access beyond underlying permissions.
+ */
+export function getVisibleNavigationGroupsForContext(
+  role: RoleId,
+  permissions: Set<PermissionKey>,
+  enabledModules: EnabledModule[] = [],
+  allowedPillars?: readonly ShellPillarId[]
+): NavigationGroup[] {
+  const pillarAllowSet =
+    allowedPillars && allowedPillars.length > 0
+      ? new Set<ShellPillarId>(['home', ...allowedPillars])
+      : null;
+
+  const items = NAVIGATION_REGISTRY.filter((item) => {
+    if (pillarAllowSet && !pillarAllowSet.has(item.pillar)) return false;
+    return canAccessNavItem(item, role, permissions, enabledModules);
+  }).sort((a, b) => a.order - b.order);
+
+  return NAVIGATION_GROUP_META.map((meta) => ({
+    ...meta,
+    items: items.filter((item) => item.group === meta.id),
+  }))
+    .filter((group) => group.items.length > 0)
+    .sort((a, b) => a.order - b.order);
+}
+
+export function getAuthorizedQuickCreateActions(
+  permissions: Set<PermissionKey>
+): QuickCreateActionDef[] {
   return QUICK_CREATE_ACTIONS.filter((a) => permissions.has(a.requiredPermission)).sort(
     (a, b) => a.order - b.order
   );
+}
+
+export function canUserCreateTasks(
+  role: RoleId,
+  authContext?: EffectivePermissionContext | null
+): boolean {
+  if (authContext) {
+    if (!authContext.active) return false;
+    if (authContext.isOwnerOrAdmin) return true;
+    return authContext.permissions.includes('work.task.create');
+  }
+  return role !== 'restricted';
+}
+
+export function getQuickCreateActionsForRole(role: RoleId): QuickCreateActionDef[] {
+  const permissions = getPermissionsForRole(role);
+  return getAuthorizedQuickCreateActions(permissions);
 }
 
 export function resolveActiveNavItem(

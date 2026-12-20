@@ -56,6 +56,8 @@ const ROLE_LABELS: Record<UserRole, string> = {
   salesperson: 'فروشنده (فاکتور، چک، مشتری)',
   warehouse: 'انباردار (موجودی کالا)',
   buyer: 'مسئول خرید و تدارکات (تأمین و سفارش)',
+  hr: 'منابع انسانی و پرسنل',
+  restricted: 'دسترسی محدود',
 };
 
 export function SettingsView({
@@ -204,9 +206,9 @@ export function SettingsView({
               <div className="flex items-center gap-2.5">
                 <Palette className="w-5 h-5 text-[var(--brand-primary)]" />
                 <div>
-                  <div className="text-sm font-medium">رنگ محیط‌های کاری و چیدمان منو</div>
+                  <div className="text-sm font-medium">رنگ‌بندی نقش، شخص و محیط‌های کاری</div>
                   <div className="text-xs text-[var(--text-secondary)]">
-                    رنگ اختصاصی هر محیط کاری یا مخفی‌سازی و جابه‌جایی بخش‌های سایدبار
+                    رنگ متفاوت برای هر عنوان کاری، هر کاربر یا هر محیط کاری و چیدمان منو
                   </div>
                 </div>
               </div>
@@ -219,17 +221,26 @@ export function SettingsView({
               </button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => wsCtx.setAccentTheme('auto')}
-                className={`px-2.5 py-1 rounded-full text-[11px] border cursor-pointer transition-colors ${
-                  wsCtx.uiPrefs.accentTheme === 'auto'
-                    ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
-                    : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
-                }`}
-              >
-                خودکار (هر محیط متفاوت)
-              </button>
+              {(
+                [
+                  { id: 'role', label: 'هر نقش / عنوان کاری' },
+                  { id: 'person', label: 'هر شخص' },
+                  { id: 'auto', label: 'هر محیط کاری' },
+                ] as const
+              ).map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => wsCtx.setAccentTheme(mode.id)}
+                  className={`px-2.5 py-1 rounded-full text-[11px] border cursor-pointer transition-colors ${
+                    wsCtx.uiPrefs.accentTheme === mode.id
+                      ? 'border-[var(--brand-primary)] bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
+                      : 'border-[var(--border-hairline)] text-[var(--text-secondary)]'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              ))}
               {ACCENT_THEME_OPTIONS.map((opt) => {
                 const active = wsCtx.uiPrefs.accentTheme === opt.id;
                 const swatch = darkMode ? opt.swatchDark : opt.swatchLight;

@@ -324,20 +324,42 @@ describe('Phase 1 OS Contracts: Policies, ShiftWindow, OCR Lock, WorkPods & Payr
       { role: 'accountant', canAccessPayroll: true }
     );
 
-    // Server PayrollRun lifecycle
+    // Server PayrollRun lifecycle with V2.0 maker-checker & full double-entry journal
+    const ownerActor = { userId: 'usr_owner', businessId: 'biz_test', name: 'مدیر تست', role: 'owner' as const };
     const { payrollRun } = createPayrollRunTx(db, accActor, { periodJalali: '۱۴۰۵/۱۰' });
     expect(payrollRun.status).toBe('draft');
     transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'accountant_review' });
-    transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'approved' });
+    // Maker-checker: preparer accountant cannot self-approve their own payroll run
+    expect(() =>
+      transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'approved' })
+    ).toThrow(/تفکیک وظایف/);
+    transitionPayrollRunTx(db, ownerActor, { runId: payrollRun.id, nextStatus: 'approved' });
     transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'batch_paid' });
     const posted = transitionPayrollRunTx(db, accActor, { runId: payrollRun.id, nextStatus: 'posted' });
 
     expect(posted.payrollRun.status).toBe('posted');
     expect(posted.journalEntry).toBeDefined();
     assertJournalBalanced(posted.journalEntry!.lines);
+    const totalGross = payrollRun.lines.reduce(
+      (s, l) => s + l.baseSalaryRial + l.overtimePayRial + l.commissionRial,
+      0
+    );
     const totalNet = payrollRun.lines.reduce((s, l) => s + l.netPayableRial, 0);
-    expect(posted.journalEntry!.lines[0].debitRial).toBe(totalNet);
-    expect(posted.journalEntry!.lines[1].creditRial).toBe(totalNet);
+    const totalTaxIns = payrollRun.lines.reduce((s, l) => s + l.taxAndInsuranceEstimateRial, 0);
+    const totalAdvLoan = payrollRun.lines.reduce(
+      (s, l) => s + l.advanceDeductionRial + l.loanDeductionRial,
+      0
+    );
+    const grossLine = posted.journalEntry!.lines.find((l) => l.accountCode === '6100');
+    const netLine = posted.journalEntry!.lines.find((l) => l.accountCode === '1020');
+    expect(grossLine?.debitRial).toBe(totalGross);
+    expect(netLine?.creditRial).toBe(totalNet);
+    if (totalTaxIns > 0) {
+      expect(posted.journalEntry!.lines.some((l) => l.accountCode === '2100' && l.creditRial === totalTaxIns)).toBe(true);
+    }
+    if (totalAdvLoan > 0) {
+      expect(posted.journalEntry!.lines.some((l) => l.accountCode === '1100' && l.creditRial === totalAdvLoan)).toBe(true);
+    }
     db.close();
   });
 

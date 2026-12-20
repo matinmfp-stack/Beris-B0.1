@@ -34,7 +34,7 @@ export type CommandModuleTarget =
   | { pillar: 'today' }
   | { pillar: 'workflow'; tab: 'pods' | 'ocr' | 'sales' | 'purchases' | 'inventory' | 'parties' | 'assistant' }
   | { pillar: 'finance_people'; tab: 'checks' | 'receivables' | 'accountant' | 'hr_assets' }
-  | { pillar: 'command'; tab: 'analytics' | 'policies' | 'settings'; analyticsSub?: 'overview' | 'reports' | 'simulator' | 'automations' };
+  | { pillar: 'command'; tab: 'analytics' | 'policies' | 'enterprise' | 'settings'; analyticsSub?: 'overview' | 'reports' | 'simulator' | 'automations' };
 
 interface ModuleEntry {
   id: string;
@@ -91,7 +91,7 @@ const MODULE_GROUPS: Array<{
       { id: 'audit_trail', title: 'ردپای ممیزی و امنیت', subtitle: 'ورودها، تأییدها و تنظیمات امنیتی', icon: KeyRound, target: { pillar: 'command', tab: 'settings' } },
       { id: 'backup_sync', title: 'پشتیبان‌گیری و آفلاین', subtitle: 'خروجی JSON و مدیریت صف آفلاین', icon: Layers, target: { pillar: 'command', tab: 'settings' } },
       { id: 'multi_business', title: 'تنظیمات کسب‌وکار', subtitle: 'هویت، تقویم، زبان و تجربه کاربری', icon: Settings, target: { pillar: 'command', tab: 'settings' } },
-      { id: 'balance_controls', title: 'کنترل‌های تطبیق سه‌گانه', subtitle: 'مقایسه سفارش، رسید و فاکتور', icon: Scale, target: { pillar: 'today' } },
+      { id: 'balance_controls', title: 'کنترل سازمانی و تدارکات', subtitle: 'PR، PO، GRN، تطبیق ۳طرفه و تسویه ترکیبی', icon: Scale, target: { pillar: 'command', tab: 'enterprise' } },
     ],
   },
   {

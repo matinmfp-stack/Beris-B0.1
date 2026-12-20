@@ -175,19 +175,22 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     const headerEl = document.querySelector('header');
     expect(headerEl?.className).toContain('header-frosted');
 
-    // Distinct workspace accent color is applied for business_space (emerald)
+    // Default per-role identity color is applied for admin (teal) with data-role attribute
     const rootShell = headerEl?.closest('[data-workspace="business_space"]');
-    expect(rootShell?.getAttribute('data-accent')).toBe('emerald');
+    expect(rootShell?.getAttribute('data-role')).toBe('admin');
+    expect(rootShell?.getAttribute('data-accent')).toBe('teal');
 
     // Back button is visible and invokes navigation callback
     fireEvent.click(screen.getByRole('button', { name: 'برگشت' }));
     expect(onGoBack).toHaveBeenCalledTimes(1);
 
-    // Personalize sheet opens, switches accent color, and hides a section
+    // Personalize sheet opens, switches to workspace auto (emerald), manual override (violet), and hides a section
     fireEvent.click(screen.getByRole('button', { name: 'شخصی‌سازی رنگ و بخش‌ها' }));
+    fireEvent.click(screen.getByRole('button', { name: /بر اساس محیط کاری/ }));
+    expect(rootShell?.getAttribute('data-accent')).toBe('emerald');
     fireEvent.click(screen.getByRole('button', { name: 'مخفی کردن بخش هوشمندی' }));
     expect(window.localStorage.getItem('beris.shell.prefs.biz_test.u1')).toContain('"intelligence"');
-    fireEvent.click(screen.getByRole('button', { name: /بنفش هوشمند/ }));
+    fireEvent.click(screen.getByRole('button', { name: /بنفش تخصصی/ }));
     expect(rootShell?.getAttribute('data-accent')).toBe('violet');
     fireEvent.click(screen.getByRole('button', { name: 'انجام شد' }));
 
