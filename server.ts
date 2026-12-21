@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -95,6 +95,14 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
+import {
+  appendAiAssistantMessage,
+  createAiAssistantConversation,
+  isAiAssistantConversationOwned,
+  loadAiAssistantHistory,
+  loadAiAssistantResponseForRequest,
+  loadLatestAiAssistantConversation,
+} from './server/services/aiConversationService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
 import {
@@ -2339,6 +2347,20 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
   }
 });
 
+// AI conversation APIs are strictly scoped to the authenticated business and user.
+app.get('/api/ai/advisor/conversation/latest', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const conversation = loadLatestAiAssistantConversation(db, { businessId: s.businessId, userId: s.userId }, 50);
+  res.json({ conversation });
+});
+
+app.post('/api/ai/advisor/conversation', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const conversationId = createAiAssistantConversation(db, owner);
+  res.status(201).json({ conversationId });
+});
+
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
 app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
@@ -2364,15 +2386,48 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
     return;
   }
 
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const suppliedConversationId = typeof req.body?.conversationId === 'string'
+    ? req.body.conversationId.trim().slice(0, 100)
+    : '';
+  const conversationId = suppliedConversationId || createAiAssistantConversation(db, owner);
+  if (suppliedConversationId && !isAiAssistantConversationOwned(db, owner, conversationId)) {
+    res.status(404).json({ error: 'گفتگوی دستیار در حساب فعلی پیدا نشد.' });
+    return;
+  }
+
+  const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.trim()
+    ? req.body.requestId.trim().slice(0, 100)
+    : randomUUID();
+  const savedResponse = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+  if (savedResponse) {
+    res.json({
+      conversationId,
+      answer: {
+        providerName: savedResponse.providerName,
+        reply: savedResponse.content,
+        suggestedActions: savedResponse.suggestedActions,
+      },
+      toolsUsed: [],
+      replayed: true,
+    });
+    return;
+  }
+
+  const history = loadAiAssistantHistory(db, owner, conversationId, 8);
+  const savedUserMessage = appendAiAssistantMessage(db, {
+    ...owner,
+    conversationId,
+    role: 'user',
+    requestId,
+    content: question.slice(0, 1200),
+  });
+  if (!savedUserMessage) {
+    res.status(409).json({ error: 'این پیام قبلاً دریافت شده و هنوز پاسخ آن آماده نشده است.' });
+    return;
+  }
+
   try {
-    const history = Array.isArray(req.body?.history)
-      ? req.body.history.slice(-8).flatMap((turn: unknown) => {
-          if (!turn || typeof turn !== 'object') return [];
-          const item = turn as Record<string, unknown>;
-          if ((item.role !== 'user' && item.role !== 'assistant') || typeof item.text !== 'string') return [];
-          return [{ role: item.role, text: item.text.slice(0, 400) }];
-        })
-      : [];
     const rawUi = req.body?.uiContext && typeof req.body.uiContext === 'object'
       ? req.body.uiContext as Record<string, unknown>
       : {};
@@ -2389,7 +2444,31 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
       },
     });
+    const assistantSaved = appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: result.reply,
+      providerName: result.providerName,
+      suggestedActions: result.suggestedActions,
+    });
+    if (!assistantSaved) {
+      const replay = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+      if (replay) {
+        res.json({
+          conversationId,
+          answer: { providerName: replay.providerName, reply: replay.content, suggestedActions: replay.suggestedActions },
+          toolsUsed: result.toolsUsed,
+          replayed: true,
+        });
+        return;
+      }
+      throw new Error('پاسخ دستیار ذخیره نشد؛ لطفاً دوباره تلاش کنید.');
+    }
+
     res.json({
+      conversationId,
       answer: {
         providerName: result.providerName,
         reply: result.reply,
@@ -2400,8 +2479,17 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       memorySaved: result.memorySaved,
     });
   } catch (err) {
+    appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: 'این پیام دریافت شد، اما پاسخ کامل نشد. می‌توانید درخواست را دوباره ارسال کنید.',
+      providerName: 'Beris System',
+    });
     res.status(500).json({
       error: err instanceof Error ? err.message : 'خطا در اجرای عامل هوشمند.',
+      conversationId,
     });
   }
 });
