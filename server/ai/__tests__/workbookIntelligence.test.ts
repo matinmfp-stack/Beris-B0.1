@@ -45,7 +45,7 @@ function fixtureWorkbook(): Buffer {
   const strings = [
     'کد فاکتور', 'شرح کالا', 'تأمین کننده', 'تعداد', 'مبلغ خرید', 'قیمت واحد',
     'PO-001', 'سرنگ ۵ سی‌سی', 'شرکت نمونه', '2', '80000', 'مقدار اصلاحی',
-    'TO-001', 'تاریخ سفارش', 'شرح کالا', 'کد فاکتور', '2026-12-01', 'خرید کالای پزشکی',
+    'TO-001', 'تاریخ سفارش', 'شرح کالا', 'کد فاکتور', '2026-12-01', 'خرید کالای پزشکی', 'نام کالا', 'تأمین‌کننده', 'نیدل صورتی آوا', 'شرکت آوا',
   ];
   const sharedStrings = '<sst>' + strings.map((value) => '<si><t>' + value + '</t></si>').join('') + '</sst>';
   const workbook = '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>' +
@@ -59,12 +59,15 @@ function fixtureWorkbook(): Buffer {
     '<row r="1">' +
       '<c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c><c r="C1" t="s"><v>2</v></c>' +
       '<c r="D1" t="s"><v>3</v></c><c r="E1" t="s"><v>4</v></c><c r="F1" t="s"><v>5</v></c>' +
+      '<c r="H1" t="s"><v>18</v></c><c r="I1" t="s"><v>19</v></c>' +
     '</row>' +
     '<row r="2">' +
       '<c r="A2" t="s"><v>6</v></c><c r="B2" t="s"><v>7</v></c><c r="C2" t="s"><v>8</v></c>' +
       '<c r="D2" t="s"><v>9</v></c><c r="E2" t="s"><v>10</v></c><c r="F2"><f>E2=0</f><v>40000</v></c>' +
+      '<c r="H2" t="s"><v>20</v></c><c r="I2" t="s"><v>21</v></c>' +
     '</row>' +
-    '<row r="3"><c r="A3" t="s"><v>11</v></c><c r="F3"><f>__xludf.DUMMYFUNCTION("QUERY")</f><v>#VALUE!</v></c></row>' +
+    '<row r="3"><c r="A3" t="s"><v>11</v></c><c r="F3"><f>__xludf.DUMMYFUNCTION("QUERY")</f><v>#VALUE!</v></c>' +
+      '<c r="H3" t="s"><v>20</v></c><c r="I3" t="s"><v>21</v></c></row>' +
     '</sheetData></worksheet>';
   const to = '<worksheet><sheetData>' +
     '<row r="1"><c r="A1" t="s"><v>12</v></c><c r="B1" t="s"><v>13</v></c><c r="C1" t="s"><v>14</v></c><c r="D1" t="s"><v>15</v></c></row>' +
@@ -92,6 +95,11 @@ describe('Workbook structural intelligence parser', () => {
     expect(po.headers.find((header) => header.column === 'B')?.label).toBe('شرح کالا');
     expect(po.formulaCount).toBe(2);
     expect(po.unsupportedFormulaCount).toBe(1);
+    expect(po.regions).toHaveLength(2);
+    expect(po.regions[0]).toMatchObject({ id: 'region_1', startColumn: 'A', endColumn: 'F', headerRowNumber: 1 });
+    expect(po.regions[1]).toMatchObject({ id: 'region_2', startColumn: 'H', endColumn: 'I', headerRowNumber: 1 });
+    expect(po.regions[1].headers.map((header) => header.label)).toEqual(['نام کالا', 'تأمین‌کننده']);
+    expect(po.regions[1].sampleRows[0].values.find((cell) => cell.column === 'I')?.value).toContain('مخفی‌شده');
     expect(po.warnings.join(' ')).toContain('DUMMYFUNCTION');
     expect(po.sampleRows[0].values.find((cell) => cell.column === 'C')?.value).toContain('مخفی‌شده');
 

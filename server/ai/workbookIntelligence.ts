@@ -22,6 +22,19 @@ export interface WorkbookRowEvidence {
   rowNumber: number;
   values: Array<{ column: string; header: string; value: string; isFormula: boolean; cachedValueOnly: boolean }>;
 }
+export interface WorkbookRegionEvidence {
+  id: string;
+  startColumn: string;
+  endColumn: string;
+  headerRowNumber: number | null;
+  estimatedDataRows: number;
+  headers: Array<{ column: string; label: string }>;
+  columns: WorkbookColumnEvidence[];
+  sampleRows: WorkbookRowEvidence[];
+  formulaCount: number;
+  formulaWithoutCachedValueCount: number;
+  warnings: string[];
+}
 export interface WorkbookSheetEvidence {
   name: string;
   visibility: 'visible' | 'hidden' | 'very_hidden';
@@ -31,6 +44,7 @@ export interface WorkbookSheetEvidence {
   headers: Array<{ column: string; label: string }>;
   columns: WorkbookColumnEvidence[];
   sampleRows: WorkbookRowEvidence[];
+  regions: WorkbookRegionEvidence[];
   formulaCount: number;
   formulaWithoutCachedValueCount: number;
   unsupportedFormulaCount: number;
@@ -278,10 +292,12 @@ function maskPrivateSample(header: string, value: string): string {
     .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[ایمیل مخفی شد]')
     .replace(/\bIR\d{24}\b/gi, '[شبا مخفی شد]').slice(0, 120);
 }
-function detectHeaderRow(rows: RawRow[]): number | null {
+function detectHeaderRow(rows: RawRow[], columnIndexes?: Set<number>): number | null {
   let bestRow: number | null = null, bestScore = -Infinity;
   for (const row of rows.slice(0, 15)) {
-    const cells = [...row.cells.values()].filter((cell) => cell.value.trim().length > 0);
+    const cells = [...row.cells.values()].filter((cell) =>
+      cell.value.trim().length > 0 && (!columnIndexes || columnIndexes.has(cell.columnIndex))
+    );
     if (cells.length < 2) continue;
     const textCount = cells.filter((cell) => classifyValue(cell.value, cell.isError) === 'text').length;
     const numericCount = cells.length - textCount;
@@ -303,6 +319,7 @@ function buildSheetEvidence(name: string, visibility: WorkbookSheetEvidence['vis
   const formulaCounts = new Map<number, number>(), formulaNoCacheCounts = new Map<number, number>();
   const examples = new Map<number, string[]>();
   const formulaSamples: string[] = [], dependencySamples: string[] = [], unsupportedExamples: string[] = [];
+  const columnPopulatedCounts = new Map<number, number>();
   const warnings = new Set<string>();
   let rowCount = 0, formulaCount = 0, formulaWithoutCachedValueCount = 0, unsupportedFormulaCount = 0;
   let maxColumnCount = 0, populatedCellCount = 0;
@@ -322,6 +339,7 @@ function buildSheetEvidence(name: string, visibility: WorkbookSheetEvidence['vis
       maxColumnCount = Math.max(maxColumnCount, columnIndex + 1);
       if (!parsed.value && !parsed.formula) continue;
       populatedCellCount++;
+      columnPopulatedCounts.set(columnIndex, (columnPopulatedCounts.get(columnIndex) ?? 0) + 1);
       if (populatedCellCount > MAX_POPULATED_CELLS) throw new Error('تعداد سلول‌های پرشده فایل Excel از سقف پردازش امن بیشتر است.');
       const kinds = valueKinds.get(columnIndex) ?? {}, kind = classifyValue(parsed.value, parsed.isError);
       kinds[kind] = (kinds[kind] ?? 0) + 1;
@@ -380,6 +398,80 @@ function buildSheetEvidence(name: string, visibility: WorkbookSheetEvidence['vis
       };
     }),
   });
+  // A worksheet may contain multiple independent tables side-by-side. Split populated
+  // columns at empty separators, then infer headers and examples inside each region.
+  const activeColumns = [...columnPopulatedCounts.keys()].sort((a, b) => a - b);
+  const columnGroups: number[][] = [];
+  for (const columnIndex of activeColumns) {
+    const current = columnGroups[columnGroups.length - 1];
+    if (!current || columnIndex !== current[current.length - 1] + 1) columnGroups.push([columnIndex]);
+    else current.push(columnIndex);
+  }
+  const regionGroups = columnGroups
+    .filter((group) => group.length >= 2 || (columnPopulatedCounts.get(group[0]) ?? 0) >= 5)
+    .slice(0, 20);
+  if (columnGroups.length > regionGroups.length) warnings.add('برخی ستون‌های پراکنده به‌اندازه کافی ساختار جدولی نداشتند و به‌صورت ناحیه مستقل نمایش داده نشدند.');
+  const regions: WorkbookRegionEvidence[] = regionGroups.map((group, index) => {
+    const selectedColumns = new Set(group);
+    const regionHeaderRowNumber = detectHeaderRow(initialRows, selectedColumns);
+    const regionHeaderRow = regionHeaderRowNumber === null ? undefined : initialRows.find((row) => row.rowNumber === regionHeaderRowNumber);
+    const regionHeaders: Array<{ column: string; label: string }> = [];
+    const regionColumns: WorkbookColumnEvidence[] = group.map((columnIndex) => {
+      const column = columnNameFromIndex(columnIndex);
+      const rawHeader = regionHeaderRow?.cells.get(columnIndex)?.value.trim() ?? '';
+      const header = rawHeader.slice(0, 100) || 'ستون ' + column;
+      if (rawHeader) regionHeaders.push({ column, label: header });
+      return {
+        column, header,
+        valueKinds: valueKinds.get(columnIndex) ?? {},
+        formulaCount: formulaCounts.get(columnIndex) ?? 0,
+        formulaWithoutCachedValueCount: formulaNoCacheCounts.get(columnIndex) ?? 0,
+        examples: (examples.get(columnIndex) ?? []).map((value) => maskPrivateSample(header, value)),
+      };
+    });
+    const regionColumnMap = new Map(regionColumns.map((column) => [column.column, column]));
+    const regionRowToEvidence = (row: RawRow): WorkbookRowEvidence => ({
+      rowNumber: row.rowNumber,
+      values: [...row.cells.values()].filter((cell) => selectedColumns.has(cell.columnIndex) && (cell.value || cell.formula)).map((cell) => {
+        const column = columnNameFromIndex(cell.columnIndex);
+        const header = regionColumnMap.get(column)?.header ?? 'ستون ' + column;
+        return {
+          column, header,
+          value: maskPrivateSample(header, cell.value || (cell.formula ? '[فرمول بدون مقدار ذخیره‌شده]' : '')),
+          isFormula: Boolean(cell.formula), cachedValueOnly: Boolean(cell.formula && cell.value),
+        };
+      }),
+    });
+    const regionSamples = new Map<number, WorkbookRowEvidence>();
+    for (const row of initialRows.filter((item) => item.rowNumber !== regionHeaderRowNumber).slice(0, 4)) {
+      const evidenceRow = regionRowToEvidence(row);
+      if (evidenceRow.values.length) regionSamples.set(row.rowNumber, evidenceRow);
+    }
+    for (const row of lastRows.slice(-3)) {
+      if (row.rowNumber === regionHeaderRowNumber) continue;
+      const evidenceRow = regionRowToEvidence(row);
+      if (evidenceRow.values.length) regionSamples.set(row.rowNumber, evidenceRow);
+    }
+    const regionFormulaCount = group.reduce((sum, column) => sum + (formulaCounts.get(column) ?? 0), 0);
+    const regionFormulaWithoutCacheCount = group.reduce((sum, column) => sum + (formulaNoCacheCounts.get(column) ?? 0), 0);
+    const rowEstimate = Math.max(...group.map((column) => columnPopulatedCounts.get(column) ?? 0), 0);
+    const regionWarnings: string[] = [];
+    if (regionHeaderRowNumber === null) regionWarnings.push('ردیف عنوان این ناحیه با اطمینان کافی شناسایی نشد.');
+    if (regionFormulaWithoutCacheCount) regionWarnings.push('برخی فرمول‌های این ناحیه مقدار ذخیره‌شده ندارند.');
+    return {
+      id: 'region_' + (index + 1),
+      startColumn: columnNameFromIndex(group[0]),
+      endColumn: columnNameFromIndex(group[group.length - 1]),
+      headerRowNumber: regionHeaderRowNumber,
+      estimatedDataRows: Math.max(0, rowEstimate - (regionHeaderRowNumber ? 1 : 0)),
+      headers: regionHeaders,
+      columns: regionColumns,
+      sampleRows: [...regionSamples.values()].sort((a, b) => a.rowNumber - b.rowNumber),
+      formulaCount: regionFormulaCount,
+      formulaWithoutCachedValueCount: regionFormulaWithoutCacheCount,
+      warnings: regionWarnings,
+    };
+  });
   const samples = new Map<number, WorkbookRowEvidence>();
   for (const row of initialRows.filter((item) => item.rowNumber !== headerRowNumber).slice(0, 5)) samples.set(row.rowNumber, rowToEvidence(row));
   for (const row of lastRows.slice(-3)) if (row.rowNumber !== headerRowNumber) samples.set(row.rowNumber, rowToEvidence(row));
@@ -390,6 +482,7 @@ function buildSheetEvidence(name: string, visibility: WorkbookSheetEvidence['vis
     name, visibility, estimatedDataRows: Math.max(0, rowCount - (headerRowNumber ? 1 : 0)),
     maxColumnCount, headerRowNumber, headers, columns,
     sampleRows: [...samples.values()].sort((a, b) => a.rowNumber - b.rowNumber),
+    regions,
     formulaCount, formulaWithoutCachedValueCount, unsupportedFormulaCount,
     unsupportedFormulaExamples: unsupportedExamples,
     formulaExamples: formulaSamples.slice(0, 8),
@@ -522,6 +615,20 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
       name: sheet.name, visibility: sheet.visibility, estimatedDataRows: sheet.estimatedDataRows,
       maxColumnCount: sheet.maxColumnCount, headerRowNumber: sheet.headerRowNumber,
       headers: sheet.headers.slice(0, 80),
+      regions: sheet.regions.slice(0, 20).map((region) => ({
+        id: region.id, startColumn: region.startColumn, endColumn: region.endColumn,
+        headerRowNumber: region.headerRowNumber, estimatedDataRows: region.estimatedDataRows,
+        headers: region.headers.slice(0, 80),
+        columns: region.columns.slice(0, 60).map((column) => ({
+          column: column.column, header: column.header, valueKinds: column.valueKinds,
+          formulaCount: column.formulaCount, formulaWithoutCachedValueCount: column.formulaWithoutCachedValueCount,
+          examples: column.examples.slice(0, 2),
+        })),
+        sampleRows: region.sampleRows.slice(0, 5),
+        formulaCount: region.formulaCount,
+        formulaWithoutCachedValueCount: region.formulaWithoutCachedValueCount,
+        warnings: region.warnings,
+      })),
       columns: sheet.columns.slice(0, 80).map((column) => ({
         column: column.column, header: column.header, valueKinds: column.valueKinds,
         formulaCount: column.formulaCount, formulaWithoutCachedValueCount: column.formulaWithoutCachedValueCount,
