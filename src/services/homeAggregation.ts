@@ -1501,8 +1501,8 @@ export function buildPersonalWorkspaceBundle(params: {
   const { workspace, currentUserId, activeRoleId } = params;
   const asOfIso = params.asOfIso ?? todayIsoDate();
   const policy: UserPolicy | undefined =
-    workspace.userPolicies?.find((p) => p.userId === currentUserId) ??
-    (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined);
+    (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
+    workspace.userPolicies?.find((p) => p.userId === currentUserId);
   const roleCfg = ROLE_WORKSPACES[activeRoleId];
   const inShift = policy ? isWithinShiftWindow(policy.shift) : true;
   const shiftLabelFa = policy

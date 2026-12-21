@@ -209,8 +209,8 @@ export function TodayPulseView({
   const recentConfirmed = workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3);
 
   const activePolicy = currentUserId
-    ? workspace.userPolicies?.find((p) => p.userId === currentUserId) ??
-      (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined)
+    ? (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
+      workspace.userPolicies?.find((p) => p.userId === currentUserId)
     : undefined;
   const inShift = activePolicy ? isWithinShiftWindow(activePolicy.shift) : true;
   const roleTitle = ROLE_WORKSPACES[activeRoleId]?.titleFa ?? 'میز کار';

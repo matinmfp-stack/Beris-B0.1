@@ -423,7 +423,7 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
 
   it('isolates notification deduplication and read receipts per recipient, including broadcasts', () => {
     const { db, owner, accountant } = ctx;
-    const makeNotification = (actor: LifecycleActor, userId: string | null, title: string) =>
+    const makeNotification = (userId: string | null, title: string) =>
       upsertNotificationTx(db, {
         businessId: 'biz_1',
         userId,
@@ -434,9 +434,9 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
         dedupeKey: 'same-logical-event',
       });
 
-    const ownerNotice = makeNotification(owner, owner.userId, 'ویژه مدیر');
-    const accountantNotice = makeNotification(accountant, accountant.userId, 'ویژه حسابدار');
-    const duplicateOwnerNotice = makeNotification(owner, owner.userId, 'نسخه تکراری مدیر');
+    const ownerNotice = makeNotification(owner.userId, 'ویژه مدیر');
+    const accountantNotice = makeNotification(accountant.userId, 'ویژه حسابدار');
+    const duplicateOwnerNotice = makeNotification(owner.userId, 'نسخه تکراری مدیر');
     expect(ownerNotice.created).toBe(true);
     expect(accountantNotice.created).toBe(true);
     expect(ownerNotice.id).not.toBe(accountantNotice.id);
