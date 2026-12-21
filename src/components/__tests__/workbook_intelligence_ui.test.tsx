@@ -29,6 +29,34 @@ const analysis = {
       headerRowNumber: 1,
       headers: [{ column: 'A', label: 'کد فاکتور' }, { column: 'B', label: 'شرح کالا' }],
       columns: [],
+      regions: [
+        {
+          id: 'region_1',
+          startColumn: 'A',
+          endColumn: 'B',
+          headerRowNumber: 1,
+          estimatedDataRows: 20,
+          headers: [{ column: 'A', label: 'کد فاکتور' }, { column: 'B', label: 'شرح کالا' }],
+          columns: [],
+          sampleRows: [{ rowNumber: 2, values: [{ column: 'A', header: 'کد فاکتور', value: 'PO-001', isFormula: false, cachedValueOnly: false }] }],
+          formulaCount: 2,
+          formulaWithoutCachedValueCount: 0,
+          warnings: [],
+        },
+        {
+          id: 'region_2',
+          startColumn: 'H',
+          endColumn: 'I',
+          headerRowNumber: 1,
+          estimatedDataRows: 5,
+          headers: [{ column: 'H', label: 'نام کالا' }, { column: 'I', label: 'تأمین‌کننده' }],
+          columns: [],
+          sampleRows: [{ rowNumber: 2, values: [{ column: 'H', header: 'نام کالا', value: 'نیدل صورتی آوا', isFormula: false, cachedValueOnly: false }, { column: 'I', header: 'تأمین‌کننده', value: '[مخفی‌شده برای حفظ حریم خصوصی]', isFormula: false, cachedValueOnly: false }] }],
+          formulaCount: 0,
+          formulaWithoutCachedValueCount: 0,
+          warnings: [],
+        },
+      ],
       formulaCount: 4,
       formulaWithoutCachedValueCount: 0,
       unsupportedFormulaCount: 1,
@@ -49,6 +77,26 @@ const analysis = {
       confidence: 0.9,
       columns: [{ column: 'B', canonicalField: 'product_name', explanation: 'شرح کالا', confidence: 0.92 }],
       relationships: [],
+      regions: [
+        {
+          regionId: 'region_1',
+          businessRole: 'جدول اقلام سفارش خرید',
+          rowMeaning: 'هر ردیف یک قلم کالا در سفارش است.',
+          description: 'اقلام هر PO همراه با تعداد و قیمت.',
+          confidence: 0.94,
+          columns: [{ column: 'B', canonicalField: 'product_name', explanation: 'نام کالای خریداری‌شده', confidence: 0.96 }],
+          relationships: [],
+        },
+        {
+          regionId: 'region_2',
+          businessRole: 'فهرست پایه کالا و تأمین‌کننده',
+          rowMeaning: 'هر ردیف یک نگاشت کالا به تأمین‌کننده احتمالی است.',
+          description: 'جدول مرجع مستقل در همان شیت.',
+          confidence: 0.88,
+          columns: [{ column: 'H', canonicalField: 'product_name', explanation: 'نام کالا', confidence: 0.9 }],
+          relationships: [],
+        },
+      ],
     }],
     dataRisks: [{ severity: 'high', sheetName: 'PO', issue: 'فرمول ناسازگار', evidence: 'DUMMYFUNCTION', recommendedCheck: 'بازسازی فرمول و تطبیق با سند اصلی' }],
     recommendedNextSteps: ['نقشه کلیدهای PO را مشخص کنید.'],
@@ -108,6 +156,9 @@ describe('Workbook intelligence modal', () => {
 
     expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();
     expect(screen.getByText('دفتر خرید')).toBeTruthy();
+    expect(screen.getByText('جدول اقلام سفارش خرید')).toBeTruthy();
+    expect(screen.getByText('فهرست پایه کالا و تأمین‌کننده')).toBeTruthy();
+    expect(screen.getByText(/نمونه ماسک‌شده/)).toBeTruthy();
     expect(screen.getByText(/فرمول ناسازگار/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });

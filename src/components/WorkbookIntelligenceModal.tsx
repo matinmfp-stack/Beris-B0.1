@@ -20,6 +20,19 @@ interface WorkbookColumnEvidence {
   formulaWithoutCachedValueCount: number;
   examples: string[];
 }
+interface WorkbookRegionEvidence {
+  id: string;
+  startColumn: string;
+  endColumn: string;
+  headerRowNumber: number | null;
+  estimatedDataRows: number;
+  headers: Array<{ column: string; label: string }>;
+  columns: WorkbookColumnEvidence[];
+  sampleRows: Array<{ rowNumber: number; values: Array<{ column: string; header: string; value: string; isFormula: boolean; cachedValueOnly: boolean }> }>;
+  formulaCount: number;
+  formulaWithoutCachedValueCount: number;
+  warnings: string[];
+}
 interface WorkbookSheetEvidence {
   name: string;
   visibility: 'visible' | 'hidden' | 'very_hidden';
@@ -28,6 +41,7 @@ interface WorkbookSheetEvidence {
   headerRowNumber: number | null;
   headers: Array<{ column: string; label: string }>;
   columns: WorkbookColumnEvidence[];
+  regions: WorkbookRegionEvidence[];
   formulaCount: number;
   formulaWithoutCachedValueCount: number;
   unsupportedFormulaCount: number;
@@ -47,6 +61,15 @@ interface WorkbookInterpretation {
     confidence: number;
     columns: Array<{ column: string; canonicalField: string; explanation: string; confidence: number }>;
     relationships: string[];
+    regions: Array<{
+      regionId: string;
+      businessRole: string;
+      rowMeaning: string;
+      description: string;
+      confidence: number;
+      columns: Array<{ column: string; canonicalField: string; explanation: string; confidence: number }>;
+      relationships: string[];
+    }>;
   }>;
   dataRisks: Array<{ severity: 'high' | 'medium' | 'low'; sheetName: string; issue: string; evidence: string; recommendedCheck: string }>;
   recommendedNextSteps: string[];
@@ -326,7 +349,48 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                     </div>
                     {meaning?.rowMeaning && <p className="text-xs leading-5 text-[var(--text-secondary)]">{meaning.rowMeaning}</p>}
                     {meaning?.description && <p className="text-xs leading-5">{meaning.description}</p>}
-                    {meaning?.columns?.length ? (
+                    {sheet.regions?.length ? (
+                      <div className="space-y-2">
+                        {sheet.regions.map((region) => {
+                          const regionMeaning = meaning?.regions?.find((item) => item.regionId === region.id);
+                          return (
+                            <div key={region.id} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-bold">
+                                  {t('ناحیه', 'Region')} {region.startColumn}:{region.endColumn}
+                                  {regionMeaning?.businessRole ? ' · ' + regionMeaning.businessRole : ''}
+                                </p>
+                                <span className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                                  {formatCount(region.estimatedDataRows)} {t('ردیف', 'rows')}
+                                </span>
+                              </div>
+                              {regionMeaning?.rowMeaning && <p className="text-[11px] leading-5 text-[var(--text-secondary)]">{regionMeaning.rowMeaning}</p>}
+                              {regionMeaning?.description && <p className="text-[11px] leading-5">{regionMeaning.description}</p>}
+                              {regionMeaning?.columns?.length ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {regionMeaning.columns.slice(0, 12).map((column) => (
+                                    <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">
+                                      <p className="text-[10px] font-bold">{column.column} · {column.canonicalField}</p>
+                                      <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[10px] text-[var(--text-secondary)]">{t('برای این ناحیه نگاشت مطمئنی پیدا نشد.', 'No reliable mapping was found for this region.')}</p>
+                              )}
+                              {region.sampleRows.slice(0, 1).map((row) => (
+                                <p key={row.rowNumber} className="text-[9px] leading-5 text-[var(--text-tertiary)]">
+                                  {t('نمونه ماسک‌شده', 'Masked sample')} · {row.values.slice(0, 5).map((cell) => cell.column + ': ' + cell.value).join(' · ')}
+                                </p>
+                              ))}
+                              {region.warnings.map((warning, index) => (
+                                <p key={index} className="text-[10px] text-[var(--status-warning)]">{warning}</p>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : meaning?.columns?.length ? (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {meaning.columns.slice(0, 12).map((column) => (
                           <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">

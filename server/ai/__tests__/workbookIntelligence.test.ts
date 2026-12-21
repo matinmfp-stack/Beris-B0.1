@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
-import { extractWorkbookEvidence } from '../workbookIntelligence.ts';
+import { extractWorkbookEvidence, normalizeWorkbookInterpretation } from '../workbookIntelligence.ts';
 
 function zip(entries: Array<{ name: string; text: string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -107,6 +107,47 @@ describe('Workbook structural intelligence parser', () => {
     expect(to.formulaSheetDependencies).toContain('PO');
     expect(result.formulaCount).toBe(3);
     expect(result.unsupportedFormulaCount).toBe(1);
+  });
+
+  it('keeps AI region mappings attached to evidenced regions and columns only', () => {
+    const evidence = extractWorkbookEvidence(fixtureWorkbook(), 'inventory-control.xlsx');
+    const normalized = normalizeWorkbookInterpretation({
+      sheets: [{
+        sheetName: 'PO',
+        businessRole: 'جدول سفارش خرید',
+        rowMeaning: 'هر ردیف یک قلم خرید است.',
+        description: 'اطلاعات خرید.',
+        confidence: 0.9,
+        columns: [],
+        relationships: [],
+        regions: [
+          {
+            regionId: 'region_2',
+            businessRole: 'فهرست کالا و تأمین‌کننده',
+            rowMeaning: 'هر ردیف یک رابطه کالا و تأمین‌کننده است.',
+            description: 'جدول مرجع مستقل.',
+            confidence: 0.92,
+            columns: [
+              { column: 'H', canonicalField: 'product_name', explanation: 'نام کالا', confidence: 0.93 },
+              { column: 'Z', canonicalField: 'fake_field', explanation: 'ستون ساختگی', confidence: 1 },
+            ],
+            relationships: [],
+          },
+          {
+            regionId: 'invented_region',
+            businessRole: 'ساختگی',
+            rowMeaning: 'ساختگی',
+            description: 'ساختگی',
+            confidence: 1,
+            columns: [],
+            relationships: [],
+          },
+        ],
+      }],
+    }, evidence);
+    expect(normalized.sheets[0].regions).toHaveLength(1);
+    expect(normalized.sheets[0].regions[0].regionId).toBe('region_2');
+    expect(normalized.sheets[0].regions[0].columns.map((column) => column.column)).toEqual(['H']);
   });
 
   it('rejects non-XLSX data and files over the safe processing limit', () => {
