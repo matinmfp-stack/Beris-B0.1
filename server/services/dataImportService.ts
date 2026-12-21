@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
+import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
@@ -161,10 +162,21 @@ export function stageOnboardingImportTx(
       ? (db.prepare('SELECT id, name, sku FROM products WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;sku:string}>)
       : [];
 
-    const partyNames = new Map(existingParties.map((p) => [normalizePersianText(p.name), p.id]));
-    const partyPhones = new Map(existingParties.map((p) => [normalizePhone(p.phone), p.id]).filter(([phone]) => Boolean(phone)));
-    const productNames = new Map(existingProducts.map((p) => [normalizePersianText(p.name), p.id]));
-    const productSkus = new Map(existingProducts.map((p) => [cleanText(p.sku).toLowerCase(), p.id]).filter(([sku]) => Boolean(sku)));
+    const partyNames = new Map<string, string>();
+    const partyPhones = new Map<string, string>();
+    for (const party of existingParties) {
+      partyNames.set(normalizePersianText(party.name), party.id);
+      const phone = normalizePhone(party.phone);
+      if (phone) partyPhones.set(phone, party.id);
+    }
+
+    const productNames = new Map<string, string>();
+    const productSkus = new Map<string, string>();
+    for (const product of existingProducts) {
+      productNames.set(normalizePersianText(product.name), product.id);
+      const sku = cleanText(product.sku).toLowerCase();
+      if (sku) productSkus.set(sku, product.id);
+    }
     const seenNames = new Set<string>();
     const seenSecondary = new Set<string>();
 
@@ -210,7 +222,7 @@ export function stageOnboardingImportTx(
         const party = normalized as NormalizedPartyRow;
         const normalizedName = normalizePersianText(party.name);
         const duplicateId = partyNames.get(normalizedName) ?? (party.phone ? partyPhones.get(party.phone) : undefined);
-        const duplicateInBatch = seenNames.has(normalizedName) || (party.phone && seenSecondary.has(party.phone));
+        const duplicateInBatch = seenNames.has(normalizedName) || Boolean(party.phone && seenSecondary.has(party.phone));
         if (duplicateId || duplicateInBatch) {
           status = 'duplicate';
           matchedEntityId = duplicateId ?? null;
