@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { formatToman } from '../../engine/money.ts';
@@ -173,7 +174,7 @@ describe('SalesLogisticsTab — real user interaction', () => {
 
 describe('GlassSheet — keyboard and focus behavior', () => {
   function Harness() {
-    const [open, setOpen] = React.useState(false);
+    const [open, setOpen] = useState(false);
     return (
       <>
         <button type="button" onClick={() => setOpen(true)}>Open sheet</button>
@@ -206,9 +207,12 @@ describe('GlassSheet — keyboard and focus behavior', () => {
     expect(document.activeElement).toBe(nameInput);
 
     const closeButton = within(dialog).getByRole('button', { name: 'Close' });
+    const saveButton = within(dialog).getByRole('button', { name: 'Save' });
+    closeButton.focus();
     fireEvent.keyDown(closeButton, { key: 'Tab', shiftKey: true });
-    expect(document.activeElement).toBe(nameInput);
+    expect(document.activeElement).toBe(saveButton);
 
+    nameInput.focus();
     fireEvent.keyDown(nameInput, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Test sheet' })).toBeNull());
     expect(document.activeElement).toBe(trigger);
