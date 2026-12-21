@@ -85,9 +85,10 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
 
   const [partyId, setPartyId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
-  const [orderLines, setOrderLines] = useState<Array<{ productId: string; qty: string; unitPriceRial: string }>>([
-    { productId: '', qty: '1', unitPriceRial: '' },
+  const [orderLines, setOrderLines] = useState<Array<{ id: number; productId: string; qty: string; unitPriceRial: string }>>([
+    { id: 1, productId: '', qty: '1', unitPriceRial: '' },
   ]);
+  const [nextOrderLineId, setNextOrderLineId] = useState(2);
 
   // Dispatch modal-free inline controls
   const [dispatchQtyBySo, setDispatchQtyBySo] = useState<Record<string, string>>({});
@@ -150,7 +151,8 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
           })),
         },
       });
-      setOrderLines([{ productId: '', qty: '1', unitPriceRial: '' }]);
+      setOrderLines([{ id: 1, productId: '', qty: '1', unitPriceRial: '' }]);
+      setNextOrderLineId(2);
       await onSuccess(t('سفارش فروش پیش‌نویس ثبت شد؛ موجودی هنوز تغییر نکرده است ✓', 'Draft sales order created; stock remains unchanged ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت سفارش فروش.', 'Failed to create sales order.'));
@@ -195,17 +197,20 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
               </span>
               <button
                 type="button"
-                onClick={() => setOrderLines((prev) => [...prev, { productId: '', qty: '1', unitPriceRial: '' }])}
+                onClick={() => {
+                  setOrderLines((prev) => [...prev, { id: nextOrderLineId, productId: '', qty: '1', unitPriceRial: '' }]);
+                  setNextOrderLineId((value) => value + 1);
+                }}
                 className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer"
               >
                 {t('+ افزودن کالا', '+ Add product')}
               </button>
             </div>
             {orderLines.map((line, index) => (
-              <div key={index} className="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(72px,0.7fr)_minmax(110px,1fr)_auto] gap-2">
+              <div key={line.id} className="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(72px,0.7fr)_minmax(110px,1fr)_auto] gap-2">
                 <select
                   value={line.productId}
-                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, productId: e.target.value } : item))}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item) => item.id === line.id ? { ...item, productId: e.target.value } : item))}
                   className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
                   aria-label={t(`کالای ردیف ${index + 1}`, `Product line ${index + 1}`)}
                 >
@@ -219,7 +224,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                   min={1}
                   step={1}
                   value={line.qty}
-                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, qty: e.target.value } : item))}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item) => item.id === line.id ? { ...item, qty: e.target.value } : item))}
                   placeholder={t('تعداد', 'Qty')}
                   aria-label={t(`تعداد ردیف ${index + 1}`, `Quantity line ${index + 1}`)}
                   className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
@@ -229,7 +234,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                   min={0}
                   step={1}
                   value={line.unitPriceRial}
-                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, unitPriceRial: e.target.value } : item))}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item) => item.id === line.id ? { ...item, unitPriceRial: e.target.value } : item))}
                   placeholder={t('قیمت واحد؛ خالی = قیمت کالا', 'Unit price; blank = product price')}
                   aria-label={t(`قیمت ردیف ${index + 1}`, `Unit price line ${index + 1}`)}
                   className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
@@ -237,7 +242,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                 <button
                   type="button"
                   disabled={orderLines.length === 1}
-                  onClick={() => setOrderLines((prev) => prev.filter((_, i) => i !== index))}
+                  onClick={() => setOrderLines((prev) => prev.filter((item) => item.id !== line.id))}
                   className="min-h-[38px] px-3 rounded-xl border border-[var(--border-hairline)] text-[var(--text-secondary)] disabled:opacity-30 disabled:cursor-not-allowed"
                   aria-label={t(`حذف ردیف ${index + 1}`, `Remove line ${index + 1}`)}
                 >

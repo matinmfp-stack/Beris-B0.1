@@ -322,10 +322,21 @@ export function consumeDispatchedInventoryTx(
   const costAllocations: CostAllocationRecord[] = [];
 
   if (product.track_batches === 1) {
-    const allocated = allocateFefoBatches(batches, product.id, qty, {
-      warehouseId: params.warehouseId,
-      asOfIso: issueDateIso,
-    });
+    let allocated: ReturnType<typeof allocateFefoBatches>;
+    try {
+      allocated = allocateFefoBatches(batches, product.id, qty, {
+        warehouseId: params.warehouseId,
+        asOfIso: issueDateIso,
+      });
+    } catch (error) {
+      throw new HttpServiceError(
+        409,
+        error instanceof Error ? error.message : 'بچ فعال و قابل فروش برای این مقدار کافی نیست.'
+      );
+    }
+    if (allocated.totalAllocatedQty !== qty) {
+      throw new HttpServiceError(409, 'تخصیص FEFO با مقدار حواله تطابق ندارد.');
+    }
     for (const batch of allocated.allocations) {
       batchAllocations.push({
         lineIndex: 0,
@@ -335,9 +346,12 @@ export function consumeDispatchedInventoryTx(
         expiryDateIso: batch.expiryDateIso,
         qty: batch.qty,
       });
-      db.prepare(
-        'UPDATE product_batches SET qty_on_hand = MAX(0, qty_on_hand - ?) WHERE id = ? AND business_id = ?'
-      ).run(batch.qty, batch.batchId, actor.businessId);
+      const batchUpdate = db.prepare(
+        'UPDATE product_batches SET qty_on_hand = qty_on_hand - ? WHERE id = ? AND business_id = ? AND qty_on_hand >= ?'
+      ).run(batch.qty, batch.batchId, actor.businessId, batch.qty);
+      if (Number(batchUpdate.changes ?? 0) !== 1) {
+        throw new HttpServiceError(409, 'موجودی بچ همزمان تغییر کرده یا کافی نیست؛ حواله را دوباره بررسی کنید.');
+      }
       const memBatch = batches.find((item) => item.id === batch.batchId);
       if (memBatch) memBatch.qtyOnHand = Math.max(0, memBatch.qtyOnHand - batch.qty);
     }
