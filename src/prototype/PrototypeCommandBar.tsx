@@ -65,6 +65,12 @@ export function PrototypeCommandBar({ state, dispatch }: PrototypeCommandBarProp
     const documents = state.documents.filter(
       (d) => !q || persianMatch(`${d.title} ${d.id} ${d.summary}`, q)
     );
+    const tasks = state.tasks.filter(
+      (task) => !q || persianMatch(`${task.title} ${task.id} ${task.ownerName} ${task.description}`, q)
+    );
+    const approvals = state.approvals.filter(
+      (approval) => !q || persianMatch(`${approval.title} ${approval.id} ${approval.requestedBy} ${approval.impactSummary}`, q)
+    );
 
     const limit = q ? 5 : 2;
     return {
@@ -72,9 +78,11 @@ export function PrototypeCommandBar({ state, dispatch }: PrototypeCommandBarProp
       products: products.slice(0, limit),
       invoices: isUnpaidIntent ? invoices : invoices.slice(0, limit),
       documents: documents.slice(0, limit),
+      tasks: tasks.slice(0, limit),
+      approvals: approvals.slice(0, limit),
       isUnpaidIntent,
     };
-  }, [trimmed, state.customers, state.products, state.invoices, state.documents]);
+  }, [trimmed, state.customers, state.products, state.invoices, state.documents, state.tasks, state.approvals]);
 
   const isPoDraftIntent =
     persianMatch(trimmed, 'پیش نویس') ||
@@ -88,7 +96,9 @@ export function PrototypeCommandBar({ state, dispatch }: PrototypeCommandBarProp
     searchResults.customers.length +
     searchResults.products.length +
     searchResults.invoices.length +
-    searchResults.documents.length;
+    searchResults.documents.length +
+    searchResults.tasks.length +
+    searchResults.approvals.length;
 
   const actions = [
     {
@@ -293,6 +303,46 @@ export function PrototypeCommandBar({ state, dispatch }: PrototypeCommandBarProp
                   </div>
                 ) : (
                   <div className="divide-y divide-[var(--border-hairline)] rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)]/60 overflow-hidden">
+                    {searchResults.tasks.map((task) => (
+                      <button
+                        key={task.id}
+                        type="button"
+                        onClick={() => {
+                          dispatch({ type: 'SET_COMMAND_BAR', open: false });
+                          dispatch({ type: 'PUSH_CONTEXT', selection: { kind: 'task', id: task.id } });
+                        }}
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[var(--bg-surface-muted)]/60 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CheckSquare className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-[var(--text-primary)] truncate">{task.title}</div>
+                            <div className="text-xs text-[var(--text-secondary)]">{task.id} · وظیفه · {task.ownerName}</div>
+                          </div>
+                        </div>
+                        <ArrowLeft className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                      </button>
+                    ))}
+                    {searchResults.approvals.map((approval) => (
+                      <button
+                        key={approval.id}
+                        type="button"
+                        onClick={() => {
+                          dispatch({ type: 'SET_COMMAND_BAR', open: false });
+                          dispatch({ type: 'PUSH_CONTEXT', selection: { kind: 'approval', id: approval.id } });
+                        }}
+                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-3 text-start hover:bg-[var(--bg-surface-muted)]/60 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <CheckSquare className="w-4 h-4 text-[var(--status-warning)] shrink-0" />
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium text-[var(--text-primary)] truncate">{approval.title}</div>
+                            <div className="text-xs text-[var(--text-secondary)]">{approval.id} · تأییدیه · {approval.requestedBy}</div>
+                          </div>
+                        </div>
+                        <ArrowLeft className="w-4 h-4 text-[var(--text-secondary)] shrink-0" />
+                      </button>
+                    ))}
                     {searchResults.invoices.map((inv) => {
                       const custName =
                         state.customers.find((c) => c.id === inv.customerId)?.name ?? inv.customerId;

@@ -129,6 +129,13 @@ describe('Beris Phase 1C Isolated Prototype', () => {
     fireEvent.change(quickTaskInput, { target: { value: 'کنترل موجودی روغن شعبه تهران' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت' }));
     expect(screen.getByText('کنترل موجودی روغن شعبه تهران')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'باز کردن جستجو و نوار فرمان' }));
+    const taskSearchDialog = screen.getByRole('dialog', { name: 'نوار فرمان سراسری بریس' });
+    fireEvent.change(within(taskSearchDialog).getByLabelText('جستجو یا فرمان سراسری'), {
+      target: { value: 'کنترل موجودی روغن شعبه تهران' },
+    });
+    expect(within(taskSearchDialog).getByText('کنترل موجودی روغن شعبه تهران')).toBeTruthy();
+    fireEvent.click(within(taskSearchDialog).getByRole('button', { name: 'بستن نوار فرمان' }));
 
     fireEvent.click(screen.getByRole('button', { name: /تأییدیه‌ها \(/ }));
     fireEvent.click(screen.getByText('تأیید سفارش خرید اضطراری روغن و برنج'));
