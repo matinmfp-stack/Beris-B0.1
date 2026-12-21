@@ -1,8 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { runMigrations } from '../../../server/migrations.ts';
+import { shouldSeedDemoFixtures } from '../../../server/seedMedical.ts';
 import {
   assertProductionAuthConfig,
+  isPasswordLoginAllowedForBusiness,
   createPersistedSessionToken,
   isSessionActiveInDb,
   listActiveUserSessions,
@@ -147,6 +149,22 @@ describe('Phase 0 Foundation: Inventory Valuation, Ledger, Atomicity, Idempotenc
     } else {
       (globalThis as { localStorage?: Storage }).localStorage = originalStorage;
     }
+  });
+
+  it('never seeds demo fixtures or authenticates demo tenants in production', () => {
+    expect(shouldSeedDemoFixtures('development')).toBe(true);
+    expect(shouldSeedDemoFixtures('test')).toBe(true);
+    expect(shouldSeedDemoFixtures('production')).toBe(false);
+
+    expect(
+      isPasswordLoginAllowedForBusiness({ isProduction: false, demoUnlocked: 1 })
+    ).toBe(true);
+    expect(
+      isPasswordLoginAllowedForBusiness({ isProduction: true, demoUnlocked: 1 })
+    ).toBe(false);
+    expect(
+      isPasswordLoginAllowedForBusiness({ isProduction: true, demoUnlocked: 0 })
+    ).toBe(true);
   });
 
   it('computes Weighted Average & FIFO inventory valuation with 0-Rial drift and balanced BS/P&L', () => {

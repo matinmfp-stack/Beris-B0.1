@@ -46,6 +46,8 @@ import {
 import { buildBusinessAdvisorContext } from './server/ai/advisorContext.ts';
 import {
   type AuthenticatedRequest,
+  assertProductionAuthConfig,
+  isPasswordLoginAllowedForBusiness,
   createPersistedSessionToken,
   hashPassword,
   listActiveUserSessions,
@@ -103,6 +105,7 @@ import {
   stageOnboardingImportTx,
 } from './server/services/dataImportService.ts';
 
+assertProductionAuthConfig();
 initDatabase();
 
 const authLimiter = createRateLimiter({
@@ -218,7 +221,13 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
     return;
   }
   const user = db
-    .prepare('SELECT * FROM users WHERE business_id = ? AND phone_or_email = ?')
+    .prepare(
+      `SELECT u.id, u.business_id, u.name, u.phone_or_email, u.password_hash, u.role,
+              b.demo_unlocked
+       FROM users AS u
+       INNER JOIN businesses AS b ON b.id = u.business_id
+       WHERE u.business_id = ? AND u.phone_or_email = ?`
+    )
     .get(String(businessId), String(phoneOrEmail).trim()) as
     | {
         id: string;
@@ -227,10 +236,18 @@ app.post('/api/auth/login', authLimiter, (req, res) => {
         phone_or_email: string;
         password_hash: string;
         role: UserRole;
+        demo_unlocked: number;
       }
     | undefined;
 
-  if (!user || !verifyPassword(String(password), user.password_hash)) {
+  if (
+    !user ||
+    !isPasswordLoginAllowedForBusiness({
+      isProduction: isProductionRuntime(),
+      demoUnlocked: user.demo_unlocked,
+    }) ||
+    !verifyPassword(String(password), user.password_hash)
+  ) {
     res.status(401).json({ error: 'نام کاربری یا رمز عبور اشتباه است.' });
     return;
   }
