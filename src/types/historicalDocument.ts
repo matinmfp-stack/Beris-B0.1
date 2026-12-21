@@ -36,6 +36,8 @@ export interface HistoricalDocumentRecord {
   confidence: number;
   fieldConfidence: Record<string, number>;
   warnings: string[];
+  /** Session-only user corrections; original AI confidence remains unchanged. */
+  manuallyEditedFields?: string[];
 }
 
 export interface HistoricalDocumentAnalysis {
