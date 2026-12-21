@@ -488,7 +488,7 @@ function normalizeInterpretation(parsed: Record<string, unknown>, evidence: Work
   const dataRisks: WorkbookAiInterpretation['dataRisks'] = Array.isArray(parsed.dataRisks) ? parsed.dataRisks.slice(0, 30)
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item) => ({
-      severity: item.severity === 'high' || item.severity === 'medium' ? item.severity : 'low',
+      severity: (item.severity === 'high' ? 'high' : item.severity === 'medium' ? 'medium' : 'low') as WorkbookAiInterpretation['dataRisks'][number]['severity'],
       sheetName: names.has(String(item.sheetName)) ? String(item.sheetName) : '',
       issue: safeText(item.issue, 250), evidence: safeText(item.evidence, 300),
       recommendedCheck: safeText(item.recommendedCheck, 300),
