@@ -337,6 +337,7 @@ export function AssistantWorkspaceView({
   const handleAddMemory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memTitle.trim() || !memContent.trim() || memBusy) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
     setMemBusy(true);
     try {
       const res = await fetch('/api/ai/memories', {
@@ -351,22 +352,26 @@ export function AssistantWorkspaceView({
           scope: memScope,
         }),
       });
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       if (res.ok) {
         setMemTitle('');
         setMemContent('');
         await onRefreshWorkspace();
       }
     } finally {
-      setMemBusy(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setMemBusy(false);
     }
   };
 
   const handleDeleteMemory = async (id: string) => {
+    const scopeToken = requestScopeGuardRef.current.capture();
     const res = await fetch(`/api/ai/memories/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) await onRefreshWorkspace();
+    if (res.ok && requestScopeGuardRef.current.isCurrent(scopeToken)) {
+      await onRefreshWorkspace();
+    }
   };
 
   const handleToggleVoice = async () => {
