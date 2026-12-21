@@ -9,7 +9,7 @@ export type ImportEntityKind = 'parties' | 'products';
 export interface ImportStagePreviewRow {
   rowIndex: number;
   name: string;
-  status: 'ready' | 'duplicate' | 'invalid';
+  status: 'ready' | 'duplicate' | 'invalid' | 'imported' | 'imported_review_required';
   warnings: string[];
   errors: string[];
 }
@@ -17,12 +17,34 @@ export interface ImportStagePreviewRow {
 export interface ImportStageResult {
   batchId: string;
   kind: ImportEntityKind;
-  status: 'staged';
+  status: 'staged' | 'committed';
+  sourceName?: string;
+  sourceFormat?: string;
+  importedRows?: number;
+  reviewRequiredRows?: number;
+  createdAtIso?: string;
+  committedAtIso?: string | null;
   totalRows: number;
   readyRows: number;
   duplicateRows: number;
   invalidRows: number;
   previewRows: ImportStagePreviewRow[];
+}
+
+export interface ImportBatchHistoryItem {
+  batchId: string;
+  sourceName: string;
+  sourceFormat: string;
+  kind: ImportEntityKind;
+  status: string;
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  importedRows: number;
+  reviewRequiredRows: number;
+  createdAtIso: string;
+  committedAtIso: string | null;
 }
 
 export interface ImportCommitResult {
@@ -48,6 +70,8 @@ interface ImportWizardModalProps {
     sourceName: string
   ) => Promise<ImportStageResult>;
   onCommitImport: (batchId: string) => Promise<ImportCommitResult>;
+  onListBatches: () => Promise<ImportBatchHistoryItem[]>;
+  onGetBatch: (batchId: string) => Promise<ImportStageResult>;
 }
 
 function detectDelimiter(sample: string): string {
@@ -154,6 +178,8 @@ export function ImportWizardModal({
   onClose,
   onImportRows,
   onCommitImport,
+  onListBatches,
+  onGetBatch,
 }: ImportWizardModalProps) {
   const { t } = useI18n();
   const [kind, setKind] = useState<ImportEntityKind>(defaultKind);
@@ -163,6 +189,9 @@ export function ImportWizardModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState('manual-entry.csv');
   const [stagedBatch, setStagedBatch] = useState<ImportStageResult | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRows, setHistoryRows] = useState<ImportBatchHistoryItem[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   // Manual column index overrides (-1 = none)
@@ -348,6 +377,83 @@ export function ImportWizardModal({
     }
   };
 
+  const handleLoadHistory = async () => {
+    setHistoryBusy(true);
+    setErrorMsg(null);
+    try {
+      const batches = await onListBatches();
+      setHistoryRows(batches);
+      setHistoryOpen(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'بازیابی تاریخچه ورود ناموفق بود.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleOpenHistoryBatch = async (batchId: string) => {
+    setHistoryBusy(true);
+    setErrorMsg(null);
+    try {
+      const batch = await onGetBatch(batchId);
+      setSourceName(batch.sourceName ?? batch.batchId);
+      setStagedBatch(batch);
+      setHistoryOpen(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'بازیابی جزئیات بسته ورود ناموفق بود.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  if (historyOpen) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold">تاریخچه ورود داده</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">بسته‌های ذخیره‌شده در همین سازمان</p>
+            </div>
+            <button type="button" onClick={() => setHistoryOpen(false)} aria-label="بازگشت" className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"><X className="w-4 h-4" /></button>
+          </div>
+          <div className="p-5 overflow-y-auto space-y-2 text-xs">
+            {historyRows.length === 0 && (
+              <div className="p-5 rounded-xl bg-[var(--bg-canvas)] text-center text-[var(--text-secondary)]">هنوز بسته ورودی برای این حساب ثبت نشده است.</div>
+            )}
+            {historyRows.map((batch) => (
+              <button
+                key={batch.batchId}
+                type="button"
+                disabled={historyBusy}
+                onClick={() => handleOpenHistoryBatch(batch.batchId)}
+                className="w-full p-3 rounded-xl border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/40 bg-[var(--bg-canvas)] text-start flex items-center justify-between gap-3 disabled:opacity-50"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold truncate">{batch.sourceName || batch.batchId}</div>
+                  <div className="text-[var(--text-secondary)]">{batch.kind === 'parties' ? 'طرف‌حساب‌ها' : 'کالاها'} · {toPersianDigits(batch.totalRows)} ردیف · {new Date(batch.createdAtIso).toLocaleString('fa-IR')}</div>
+                </div>
+                <div className="shrink-0 text-end">
+                  <div className={batch.status === 'committed' ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}>
+                    {batch.status === 'committed' ? 'ثبت‌شده' : 'در انتظار ثبت'}
+                  </div>
+                  <div className="text-[var(--text-secondary)]">{toPersianDigits(batch.importedRows)} ثبت قطعی</div>
+                </div>
+              </button>
+            ))}
+            {errorMsg && <div className="text-[var(--status-danger)]">{errorMsg}</div>}
+          </div>
+          <div className="px-5 py-3 border-t border-[var(--border-hairline)] flex justify-between items-center">
+            <button type="button" onClick={() => setHistoryOpen(false)} className="min-h-[38px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs">بازگشت</button>
+            <button type="button" disabled={historyBusy} onClick={handleLoadHistory} className="min-h-[38px] px-4 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs disabled:opacity-50">
+              {historyBusy ? 'در حال بارگذاری...' : 'به‌روزرسانی'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (stagedBatch) {
     const statusLabel = (status: ImportStagePreviewRow['status']) => {
       if (status === 'ready') return 'آماده';
@@ -408,9 +514,13 @@ export function ImportWizardModal({
             <button type="button" disabled={busy} onClick={() => { setStagedBatch(null); setErrorMsg(null); }} className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer disabled:opacity-40">
               بازگشت و اصلاح فایل
             </button>
-            <button type="button" disabled={busy || stagedBatch.readyRows === 0} onClick={handleCommitImport} className="min-h-[40px] px-5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer">
-              {busy ? 'در حال ثبت قطعی...' : `ثبت قطعی ${toPersianDigits(stagedBatch.readyRows)} ردیف آماده`}
-            </button>
+            {stagedBatch.status === 'committed' ? (
+              <div className="text-[var(--status-success)] text-xs font-semibold">این بسته قبلاً ثبت قطعی شده است.</div>
+            ) : (
+              <button type="button" disabled={busy || stagedBatch.readyRows === 0} onClick={handleCommitImport} className="min-h-[40px] px-5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer">
+                {busy ? 'در حال ثبت قطعی...' : `ثبت قطعی ${toPersianDigits(stagedBatch.readyRows)} ردیف آماده`}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -432,18 +542,23 @@ export function ImportWizardModal({
             <div>
               <h2 className="text-base font-bold">{t('ویزارد هوشمند ورود اکسل / CSV', 'Smart CSV Import Wizard')}</h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                {t('تشخیص خودکار ستون‌ها، تبدیل اعداد فارسی و پیشگیری از رکورد تکراری', 'Auto column mapping, Persian digit normalization & duplicate check')}
+                {t('تشخیص خودکار ستون‌ها، تبدیل اعداد فارسی و اعتبارسنجی سمت سرور', 'Auto column mapping, Persian digit normalization & server validation')}
               </p>
             </div>
           </div>
+          <div className="flex items-center gap-1.5">
+          <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
+            تاریخچه ورود
+          </button>
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('بستن', 'Close')}
+            aria-label={t('بستن', 'Close')>
             className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
+          </div>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
