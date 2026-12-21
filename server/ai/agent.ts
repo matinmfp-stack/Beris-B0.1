@@ -46,6 +46,11 @@ import type {
 } from '../../src/engine/types.ts';
 import type { WorkspaceSnapshot } from '../../src/types/workspace.ts';
 import { appendAuditLog, db } from '../db.ts';
+import {
+  listAiUserMemories,
+  rankAiUserMemories,
+  saveAiUserMemory,
+} from '../services/aiUserMemoryService.ts';
 
 export interface AgentDraftPreview {
   docKind: DocKind;
@@ -790,9 +795,11 @@ export async function runBusinessAgent(params: {
   const { question, history = [], snapshot, session, providerMode, lang = 'fa', uiContext = {} } = params;
   const apiKey = getConfiguredGeminiApiKey();
   const explicitMemoryRequest = /(به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|این را ذخیره کن|این رو ذخیره کن|در حافظه(?:‌| )ات ثبت کن|ثبتش کن تو حافظه|remember this|remember that|save (?:this|that) to memory)/i.test(question);
-  const privateMemories = db.prepare(
-    'SELECT id, memory_type, title, content FROM ai_user_memories WHERE business_id = ? AND user_id = ? ORDER BY updated_at_iso DESC LIMIT 20'
-  ).all(snapshot.business.id, session.userId) as Array<{ id: string; memory_type: string; title: string; content: string }>;
+  const privateMemories = rankAiUserMemories(
+    listAiUserMemories(db, { businessId: snapshot.business.id, userId: session.userId }, 40),
+    question,
+    8
+  );
   const safeUiContext = {
     activeWorkspace: typeof uiContext.activeWorkspace === 'string' ? uiContext.activeWorkspace.slice(0, 60) : '',
     activeSubTab: typeof uiContext.activeSubTab === 'string' ? uiContext.activeSubTab.slice(0, 60) : '',
@@ -938,36 +945,31 @@ export async function runBusinessAgent(params: {
           if (!explicitMemoryRequest) {
             output = { saved: false, error: 'ذخیره حافظه بدون درخواست صریح کاربر مجاز نیست.' };
           } else {
-            const title = String(args.title ?? '').trim().slice(0, 80);
-            const rawContent = String(args.content ?? '').trim().slice(0, 500);
-            const memoryTypeRaw = String(args.memoryType ?? 'preference');
-            const memoryType = memoryTypeRaw === 'workflow' || memoryTypeRaw === 'role_context' ? memoryTypeRaw : 'preference';
-            if (title.length < 2 || rawContent.length < 3) {
-              output = { saved: false, error: 'عنوان و متن حافظه باید کامل باشد.' };
-            } else if (/(password|passcode|api[_ -]?key|access[_ -]?token|secret|رمز عبور|کلمه عبور|کلید دسترسی|توکن|شماره کارت|cvv|کد ملی|شناسه ملی|شماره پاسپورت)/i.test(rawContent) ||
-              /(?:\+?98|0)?9\d{9}|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(rawContent)) {
-              output = { saved: false, error: 'اطلاعات محرمانه یا شناسه‌های شخصی در حافظه ذخیره نمی‌شوند.' };
+            const saved = saveAiUserMemory(
+              db,
+              { businessId: snapshot.business.id, userId: session.userId },
+              { title: args.title, content: args.content, memoryType: args.memoryType }
+            );
+            if (!saved.ok) {
+              output = { saved: false, error: saved.message };
             } else {
-              const id = 'aum_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
-              const now = new Date().toISOString();
-              const safeContent = sanitizeUntrustedDocumentText(rawContent).slice(0, 500);
-              db.prepare(
-                'INSERT INTO ai_user_memories (id, business_id, user_id, memory_type, title, content, source, created_at_iso, updated_at_iso) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-              ).run(id, snapshot.business.id, session.userId, memoryType, title, safeContent, 'explicit_user_request', now, now);
               appendAuditLog({
                 businessId: snapshot.business.id,
                 userId: session.userId,
                 userName: session.name ?? 'کاربر',
                 userRole: session.role,
-                action: 'ثبت حافظه شخصی کاربر',
+                action: saved.updated ? 'به‌روزرسانی حافظه شخصی کاربر' : 'ثبت حافظه شخصی کاربر',
                 targetType: 'ai_user_memory',
-                targetId: id,
-                summary: 'حافظه شخصی کاربر ثبت شد: ' + title,
+                targetId: saved.memory.id,
+                summary: (saved.updated ? 'حافظه شخصی کاربر به‌روزرسانی شد: ' : 'حافظه شخصی کاربر ثبت شد: ') + saved.memory.title,
               });
-              output = { saved: true, memory: { title, memoryType } };
+              output = {
+                saved: true,
+                updated: saved.updated,
+                memory: { title: saved.memory.title, memoryType: saved.memory.memoryType },
+              };
             }
-          }
-        } else {
+          }        } else {
           output = executeDeterministicTool(name, args, snapshot, session, state);
         }
         return {
@@ -1069,41 +1071,54 @@ function runLocalDeterministicAgent(
   const toolsUsed: string[] = [];
 
   // Memory intent
-  if (clean.includes('به خاطر بسپار') || clean.includes('یادداشت کن') || lower.includes('remember')) {
-    toolsUsed.push('save_business_memory');
+  if (/(به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|یادداشت کن|این را ذخیره کن|این رو ذخیره کن|remember)/i.test(question)) {
+    toolsUsed.push('save_user_memory');
     const cleanText = question
-      .replace(/به خاطر بسپار|یادداشت کن|remember/gi, '')
+      .replace(/به خاطر بسپار|یادت (?:باشه|بمونه)|یادت نره|یادداشت کن|این را ذخیره کن|این رو ذخیره کن|remember/gi, '')
       .trim();
-    const res = executeDeterministicTool(
-      'save_business_memory',
-      {
-        title: cleanText.slice(0, 48) || 'قانون کسب‌وکار',
-        content: cleanText || question,
-        scope: 'business',
-      },
-      snapshot,
-      session,
-      state
-    ) as { error?: string };
-
-    if (res.error) {
+    const saved = saveAiUserMemory(
+      db,
+      { businessId: snapshot.business.id, userId: session.userId },
+      { title: 'ترجیح یا قاعده شخصی', content: cleanText, memoryType: 'preference' }
+    );
+    if (!saved.ok) {
       return {
         providerName: 'دستیار قطعی بومی (آفلاین)',
-        reply: res.error,
+        reply: saved.message,
         toolsUsed,
         suggestedActions: [{ label: lang === 'en' ? 'Assistant' : 'بازگشت به دستیار', targetSection: 'assistant' }],
       };
     }
-
+    appendAuditLog({
+      businessId: snapshot.business.id,
+      userId: session.userId,
+      userName: session.name ?? 'کاربر',
+      userRole: session.role,
+      action: saved.updated ? 'به‌روزرسانی حافظه شخصی کاربر' : 'ثبت حافظه شخصی کاربر',
+      targetType: 'ai_user_memory',
+      targetId: saved.memory.id,
+      summary: (saved.updated ? 'حافظه شخصی به‌روزرسانی شد: ' : 'حافظه شخصی ثبت شد: ') + saved.memory.title,
+    });
     return {
-      providerName: 'دستیار قطعی بومی (آفلاین)',
-      reply:
-        lang === 'en'
-          ? 'Saved to Business Memory and logged in audit trail.'
-          : 'این قانون در حافظه کسب‌وکار ثبت شد و در تصمیم‌گیری‌های بعدی لحاظ می‌شود.',
+      providerName: 'دستیار قطعی بومی (حافظه شخصی)',
+      reply: lang === 'en'
+        ? (saved.updated ? 'Your personal memory was updated.' : 'Your personal memory was saved.')
+        : (saved.updated ? 'حافظه شخصی شما به‌روزرسانی شد.' : 'این مورد در حافظه شخصی شما ثبت شد.'),
       toolsUsed,
-      memorySaved: state.memorySaved,
-      suggestedActions: [{ label: lang === 'en' ? 'Home' : 'خانه', targetSection: 'home' }],
+      suggestedActions: [{ label: 'مرور حافظه من', targetSection: 'assistant' }],
+    };
+  }
+
+  if (/(چی (?:از من|ازم) می(?:دونی|شناسی)|چه چیز(?:ی|هایی) از من می(?:دونی|شناسی)|حافظه من|چی تو حافظه(?:‌| )ات داری|what do you remember about me)/.test(clean.toLowerCase())) {
+    const memories = listAiUserMemories(db, { businessId: snapshot.business.id, userId: session.userId }, 20);
+    return {
+      providerName: 'دستیار قطعی بومی (حافظه شخصی)',
+      reply: memories.length
+        ? 'این موارد را با درخواست صریح خودت در حافظه شخصی ذخیره کرده‌ای:\n' +
+          memories.slice(0, 10).map((item) => '• ' + item.title + ': ' + item.content).join('\n')
+        : 'هنوز موردی در حافظه شخصی تو ذخیره نشده است. هر موردی را که صریحاً بخواهی، می‌توانم ذخیره کنم.',
+      toolsUsed: ['list_personal_memory'],
+      suggestedActions: [{ label: 'مرور و مدیریت حافظه', targetSection: 'assistant' }],
     };
   }
 
