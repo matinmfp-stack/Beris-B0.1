@@ -4,7 +4,7 @@ import { todayIsoDate } from '../../engine/jalali.ts';
 import { formatToman } from '../../engine/money.ts';
 import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { mutateApiJson } from '../../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
 
 export interface TreasuryOverview {
@@ -301,9 +301,8 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
   const handleLoadStatementHistory = async () => {
     setStatementHistoryBusy(true);
     try {
-      const result = await mutateApiJson<{ batches: StatementImportHistoryItem[] }>({
+      const result = await fetchApiJson<{ batches: StatementImportHistoryItem[] }>({
         url: '/api/onboarding/import/batches?limit=50',
-        method: 'GET',
         token: authToken,
       });
       setStatementHistory(result.batches.filter((batch) => batch.kind === 'bank_statements'));
@@ -318,9 +317,8 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
   const handleResumeStatementBatch = async (batchId: string) => {
     setStatementHistoryBusy(true);
     try {
-      const batch = await mutateApiJson<StatementImportBatch>({
+      const batch = await fetchApiJson<StatementImportBatch>({
         url: `/api/onboarding/import/batches/${encodeURIComponent(batchId)}`,
-        method: 'GET',
         token: authToken,
       });
       setStatementStage(batch);
