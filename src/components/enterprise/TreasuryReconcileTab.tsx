@@ -133,7 +133,6 @@ function parseStatementCsv(rawText: string, bankAccountId: string): Array<Record
 
   return matrix.slice(1).map((cells) => {
     const amountRaw = toAsciiDigits(cells[amountCol] ?? '').replace(/[٬,\s]/g, '');
-    const amountNumber = Number(amountRaw);
     let direction = directionCol >= 0 ? (cells[directionCol] ?? '') : '';
     let amountValue: unknown = amountRaw;
 
