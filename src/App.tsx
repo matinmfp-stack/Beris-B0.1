@@ -2281,7 +2281,29 @@ export default function App() {
                           }
                         }}
                         onImportCsvRows={async (kind, rows) => {
-                          await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود گروهی فایل');
+                          const staged = await apiMutate(
+                            '/api/onboarding/import/prepare',
+                            'POST',
+                            { kind, rows, sourceName: 'onboarding-import-ui', sourceFormat: 'normalized-json' },
+                            'آماده‌سازی ورود گروهی فایل'
+                          ) as { batchId?: string; totalRows?: number; readyRows?: number; duplicateRows?: number; invalidRows?: number } | null;
+                          if (!staged?.batchId) {
+                            throw new Error('مرحله آماده‌سازی ورود داده انجام نشد؛ اتصال آنلاین و مجوز حساب را بررسی کنید.');
+                          }
+                          const committed = await apiMutate(
+                            `/api/onboarding/import/${encodeURIComponent(staged.batchId)}/commit`,
+                            'POST',
+                            {},
+                            'ثبت قطعی بسته ورود داده'
+                          ) as { importedCount?: number; duplicatesSkipped?: number; invalidSkipped?: number; reviewRequiredCount?: number } | null;
+                          if (!committed) {
+                            throw new Error('بسته در مرحله آماده‌سازی ذخیره شد، اما ثبت قطعی انجام نشد. همان بسته را از تاریخچه ورود داده ادامه دهید.');
+                          }
+                          const count = Number(committed.importedCount ?? 0);
+                          const review = Number(committed.reviewRequiredCount ?? 0);
+                          showToast(
+                            `${count.toLocaleString('fa-IR')} ردیف ثبت شد؛ ${Number(committed.duplicatesSkipped ?? 0).toLocaleString('fa-IR')} تکراری رد شد${review > 0 ? `؛ ${review.toLocaleString('fa-IR')} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                          );
                         }}
                         onOpenImportWizard={() => setImportWizardOpen(true)}
                         onSaveUserPolicy={async (userId, patch) => {

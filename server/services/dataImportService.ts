@@ -1,0 +1,422 @@
+import { createHash } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
+import { userRoleToRoleId } from '../../src/engine/policies.ts';
+import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
+import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import { runInTransaction } from './transaction.ts';
+
+export type OnboardingImportKind = 'parties' | 'products';
+type ImportRowStatus = 'ready' | 'duplicate' | 'invalid' | 'imported' | 'imported_review_required';
+
+interface NormalizedPartyRow {
+  name: string;
+  type: 'customer' | 'supplier' | 'both';
+  phone: string;
+  nationalOrEconomicId: string;
+}
+
+interface NormalizedProductRow {
+  name: string;
+  sku: string;
+  unit: string;
+  unitPriceRial: number;
+  costPriceRial: number | null;
+  openingStockQty: number;
+}
+
+type NormalizedImportRow = NormalizedPartyRow | NormalizedProductRow;
+
+const MAX_IMPORT_ROWS = 5_000;
+
+function genId(prefix: string): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function cleanText(value: unknown, maxLength = 240): string {
+  return String(value ?? '').trim().slice(0, maxLength);
+}
+
+function normalizePhone(value: unknown): string {
+  return toAsciiDigits(String(value ?? '')).replace(/[^0-9+]/g, '').slice(0, 32);
+}
+
+function parseNonNegativeInteger(value: unknown, fieldFa: string): { value: number; error?: string } {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return { value: 0 };
+  }
+  const normalized = toAsciiDigits(String(value)).replace(/[\s,٬]/g, '');
+  if (!/^\d+$/.test(normalized)) {
+    return { value: 0, error: `فیلد «${fieldFa}» باید عدد صحیح غیرمنفی باشد.` };
+  }
+  const number = Number(normalized);
+  if (!Number.isSafeInteger(number) || number < 0) {
+    return { value: 0, error: `مقدار فیلد «${fieldFa}» خارج از محدوده امن است.` };
+  }
+  return { value: number };
+}
+
+function assertImportPermission(db: DatabaseSync, actor: LifecycleActor): void {
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (policy && !policy.active) {
+    throw new HttpServiceError(403, 'حساب کاربری غیرفعال اجازه ورود داده ندارد.');
+  }
+  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant') {
+    throw new HttpServiceError(403, 'ورود گروهی اطلاعات فقط برای مالک، مدیر سیستم یا حسابدار مجاز است.');
+  }
+}
+
+function normalizeImportRow(
+  kind: OnboardingImportKind,
+  rawValue: unknown,
+  rowIndex: number,
+  batchId: string
+): { normalized: NormalizedImportRow | null; errors: string[]; warnings: string[]; displayName: string } {
+  const raw = rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)
+    ? rawValue as Record<string, unknown>
+    : {};
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const name = cleanText(raw.name, 180);
+  if (name.length < 2) errors.push('نام باید حداقل دو نویسه داشته باشد.');
+
+  if (kind === 'parties') {
+    const typeValue = cleanText(raw.type, 20).toLowerCase();
+    const type = typeValue === 'supplier' || typeValue === 'both' || typeValue === 'customer'
+      ? typeValue
+      : 'customer';
+    const normalized: NormalizedPartyRow = {
+      name,
+      type,
+      phone: normalizePhone(raw.phone),
+      nationalOrEconomicId: toAsciiDigits(cleanText(raw.nationalOrEconomicId, 40)),
+    };
+    if (!normalized.phone) warnings.push('شماره تماس در منبع ارائه نشده است.');
+    return { normalized: errors.length ? null : normalized, errors, warnings, displayName: name };
+  }
+
+  const unitPrice = parseNonNegativeInteger(raw.unitPriceRial, 'قیمت فروش');
+  const stockQty = parseNonNegativeInteger(raw.stockQty, 'موجودی اولیه');
+  const costProvided = raw.costPriceRial !== undefined && raw.costPriceRial !== null && String(raw.costPriceRial).trim() !== '';
+  const cost = costProvided
+    ? parseNonNegativeInteger(raw.costPriceRial, 'بهای تمام‌شده')
+    : { value: 0 };
+  if (unitPrice.error) errors.push(unitPrice.error);
+  if (stockQty.error) errors.push(stockQty.error);
+  if (cost.error) errors.push(cost.error);
+
+  const sku = cleanText(raw.sku, 80) || `IMP-${batchId.slice(-6).toUpperCase()}-${rowIndex.toString().padStart(4, '0')}`;
+  if (!cleanText(raw.sku)) warnings.push('کد کالا به‌صورت خودکار از شناسه ورود ساخته شد.');
+  if (!costProvided) warnings.push('بهای تمام‌شده در منبع موجود نبود و صفر ثبت می‌شود؛ پیش از فروش باید بررسی شود.');
+  if (stockQty.value > 0) {
+    warnings.push('موجودی اولیه ثبت نشد؛ باید از فرآیند افتتاحیه انبار با انبار و بهای معتبر عبور کند.');
+  }
+
+  const normalized: NormalizedProductRow = {
+    name,
+    sku,
+    unit: cleanText(raw.unit, 40) || 'عدد',
+    unitPriceRial: unitPrice.value,
+    costPriceRial: costProvided ? cost.value : null,
+    openingStockQty: stockQty.value,
+  };
+  return { normalized: errors.length ? null : normalized, errors, warnings, displayName: name };
+}
+
+export function stageOnboardingImportTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  params: {
+    kind: OnboardingImportKind;
+    rows: unknown[];
+    sourceName?: string;
+    sourceFormat?: string;
+  }
+) {
+  assertImportPermission(db, actor);
+  if (params.kind !== 'parties' && params.kind !== 'products') {
+    throw new HttpServiceError(400, 'نوع داده برای ورود گروهی معتبر نیست.');
+  }
+  if (!Array.isArray(params.rows) || params.rows.length === 0) {
+    throw new HttpServiceError(400, 'حداقل یک ردیف برای ورود داده الزامی است.');
+  }
+  if (params.rows.length > MAX_IMPORT_ROWS) {
+    throw new HttpServiceError(413, `حداکثر ${MAX_IMPORT_ROWS.toLocaleString('en-US')} ردیف در هر بسته ورود مجاز است.`);
+  }
+
+  return runInTransaction(db, () => {
+    const batchId = genId('imp');
+    const nowIso = new Date().toISOString();
+    const sourceName = cleanText(params.sourceName, 180) || 'onboarding-import';
+    const sourceFormat = cleanText(params.sourceFormat, 40) || 'normalized-json';
+    const sourceHash = createHash('sha256')
+      .update(JSON.stringify({ kind: params.kind, rows: params.rows }))
+      .digest('hex');
+
+    const existingParties = params.kind === 'parties'
+      ? (db.prepare('SELECT id, name, phone FROM parties WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;phone:string}>)
+      : [];
+    const existingProducts = params.kind === 'products'
+      ? (db.prepare('SELECT id, name, sku FROM products WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;sku:string}>)
+      : [];
+
+    const partyNames = new Map(existingParties.map((p) => [normalizePersianText(p.name), p.id]));
+    const partyPhones = new Map(existingParties.map((p) => [normalizePhone(p.phone), p.id]).filter(([phone]) => Boolean(phone)));
+    const productNames = new Map(existingProducts.map((p) => [normalizePersianText(p.name), p.id]));
+    const productSkus = new Map(existingProducts.map((p) => [cleanText(p.sku).toLowerCase(), p.id]).filter(([sku]) => Boolean(sku)));
+    const seenNames = new Set<string>();
+    const seenSecondary = new Set<string>();
+
+    const batchInsert = db.prepare(
+      `INSERT INTO data_import_batches (
+        id, business_id, created_by_user_id, source_name, source_format, source_hash,
+        entity_kind, status, total_rows, ready_rows, duplicate_rows, invalid_rows,
+        imported_rows, review_required_rows, schema_version, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, 0, 0, 0, 0, 0, 1, ?, ?)`
+    );
+    batchInsert.run(
+      batchId, actor.businessId, actor.userId, sourceName, sourceFormat, sourceHash,
+      params.kind, params.rows.length, nowIso, nowIso
+    );
+
+    const rowInsert = db.prepare(
+      `INSERT INTO data_import_rows (
+        id, business_id, batch_id, row_index, source_locator, raw_json, normalized_json,
+        status, warnings_json, errors_json, matched_entity_id, target_entity_id,
+        confidence_json, created_at_iso, updated_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+    );
+
+    let readyRows = 0;
+    let duplicateRows = 0;
+    let invalidRows = 0;
+    const previewRows: Array<{
+      rowIndex: number;
+      name: string;
+      status: ImportRowStatus;
+      warnings: string[];
+      errors: string[];
+    }> = [];
+
+    params.rows.forEach((raw, index) => {
+      const rowIndex = index + 1;
+      const result = normalizeImportRow(params.kind, raw, rowIndex, batchId);
+      const normalized = result.normalized;
+      let matchedEntityId: string | null = null;
+      let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
+
+      if (normalized && params.kind === 'parties') {
+        const party = normalized as NormalizedPartyRow;
+        const normalizedName = normalizePersianText(party.name);
+        const duplicateId = partyNames.get(normalizedName) ?? (party.phone ? partyPhones.get(party.phone) : undefined);
+        const duplicateInBatch = seenNames.has(normalizedName) || (party.phone && seenSecondary.has(party.phone));
+        if (duplicateId || duplicateInBatch) {
+          status = 'duplicate';
+          matchedEntityId = duplicateId ?? null;
+          result.warnings.push('طرف‌حساب مشابه در سوابق سازمان یا همین فایل وجود دارد.');
+        } else {
+          seenNames.add(normalizedName);
+          if (party.phone) seenSecondary.add(party.phone);
+        }
+      } else if (normalized && params.kind === 'products') {
+        const product = normalized as NormalizedProductRow;
+        const normalizedName = normalizePersianText(product.name);
+        const normalizedSku = product.sku.toLowerCase();
+        const duplicateId = productNames.get(normalizedName) ?? productSkus.get(normalizedSku);
+        const duplicateInBatch = seenNames.has(normalizedName) || seenSecondary.has(normalizedSku);
+        if (duplicateId || duplicateInBatch) {
+          status = 'duplicate';
+          matchedEntityId = duplicateId ?? null;
+          result.warnings.push('کالا با نام یا کد مشابه در سازمان یا همین فایل وجود دارد.');
+        } else {
+          seenNames.add(normalizedName);
+          seenSecondary.add(normalizedSku);
+        }
+      }
+
+      if (status === 'ready') readyRows++;
+      if (status === 'duplicate') duplicateRows++;
+      if (status === 'invalid') invalidRows++;
+
+      rowInsert.run(
+        genId('impr'),
+        actor.businessId,
+        batchId,
+        rowIndex,
+        `${sourceName}#${rowIndex}`,
+        JSON.stringify(raw ?? null),
+        JSON.stringify(normalized),
+        status,
+        JSON.stringify(result.warnings),
+        JSON.stringify(result.errors),
+        matchedEntityId,
+        nowIso,
+        nowIso
+      );
+      previewRows.push({
+        rowIndex,
+        name: result.displayName,
+        status,
+        warnings: result.warnings,
+        errors: result.errors,
+      });
+    });
+
+    db.prepare(
+      `UPDATE data_import_batches SET ready_rows = ?, duplicate_rows = ?, invalid_rows = ?, updated_at_iso = ?
+       WHERE id = ? AND business_id = ?`
+    ).run(readyRows, duplicateRows, invalidRows, nowIso, batchId, actor.businessId);
+
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'تهیه پیش‌نمایش ورود داده',
+      targetType: 'data_import_batch',
+      targetId: batchId,
+      summary: `پیش‌نمایش ${params.kind}: ${readyRows} آماده، ${duplicateRows} تکراری، ${invalidRows} نامعتبر`,
+      afterJson: { sourceName, sourceFormat, sourceHash, totalRows: params.rows.length },
+    });
+
+    return {
+      batchId,
+      kind: params.kind,
+      status: 'staged' as const,
+      totalRows: params.rows.length,
+      readyRows,
+      duplicateRows,
+      invalidRows,
+      previewRows,
+    };
+  });
+}
+
+export function commitOnboardingImportTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  batchId: string
+) {
+  assertImportPermission(db, actor);
+  return runInTransaction(db, () => {
+    const batch = db.prepare(
+      'SELECT * FROM data_import_batches WHERE id = ? AND business_id = ?'
+    ).get(batchId, actor.businessId) as {
+      id: string;
+      business_id: string;
+      created_by_user_id: string;
+      entity_kind: OnboardingImportKind;
+      status: string;
+      duplicate_rows: number;
+      invalid_rows: number;
+      imported_rows: number;
+      review_required_rows: number;
+    } | undefined;
+
+    if (!batch) throw new HttpServiceError(404, 'بسته ورود داده در این سازمان یافت نشد.');
+    const roleId = loadUserPolicyRow(db, actor.businessId, actor.userId)?.role ?? userRoleToRoleId(actor.role);
+    if (batch.created_by_user_id !== actor.userId && actor.role !== 'owner' && roleId !== 'admin') {
+      throw new HttpServiceError(403, 'فقط ایجادکننده بسته یا مدیر سازمان می‌تواند آن را ثبت قطعی کند.');
+    }
+    if (batch.status === 'committed') {
+      return {
+        batchId,
+        status: 'committed' as const,
+        importedCount: batch.imported_rows,
+        duplicatesSkipped: batch.duplicate_rows,
+        invalidSkipped: batch.invalid_rows,
+        reviewRequiredCount: batch.review_required_rows,
+        replayed: true,
+      };
+    }
+    if (batch.status !== 'staged') {
+      throw new HttpServiceError(409, 'وضعیت بسته ورود اجازه ثبت قطعی نمی‌دهد.');
+    }
+
+    const rows = db.prepare(
+      `SELECT id, row_index, normalized_json FROM data_import_rows
+       WHERE business_id = ? AND batch_id = ? AND status = 'ready' ORDER BY row_index ASC`
+    ).all(actor.businessId, batchId) as Array<{id:string;row_index:number;normalized_json:string}>;
+
+    const nowIso = new Date().toISOString();
+    const insertParty = db.prepare(
+      `INSERT INTO parties (
+        id, business_id, name, type, phone, national_or_economic_id, credit_limit_rial, notes, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)`
+    );
+    const insertProduct = db.prepare(
+      `INSERT INTO products (
+        id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5)`
+    );
+    const updateRow = db.prepare(
+      'UPDATE data_import_rows SET status = ?, target_entity_id = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?'
+    );
+
+    let importedCount = 0;
+    let reviewRequiredCount = 0;
+    const reviewRows: Array<{rowIndex:number;name:string;openingStockQty:number;reason:string[]}> = [];
+
+    for (const row of rows) {
+      const normalized = JSON.parse(row.normalized_json) as NormalizedImportRow;
+      let targetId = '';
+      let rowStatus: ImportRowStatus = 'imported';
+      if (batch.entity_kind === 'parties') {
+        const party = normalized as NormalizedPartyRow;
+        targetId = genId('pty');
+        insertParty.run(
+          targetId, actor.businessId, party.name, party.type, party.phone,
+          party.nationalOrEconomicId, 'ورود از بسته داده تاییدشده', todayIsoDate()
+        );
+      } else {
+        const product = normalized as NormalizedProductRow;
+        targetId = genId('prd');
+        insertProduct.run(
+          targetId, actor.businessId, product.sku, product.name, product.unit,
+          product.unitPriceRial, product.costPriceRial ?? 0
+        );
+        if (product.openingStockQty > 0 || product.costPriceRial === null) {
+          rowStatus = 'imported_review_required';
+          reviewRequiredCount++;
+          const reasons: string[] = [];
+          if (product.openingStockQty > 0) reasons.push('ثبت موجودی اولیه از مسیر افتتاحیه انبار انجام نشده است.');
+          if (product.costPriceRial === null) reasons.push('بهای تمام‌شده ارائه نشده و صفر ذخیره شده است.');
+          reviewRows.push({ rowIndex: row.row_index, name: product.name, openingStockQty: product.openingStockQty, reason: reasons });
+        }
+      }
+      updateRow.run(rowStatus, targetId, nowIso, row.id, actor.businessId);
+      importedCount++;
+    }
+
+    db.prepare(
+      `UPDATE data_import_batches SET
+        status = 'committed', imported_rows = ?, review_required_rows = ?,
+        committed_by_user_id = ?, committed_at_iso = ?, updated_at_iso = ?
+       WHERE id = ? AND business_id = ? AND status = 'staged'`
+    ).run(importedCount, reviewRequiredCount, actor.userId, nowIso, nowIso, batchId, actor.businessId);
+
+    insertAuditLogRow(db, {
+      businessId: actor.businessId,
+      userId: actor.userId,
+      userName: actor.name,
+      userRole: actor.role,
+      action: 'ثبت قطعی بسته ورود داده',
+      targetType: 'data_import_batch',
+      targetId: batchId,
+      summary: `ثبت ${importedCount} ردیف از ${batch.entity_kind}; ${reviewRequiredCount} مورد نیازمند بررسی تکمیلی`,
+      afterJson: { importedCount, reviewRequiredCount },
+    });
+
+    return {
+      batchId,
+      status: 'committed' as const,
+      importedCount,
+      duplicatesSkipped: batch.duplicate_rows,
+      invalidSkipped: batch.invalid_rows,
+      reviewRequiredCount,
+      reviewRows,
+      replayed: false,
+    };
+  });
+}
