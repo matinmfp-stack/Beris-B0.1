@@ -2415,7 +2415,7 @@ app.delete('/api/ai/advisor/memories/:id', requireAuth, aiRateLimiter, (req: Aut
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
 app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
-  const { question, providerMode } = req.body ?? {};
+  const { question, providerMode, lang } = req.body ?? {};
   if (typeof question !== 'string' || question.trim().length < 2) {
     res.status(400).json({ error: 'سؤال یا درخواست خود را بنویسید.' });
     return;
@@ -2459,7 +2459,12 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         reply: savedResponse.content,
         suggestedActions: savedResponse.suggestedActions,
       },
-      toolsUsed: [],
+      toolsUsed: Array.isArray(savedResponse.responseMetadata?.toolsUsed)
+        ? savedResponse.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
+        : [],
+      preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
+      memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
+      aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
       replayed: true,
     });
     return;
@@ -2488,6 +2493,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       snapshot,
       session: { userId: s.userId, role: s.role, name: s.name },
       providerMode: providerMode === 'local' ? 'local' : 'gemini',
+      lang: lang === 'en' ? 'en' : snapshot.business.settings.language ?? 'fa',
       uiContext: {
         activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
         activeSubTab: typeof rawUi.activeSubTab === 'string' ? rawUi.activeSubTab.slice(0, 60) : undefined,
@@ -2503,6 +2509,12 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       content: result.reply,
       providerName: result.providerName,
       suggestedActions: result.suggestedActions,
+      responseMetadata: {
+        toolsUsed: result.toolsUsed,
+        preparedDraft: result.preparedDraft ?? null,
+        memorySaved: result.memorySaved ?? null,
+        aiStatus: result.aiStatus ?? null,
+      },
     });
     if (!assistantSaved) {
       const replay = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
@@ -2510,7 +2522,12 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         res.json({
           conversationId,
           answer: { providerName: replay.providerName, reply: replay.content, suggestedActions: replay.suggestedActions },
-          toolsUsed: result.toolsUsed,
+          toolsUsed: Array.isArray(replay.responseMetadata?.toolsUsed)
+            ? replay.responseMetadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
+            : result.toolsUsed,
+          preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
+          memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
+          aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
           replayed: true,
         });
         return;
@@ -2527,6 +2544,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       },
       aiStatus: result.aiStatus,
       toolsUsed: result.toolsUsed,
+      preparedDraft: result.preparedDraft,
       memorySaved: result.memorySaved,
     });
   } catch (err) {

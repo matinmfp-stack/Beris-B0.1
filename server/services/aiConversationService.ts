@@ -14,6 +14,7 @@ export interface AiConversationMessage {
   content: string;
   providerName: string;
   suggestedActions: Array<{ label: string; targetSection: string; targetSubTab?: string }>;
+  responseMetadata?: Record<string, unknown>;
   createdAtIso: string;
 }
 
@@ -49,6 +50,7 @@ export function ensureAiAssistantConversationSchema(database: DatabaseSync): voi
       request_id TEXT,
       provider_name TEXT NOT NULL DEFAULT '',
       suggested_actions_json TEXT NOT NULL DEFAULT '[]',
+      response_metadata_json TEXT NOT NULL DEFAULT '{}',
       created_at_iso TEXT NOT NULL,
       FOREIGN KEY(conversation_id, business_id, user_id)
         REFERENCES ai_assistant_conversations(id, business_id, user_id)
@@ -60,6 +62,11 @@ export function ensureAiAssistantConversationSchema(database: DatabaseSync): voi
     CREATE INDEX IF NOT EXISTS idx_ai_assistant_messages_order
       ON ai_assistant_messages(business_id, user_id, conversation_id, created_at_iso);
   `);
+  // Existing databases may have been created before rich AI response metadata was introduced.
+  const messageColumns = database.prepare('PRAGMA table_info(ai_assistant_messages)').all() as Array<{ name: string }>;
+  if (!messageColumns.some((column) => column.name === 'response_metadata_json')) {
+    database.exec("ALTER TABLE ai_assistant_messages ADD COLUMN response_metadata_json TEXT NOT NULL DEFAULT '{}'");
+  }
 }
 
 export function createAiAssistantConversation(
@@ -94,6 +101,7 @@ export function appendAiAssistantMessage(
     requestId?: string;
     providerName?: string;
     suggestedActions?: Array<{ label: string; targetSection: string; targetSubTab?: string }>;
+    responseMetadata?: Record<string, unknown>;
   }
 ): boolean {
   const content = params.content.trim().slice(0, params.role === 'user' ? 1200 : 6000);
@@ -101,6 +109,10 @@ export function appendAiAssistantMessage(
 
   const now = new Date().toISOString();
   const requestId = params.requestId?.trim().slice(0, 100) || null;
+  const responseMetadataRaw = params.role === 'assistant' && params.responseMetadata
+    ? JSON.stringify(params.responseMetadata)
+    : '{}';
+  const responseMetadataJson = responseMetadataRaw.length <= 24_000 ? responseMetadataRaw : '{}';
   const suggestedActions = params.role === 'assistant'
     ? (params.suggestedActions ?? []).slice(0, 5).map((item) => ({
         label: String(item.label ?? '').slice(0, 100),
@@ -119,8 +131,8 @@ export function appendAiAssistantMessage(
     const inserted = database.prepare(
       `INSERT OR IGNORE INTO ai_assistant_messages (
         id, conversation_id, business_id, user_id, role, content, request_id,
-        provider_name, suggested_actions_json, created_at_iso
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        provider_name, suggested_actions_json, response_metadata_json, created_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       `aim_${randomUUID()}`,
       params.conversationId,
@@ -131,6 +143,7 @@ export function appendAiAssistantMessage(
       requestId,
       String(params.providerName ?? '').slice(0, 120),
       JSON.stringify(suggestedActions),
+      responseMetadataJson,
       now
     );
 
@@ -157,6 +170,17 @@ export function appendAiAssistantMessage(
   } catch (err) {
     database.exec('ROLLBACK');
     throw err;
+  }
+}
+
+function parseResponseMetadata(raw: string): Record<string, unknown> | undefined {
+  try {
+    const parsed: unknown = JSON.parse(raw || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -196,13 +220,13 @@ export function loadAiAssistantConversation(
 
   const boundedLimit = Math.min(80, Math.max(1, Math.floor(messageLimit)));
   const rows = database.prepare(
-    `SELECT id, role, content, provider_name, suggested_actions_json, created_at_iso
+    `SELECT id, role, content, provider_name, suggested_actions_json, response_metadata_json, created_at_iso
      FROM ai_assistant_messages
      WHERE conversation_id = ? AND business_id = ? AND user_id = ?
      ORDER BY created_at_iso DESC, rowid DESC LIMIT ?`
   ).all(conversationId, owner.businessId, owner.userId, boundedLimit) as Array<{
     id: string; role: AiConversationRole; content: string; provider_name: string;
-    suggested_actions_json: string; created_at_iso: string;
+    suggested_actions_json: string; response_metadata_json: string; created_at_iso: string;
   }>;
 
   return {
@@ -216,6 +240,7 @@ export function loadAiAssistantConversation(
       content: row.content,
       providerName: row.provider_name,
       suggestedActions: parseSuggestedActions(row.suggested_actions_json),
+      responseMetadata: parseResponseMetadata(row.response_metadata_json),
       createdAtIso: row.created_at_iso,
     })),
   };
@@ -242,14 +267,14 @@ export function loadAiAssistantResponseForRequest(
 ): AiConversationMessage | null {
   if (!isAiAssistantConversationOwned(database, owner, conversationId)) return null;
   const row = database.prepare(
-    `SELECT id, role, content, provider_name, suggested_actions_json, created_at_iso
+    `SELECT id, role, content, provider_name, suggested_actions_json, response_metadata_json, created_at_iso
      FROM ai_assistant_messages
      WHERE conversation_id = ? AND business_id = ? AND user_id = ?
        AND request_id = ? AND role = 'assistant'
      LIMIT 1`
   ).get(conversationId, owner.businessId, owner.userId, requestId) as {
     id: string; role: AiConversationRole; content: string; provider_name: string;
-    suggested_actions_json: string; created_at_iso: string;
+    suggested_actions_json: string; response_metadata_json: string; created_at_iso: string;
   } | undefined;
   if (!row) return null;
   return {
@@ -258,6 +283,7 @@ export function loadAiAssistantResponseForRequest(
     content: row.content,
     providerName: row.provider_name,
     suggestedActions: parseSuggestedActions(row.suggested_actions_json),
+    responseMetadata: parseResponseMetadata(row.response_metadata_json),
     createdAtIso: row.created_at_iso,
   };
 }
