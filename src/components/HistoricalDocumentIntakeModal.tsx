@@ -28,6 +28,7 @@ interface StagedImportResult {
   duplicateRows: number;
   invalidRows: number;
   previewRows: Array<{ rowIndex: number; name: string; status: string; warnings: string[]; errors: string[] }>;
+  committed?: boolean;
 }
 
 interface CommitImportResult {
@@ -192,7 +193,11 @@ export function HistoricalDocumentIntakeModal({
   const canStageParties =
     selected?.analysis.documentKind === 'party_list' &&
     eligibleRecords.length > 0 &&
-    eligibleRecords.every((record) => record.recordType === 'party' && record.name.trim().length >= 2);
+    eligibleRecords.every((record) =>
+      record.recordType === 'party' &&
+      record.name.trim().length >= 2 &&
+      record.partyType !== 'unknown'
+    );
 
   const canStageProducts =
     selected?.analysis.documentKind === 'product_catalog' &&
@@ -345,7 +350,9 @@ export function HistoricalDocumentIntakeModal({
         )
       );
       setItems((current) => current.map((item) =>
-        item.intakeId === selected.intakeId ? { ...item, staged: { ...item.staged!, readyRows: 0 } } : item
+        item.intakeId === selected.intakeId
+          ? { ...item, staged: { ...item.staged!, readyRows: 0, committed: true } }
+          : item
       ));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'ثبت قطعی اطلاعات انجام نشد.');
@@ -428,6 +435,7 @@ export function HistoricalDocumentIntakeModal({
             <input
               ref={inputRef}
               type="file"
+              aria-label={t('انتخاب فایل سند قدیمی', 'Choose historical document file')}
               accept="application/pdf,image/*,.heic,.heif"
               multiple
               onChange={handleFiles}
@@ -630,7 +638,9 @@ export function HistoricalDocumentIntakeModal({
                     ))}
                   </div>
                   <p className="text-[10px] text-[var(--text-secondary)]">
-                    {t('تا زمان فشردن دکمه ثبت قطعی، اطلاعات اصلی تغییر نمی‌کند. ردیف‌های تکراری و نامعتبر وارد نخواهند شد.', 'Business data remains unchanged until you approve the import. Duplicates and invalid rows are skipped.')}
+                    {selected.staged.committed
+                      ? t('این بسته قبلاً ثبت قطعی شده است.', 'This batch has already been committed.')
+                      : t('تا زمان فشردن دکمه ثبت قطعی، اطلاعات اصلی تغییر نمی‌کند. ردیف‌های تکراری و نامعتبر وارد نخواهند شد.', 'Business data remains unchanged until you approve the import. Duplicates and invalid rows are skipped.')}
                   </p>
                 </div>
               )}
