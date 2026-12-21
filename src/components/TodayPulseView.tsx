@@ -39,6 +39,7 @@ import { useI18n } from '../i18n/index.tsx';
 import { useWorkspaceContext } from '../contexts/WorkspaceContext.tsx';
 import {
   buildHomeDataBundle,
+  buildPersonalWorkspaceBundle,
   getQuickActionsForRole,
 } from '../services/homeAggregation.ts';
 import type { WorkspaceSnapshot } from '../types/workspace.ts';
@@ -64,6 +65,7 @@ export type QuickActionKind =
 
 interface TodayPulseViewProps {
   workspace: WorkspaceSnapshot;
+  currentUserId?: string;
   userName: string;
   activeRoleId: RoleId;
   onOpenPillar: (pillar: 'workflow' | 'finance_people' | 'command', subTarget?: string) => void;
@@ -114,6 +116,7 @@ const QUICK_ACTION_ICONS: Record<QuickActionKind, typeof FileText> = {
 
 export function TodayPulseView({
   workspace,
+  currentUserId,
   userName,
   activeRoleId,
   onOpenPillar,
@@ -163,6 +166,22 @@ export function TodayPulseView({
     () => buildHomeDataBundle(workspace, activeRoleId, activeWarehouseId, today),
     [workspace, activeRoleId, activeWarehouseId, today]
   );
+  const personalBundle = useMemo(
+    () =>
+      currentUserId
+        ? buildPersonalWorkspaceBundle({
+            workspace,
+            currentUserId,
+            currentUserName: userName,
+            activeRoleId,
+            asOfIso: today,
+          })
+        : null,
+    [workspace, currentUserId, userName, activeRoleId, today]
+  );
+  const personalTodayItems = (personalBundle?.myDay ?? [])
+    .filter((item) => item.source === 'work_task' || item.source === 'pod_handoff' || item.source === 'draft_invoice')
+    .slice(0, 4);
 
   const liquidity = useMemo(
     () => computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today),
@@ -189,17 +208,20 @@ export function TodayPulseView({
   const draftInvoices = workspace.invoices.filter((i) => i.status === 'draft');
   const recentConfirmed = workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3);
 
-  const activePolicy =
-    workspace.activeUserPolicy ??
-    workspace.userPolicies?.find((p) => p.role === activeRoleId);
+  const activePolicy = currentUserId
+    ? workspace.userPolicies?.find((p) => p.userId === currentUserId) ??
+      (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined)
+    : undefined;
   const inShift = activePolicy ? isWithinShiftWindow(activePolicy.shift) : true;
   const roleTitle = ROLE_WORKSPACES[activeRoleId]?.titleFa ?? 'میز کار';
 
   const myTargetRial = activePolicy?.monthlyTargetRial ?? 0;
   const myCommissionPct = activePolicy?.commissionRatePct ?? 0;
-  const totalConfirmedSalesRial = workspace.invoices
-    .filter((i) => i.status === 'confirmed' && i.type === 'sale')
-    .reduce((s, i) => s + i.grandTotalRial, 0);
+  const totalConfirmedSalesRial = currentUserId
+    ? workspace.invoices
+        .filter((i) => i.status === 'confirmed' && i.type === 'sale' && i.createdBy === currentUserId)
+        .reduce((s, i) => s + i.grandTotalRial, 0)
+    : 0;
   const targetPct =
     myTargetRial > 0 ? Math.min(100, Math.round((totalConfirmedSalesRial / myTargetRial) * 100)) : 0;
 
@@ -449,6 +471,51 @@ export function TodayPulseView({
           );
         })}
       </section>
+
+      {/* Tasks explicitly assigned to or created by this person. Team-wide tasks stay in Work Center. */}
+      <GlassCard as="section" className="space-y-3" aria-label={t('کارهای مستقیم شما', 'Your assigned work')}>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold">{t('کارهای مستقیم شما', 'Your work today')}</h2>
+          <span className="text-xs text-[var(--text-secondary)] tabular-nums">
+            {toPersianDigits(personalTodayItems.length)}
+          </span>
+        </div>
+        {personalTodayItems.length === 0 ? (
+          <p className="text-xs text-[var(--text-secondary)] py-1">
+            {t('فعلاً کاری مستقیماً به شما واگذار نشده است.', 'No work is directly assigned to you right now.')}
+          </p>
+        ) : (
+          <div className="divide-y divide-[var(--border-hairline)]">
+            {personalTodayItems.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  if (item.source === 'pod_handoff') onOpenPillar('workflow', 'pods');
+                  else if (item.source === 'draft_invoice') onOpenPillar('workflow', 'approvals');
+                  else onOpenPillar('workflow', 'inbox');
+                }}
+                className="w-full flex items-center justify-between gap-3 py-2.5 text-start hover:text-[var(--brand-primary)] transition-colors"
+              >
+                <span className="min-w-0">
+                  <span className="block text-xs font-semibold truncate">{item.titleFa}</span>
+                  <span className="block text-[11px] text-[var(--text-secondary)] truncate mt-0.5">{item.metaFa}</span>
+                </span>
+                <span className="text-[11px] text-[var(--brand-primary)] shrink-0">{t('بازکردن', 'Open')}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {onOpenPersonalWorkspace && (
+          <button
+            type="button"
+            onClick={onOpenPersonalWorkspace}
+            className="text-xs font-medium text-[var(--brand-primary)] hover:underline"
+          >
+            {t('مشاهده میز کار کامل من', 'Open full personal workspace')}
+          </button>
+        )}
+      </GlassCard>
 
       {/* Distinct Workspace-Specific Operational Deck & Tailored Simple Mode */}
       <WorkspaceDashboardView

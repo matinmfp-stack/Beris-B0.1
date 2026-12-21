@@ -15,6 +15,7 @@ import {
   listWorkApprovals,
   listWorkTasks,
   markAllNotificationsReadTx,
+  markNotificationReadTx,
   transitionWorkTaskStatusTx,
   upsertNotificationTx,
 } from '../../../server/services/workCenterService.ts';
@@ -418,5 +419,52 @@ describe('Phase 2C: Work Center Backend Service, Lifecycle, Security & Aggregati
       nowDate: new Date('2026-12-19T23:00:00Z'),
     });
     expect(slaPaused.status).toBe('off_hours_paused');
+  });
+
+  it('isolates notification deduplication and read receipts per recipient, including broadcasts', () => {
+    const { db, owner, accountant } = ctx;
+    const makeNotification = (actor: LifecycleActor, userId: string | null, title: string) =>
+      upsertNotificationTx(db, {
+        businessId: 'biz_1',
+        userId,
+        category: 'system',
+        severity: 'info',
+        title,
+        body: 'پیام تست',
+        dedupeKey: 'same-logical-event',
+      });
+
+    const ownerNotice = makeNotification(owner, owner.userId, 'ویژه مدیر');
+    const accountantNotice = makeNotification(accountant, accountant.userId, 'ویژه حسابدار');
+    const duplicateOwnerNotice = makeNotification(owner, owner.userId, 'نسخه تکراری مدیر');
+    expect(ownerNotice.created).toBe(true);
+    expect(accountantNotice.created).toBe(true);
+    expect(ownerNotice.id).not.toBe(accountantNotice.id);
+    expect(duplicateOwnerNotice.id).toBe(ownerNotice.id);
+    expect(listNotifications(db, owner).some((n) => n.id === accountantNotice.id)).toBe(false);
+    expect(listNotifications(db, accountant).some((n) => n.id === ownerNotice.id)).toBe(false);
+
+    expect(() => markNotificationReadTx(db, accountant, ownerNotice.id)).toThrow(/اعلان یافت نشد/);
+
+    const broadcast = upsertNotificationTx(db, {
+      businessId: 'biz_1',
+      userId: null,
+      category: 'system',
+      severity: 'warning',
+      title: 'اطلاعیه عمومی',
+      body: 'برای همه اعضا',
+      dedupeKey: 'global-maintenance',
+    });
+    expect(listNotifications(db, owner).find((n) => n.id === broadcast.id)?.isRead).toBe(false);
+    expect(listNotifications(db, accountant).find((n) => n.id === broadcast.id)?.isRead).toBe(false);
+
+    markNotificationReadTx(db, owner, broadcast.id);
+    expect(listNotifications(db, owner).find((n) => n.id === broadcast.id)?.isRead).toBe(true);
+    expect(listNotifications(db, accountant).find((n) => n.id === broadcast.id)?.isRead).toBe(false);
+
+    expect(markAllNotificationsReadTx(db, accountant)).toBe(2);
+    expect(listNotifications(db, accountant).every((n) => n.isRead)).toBe(true);
+    expect(listNotifications(db, owner).find((n) => n.id === broadcast.id)?.isRead).toBe(true);
+    expect(listNotifications(db, owner).find((n) => n.id === ownerNotice.id)?.isRead).toBe(false);
   });
 });

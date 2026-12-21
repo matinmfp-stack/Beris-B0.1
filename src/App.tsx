@@ -1417,6 +1417,7 @@ export default function App() {
                 {activePillar === 'home' && (
                   <TodayPulseView
                     workspace={workspace}
+                    currentUserId={currentUser.id}
                     userName={currentUser.name}
                     activeRoleId={effectiveRoleId}
                     onOpenPillar={(pillar, subTarget) => {

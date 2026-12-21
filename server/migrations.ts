@@ -1326,6 +1326,29 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 17,
+    name: '017_per_user_notification_receipts',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS work_notification_reads (
+          notification_id TEXT NOT NULL,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0,
+          read_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          PRIMARY KEY(notification_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_reads_business_user
+          ON work_notification_reads(business_id, user_id, is_read, read_at_iso);
+        -- Previous broadcast read state was shared and cannot be attributed safely.
+        UPDATE work_notifications
+          SET is_read = 0, read_at_iso = NULL
+          WHERE user_id IS NULL;
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {
