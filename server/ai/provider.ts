@@ -786,7 +786,9 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
           : [];
         const unitPriceRaw = safeInteger(raw.unitPriceRaw);
         const costPriceRaw = safeInteger(raw.costPriceRaw);
-        const amountRaw = safeInteger(raw.amountRaw);
+        // Ledger and bank-statement amounts may be explicitly signed.
+        // Preserve the printed sign; the running balance is not the only signed field.
+        const amountRaw = safeInteger(raw.amountRaw, true);
         const rowCurrency = currency === 'unknown' ? 'unknown' : currency;
         return {
           rowIndex: Number.isSafeInteger(raw.rowIndex) && Number(raw.rowIndex) > 0 ? Number(raw.rowIndex) : index + 1,
