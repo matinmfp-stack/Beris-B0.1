@@ -10,7 +10,12 @@ import {
 import { db as appDb, initDatabase } from '../../../server/db.ts';
 import { runMigrations } from '../../../server/migrations.ts';
 import { registerEnterpriseOpsRoutes } from '../../../server/routes/enterpriseOps.ts';
-import type { LifecycleActor } from '../../../server/services/invoiceLifecycleService.ts';
+import {
+  confirmDraftInvoiceTx,
+  createSalesOrderInvoiceDraftTx,
+  reverseConfirmedInvoiceTx,
+  type LifecycleActor,
+} from '../../../server/services/invoiceLifecycleService.ts';
 import { resolveQualityInspectionTx } from '../../../server/services/procurementService.ts';
 import {
   createSalesOrderTx,
@@ -108,6 +113,13 @@ function setupMemDb() {
 describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
   it('Sales-to-Delivery: draft SO never deducts stock, reserve locks qty, partial/full dispatch releases & updates PoD', () => {
     const { mem, sales } = setupMemDb();
+    const nowIso = new Date().toISOString();
+    mem.prepare(
+      `INSERT INTO stock_valuation_layers (
+        id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
+        unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
+      ) VALUES ('layer_seed_so', 'biz_full', 'prd_1', 'wh_main', NULL, 'purchase', 'seed_so', 300000, 10, 10, ?, ?)`
+    ).run(todayIsoDate(), nowIso);
 
     const so = createSalesOrderTx(mem, sales, {
       partyId: 'cust_1',
@@ -182,6 +194,91 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       proofOfDeliveryNote: 'تحویل به انباردار مشتری',
     });
     expect(pod.status).toBe('delivered');
+    expect(() =>
+      updateDeliveryStatusTx(mem, sales, {
+        deliveryId: d1.id,
+        status: 'failed',
+        failureReason: 'وضعیت تکراری',
+      })
+    ).toThrowError(/فقط حواله در حال ارسال/);
+    const pod2 = updateDeliveryStatusTx(mem, sales, {
+      deliveryId: d2.id,
+      status: 'delivered',
+      proofOfDeliveryNote: 'تحویل کامل',
+    });
+    expect(pod2.status).toBe('delivered');
+
+    // The stock valuation layers were consumed at dispatch, not again at invoice confirmation.
+    const layerTotals = mem
+      .prepare('SELECT SUM(remaining_qty) AS qty, SUM(remaining_qty * unit_cost_rial) AS value FROM stock_valuation_layers WHERE business_id = ? AND product_id = ?')
+      .get('biz_full', 'prd_1') as { qty: number; value: number };
+    expect(layerTotals.qty).toBe(4);
+    expect(layerTotals.value).toBe(1_200_000);
+
+    const invoiceDraft = createSalesOrderInvoiceDraftTx(mem, sales, so.id);
+    expect(invoiceDraft.invoice.status).toBe('draft');
+    expect(invoiceDraft.invoice.salesOrderId).toBe(so.id);
+    expect(() => createSalesOrderInvoiceDraftTx(mem, sales, so.id)).toThrowError(/قبلاً فاکتور/);
+
+    const confirmed = confirmDraftInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id });
+    expect(confirmed.invoice.status).toBe('confirmed');
+    expect(confirmed.invoice.cogsTotalRial).toBe(1_800_000);
+    expect(confirmed.invoice.costAllocations?.reduce((sum, item) => sum + item.qty, 0)).toBe(6);
+
+    prod = mem
+      .prepare('SELECT stock_qty, reserved_qty FROM products WHERE id = ?')
+      .get('prd_1') as { stock_qty: number; reserved_qty: number };
+    expect(prod.stock_qty).toBe(4);
+    expect(prod.reserved_qty).toBe(0);
+    expect(() =>
+      reverseConfirmedInvoiceTx(mem, { actor: sales, invoiceId: invoiceDraft.invoice.id, reason: 'اصلاح' })
+    ).toThrowError(/مرجوعی واقعی کالا/);
+  });
+
+  it('failed delivery can only return once, into customer-return quarantine rather than sellable stock', () => {
+    const { mem, sales } = setupMemDb();
+    const so = createSalesOrderTx(mem, sales, {
+      partyId: 'cust_1',
+      warehouseId: 'wh_main',
+      lines: [{ productId: 'prd_1', qty: 3, unitPriceRial: 500_000 }],
+    });
+    const delivery = dispatchDeliveryOrderTx(mem, sales, {
+      salesOrderId: so.id,
+      lines: [{ productId: 'prd_1', qty: 3 }],
+    });
+
+    expect(() =>
+      updateDeliveryStatusTx(mem, sales, { deliveryId: delivery.id, status: 'failed' })
+    ).toThrowError(/ذکر دلیل/);
+    updateDeliveryStatusTx(mem, sales, {
+      deliveryId: delivery.id,
+      status: 'failed',
+      failureReason: 'مشتری در محل حضور نداشت',
+    });
+    const returned = updateDeliveryStatusTx(mem, sales, {
+      deliveryId: delivery.id,
+      status: 'returned',
+      failureReason: 'بسته سالم به انبار برگشت داده شد',
+    });
+    expect(returned.status).toBe('returned');
+    expect(returned.customerReturnId).toBeTruthy();
+    const product = mem
+      .prepare('SELECT stock_qty, quarantined_qty FROM products WHERE id = ?')
+      .get('prd_1') as { stock_qty: number; quarantined_qty: number };
+    expect(product.stock_qty).toBe(7);
+    expect(product.quarantined_qty).toBe(3);
+    const deliveryRow = mem
+      .prepare('SELECT status, customer_return_id FROM delivery_orders WHERE id = ?')
+      .get(delivery.id) as { status: string; customer_return_id: string };
+    expect(deliveryRow.status).toBe('returned');
+    expect(deliveryRow.customer_return_id).toBe(returned.customerReturnId);
+    expect(() =>
+      updateDeliveryStatusTx(mem, sales, {
+        deliveryId: delivery.id,
+        status: 'returned',
+        failureReason: 'تلاش مجدد',
+      })
+    ).toThrowError(/حواله باید ناموفق/);
   });
 
   it('Customer Quarantine Return: routes returned items into quarantined_qty + QC instead of sellable stock_qty', () => {
