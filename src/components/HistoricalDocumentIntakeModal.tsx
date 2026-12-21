@@ -147,6 +147,16 @@ export function HistoricalDocumentIntakeModal({
   const [stageBusy, setStageBusy] = useState(false);
   const [commitBusy, setCommitBusy] = useState(false);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [bankAccounts, setBankAccounts] = useState<Array<{
+    id: string;
+    label: string;
+    bankName: string;
+    ibanOrNumber: string;
+    active: boolean;
+  }>>([]);
+  const [bankAccountId, setBankAccountId] = useState('');
+  const [bankAccountsLoading, setBankAccountsLoading] = useState(false);
+  const [bankAccountsError, setBankAccountsError] = useState<string | null>(null);
   const [editedRecordsByIntakeId, setEditedRecordsByIntakeId] = useState<
     Record<string, HistoricalDocumentRecord[]>
   >({});
@@ -246,8 +256,63 @@ export function HistoricalDocumentIntakeModal({
     };
   }, [open, token, isOffline]);
 
+  const selectedDocumentKind = selected?.analysis.documentKind ?? 'unknown';
+
+  useEffect(() => {
+    if (!open || !token || isOffline || selectedDocumentKind !== 'bank_statement') {
+      setBankAccounts([]);
+      setBankAccountId('');
+      setBankAccountsError(null);
+      return;
+    }
+
+    let active = true;
+    setBankAccountsLoading(true);
+    setBankAccountsError(null);
+    void fetch('/api/enterprise/treasury', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then(async (response) => {
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(payload.error || 'دریافت حساب‌های بانکی مجاز نبود.');
+        return payload as {
+          accounts?: Array<{ id: string; label: string; bankName: string; ibanOrNumber: string; active: boolean }>;
+        };
+      })
+      .then((payload) => {
+        if (!active) return;
+        const available = (payload.accounts ?? []).filter((account) => account.active && account.id);
+        setBankAccounts(available);
+        setBankAccountId((current) =>
+          current && available.some((account) => account.id === current)
+            ? current
+            : available[0]?.id ?? ''
+        );
+        if (available.length === 0) setBankAccountsError('برای ورود گردش بانکی، ابتدا یک حساب بانکی فعال در خزانه تعریف کنید.');
+      })
+      .catch((err) => {
+        if (active) {
+          setBankAccounts([]);
+          setBankAccountId('');
+          setBankAccountsError(err instanceof Error ? err.message : 'دریافت حساب‌های بانکی ناموفق بود.');
+        }
+      })
+      .finally(() => {
+        if (active) setBankAccountsLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [open, token, isOffline, selectedId, selectedDocumentKind]);
+
   const eligibleRecords = useMemo(
-    () => activeRecords.filter((record) => record.recordType === 'party' || record.recordType === 'product'),
+    () =>
+      activeRecords.filter((record) =>
+        record.recordType === 'party' ||
+        record.recordType === 'product' ||
+        record.recordType === 'bank_transaction'
+      ),
     [activeRecords]
   );
 
@@ -268,6 +333,19 @@ export function HistoricalDocumentIntakeModal({
       record.name.trim().length >= 2 &&
       record.unitPriceRial !== null &&
       Number.isSafeInteger(record.unitPriceRial)
+    );
+
+  const canStageBankStatements =
+    selectedDocumentKind === 'bank_statement' &&
+    Boolean(bankAccountId) &&
+    eligibleRecords.length > 0 &&
+    eligibleRecords.every((record) =>
+      record.recordType === 'bank_transaction' &&
+      /^\d{4}-\d{2}-\d{2}$/.test(record.dateIso) &&
+      record.amountRial !== null &&
+      Number.isSafeInteger(record.amountRial) &&
+      Math.abs(record.amountRial) > 0 &&
+      ['in', 'out', 'debit', 'credit'].includes(record.direction)
     );
 
   const handleFiles = async (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -336,8 +414,9 @@ export function HistoricalDocumentIntakeModal({
 
   const handleStage = async () => {
     if (!selected || !token || isOffline || stageBusy) return;
-    let kind: 'parties' | 'products';
+    let kind: 'parties' | 'products' | 'bank_statements';
     let rows: Array<Record<string, unknown>>;
+    let endpoint = '/api/onboarding/import/prepare';
     if (canStageParties) {
       kind = 'parties';
       rows = eligibleRecords.map((record) => ({
@@ -356,6 +435,18 @@ export function HistoricalDocumentIntakeModal({
         costPriceRial: record.costPriceRial,
         stockQty: record.quantity ?? 0,
       }));
+    } else if (canStageBankStatements) {
+      kind = 'bank_statements';
+      endpoint = '/api/enterprise/treasury/statements/prepare';
+      rows = eligibleRecords.map((record) => ({
+        bankAccountId,
+        txDateIso: record.dateIso,
+        direction: record.direction === 'debit' ? 'out' : record.direction === 'credit' ? 'in' : record.direction,
+        amountRial: Math.abs(record.amountRial ?? 0),
+        referenceNumber: record.referenceNumber,
+        counterpartyName: record.name,
+        description: record.description,
+      }));
     } else {
       return;
     }
@@ -363,7 +454,7 @@ export function HistoricalDocumentIntakeModal({
     setStageBusy(true);
     setError(null);
     try {
-      const response = await fetch('/api/onboarding/import/prepare', {
+      const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -395,7 +486,10 @@ export function HistoricalDocumentIntakeModal({
     setCommitBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/api/onboarding/import/${encodeURIComponent(selected.staged.batchId)}/commit`, {
+      const commitUrl = selected.analysis.documentKind === 'bank_statement'
+        ? `/api/enterprise/treasury/statements/batches/${encodeURIComponent(selected.staged.batchId)}/commit`
+        : `/api/onboarding/import/${encodeURIComponent(selected.staged.batchId)}/commit`;
+      const response = await fetch(commitUrl, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${token}`,
@@ -747,8 +841,42 @@ export function HistoricalDocumentIntakeModal({
               )}
             </div>
 
+            {selectedDocumentKind === 'bank_statement' && !selected.staged && (
+              <div className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2">
+                <label className="block text-xs font-semibold" htmlFor="historical-bank-account">
+                  {t('حساب مقصد صورت‌حساب بانکی', 'Destination bank account')}
+                </label>
+                {bankAccountsLoading ? (
+                  <span className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary)]">
+                    <LoaderCircle className="w-4 h-4 animate-spin" /> {t('در حال دریافت حساب‌های بانکی…', 'Loading bank accounts…')}
+                  </span>
+                ) : bankAccounts.length > 0 ? (
+                  <select
+                    id="historical-bank-account"
+                    aria-label={t('حساب مقصد صورت‌حساب بانکی', 'Destination bank account')}
+                    value={bankAccountId}
+                    onChange={(event) => setBankAccountId(event.target.value)}
+                    disabled={stageBusy || commitBusy}
+                    className="w-full min-h-[38px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                  >
+                    {bankAccounts.map((account) => (
+                      <option key={account.id} value={account.id}>
+                        {[account.bankName, account.label, account.ibanOrNumber].filter(Boolean).join(' · ')}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <p role="alert" className="text-xs text-[var(--status-warning)]">
+                    {bankAccountsError ?? t('حساب بانکی فعال در دسترس نیست.', 'No active bank account is available.')}
+                  </p>
+                )}
+                <p className="text-[10px] text-[var(--text-secondary)]">
+                  {t('تراکنش‌ها ابتدا به پیش‌نمایش سرور می‌روند؛ هنوز تطبیق یا ثبت مالی انجام نمی‌شود.', 'Rows are staged for review only. No reconciliation or financial posting happens yet.')}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
-              {(canStageParties || canStageProducts) && !selected.staged && (
+              {(canStageParties || canStageProducts || canStageBankStatements) && !selected.staged && (
                 <button
                   type="button"
                   disabled={stageBusy}
@@ -756,7 +884,11 @@ export function HistoricalDocumentIntakeModal({
                   className="min-h-[38px] px-3.5 rounded-xl bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold disabled:opacity-50 inline-flex items-center gap-1.5"
                 >
                   {stageBusy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <FileSpreadsheet className="w-4 h-4" />}
-                  {canStageParties ? t('آماده‌سازی ورود طرف‌حساب‌ها', 'Prepare party import') : t('آماده‌سازی ورود کالاها', 'Prepare product import')}
+                  {canStageParties
+                    ? t('آماده‌سازی ورود طرف‌حساب‌ها', 'Prepare party import')
+                    : canStageProducts
+                      ? t('آماده‌سازی ورود کالاها', 'Prepare product import')
+                      : t('آماده‌سازی ورود گردش بانکی', 'Prepare bank statement import')}
                 </button>
               )}
               {selected.fileDataUrl &&
