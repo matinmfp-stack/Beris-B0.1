@@ -1,0 +1,129 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
+import { WorkbookIntelligenceModal } from '../WorkbookIntelligenceModal.tsx';
+
+function response(payload: unknown, ok = true) {
+  return { ok, status: ok ? 201 : 400, json: async () => payload } as Response;
+}
+const analysis = {
+  analysisId: 'wba_1',
+  sourceName: 'inventory-control.xlsx',
+  createdAtIso: '2026-12-21T11:00:00.000Z',
+  providerName: 'gemini-test',
+  modelId: 'gemini-test',
+  evidence: {
+    fileSizeBytes: 1024,
+    workbookDateSystem: '1900',
+    sheetCount: 1,
+    estimatedDataRows: 25,
+    formulaCount: 4,
+    unsupportedFormulaCount: 1,
+    warnings: ['فرمول ناسازگار نیازمند بررسی است.'],
+    sheets: [{
+      name: 'PO',
+      visibility: 'visible',
+      estimatedDataRows: 25,
+      maxColumnCount: 3,
+      headerRowNumber: 1,
+      headers: [{ column: 'A', label: 'کد فاکتور' }, { column: 'B', label: 'شرح کالا' }],
+      columns: [],
+      formulaCount: 4,
+      formulaWithoutCachedValueCount: 0,
+      unsupportedFormulaCount: 1,
+      formulaSheetDependencies: [],
+      warnings: [],
+    }],
+  },
+  interpretation: {
+    summaryFa: 'این فایل گردش خرید و ورود کالا را مدیریت می‌کند.',
+    workbookPurpose: 'کنترل موجودی و خرید',
+    businessDomains: ['خرید', 'انبار'],
+    workflows: [{ name: 'خرید تا ورود انبار', description: 'از سفارش خرید تا ثبت ورود کالا', sourceSheets: ['PO'], confidence: 0.9 }],
+    sheets: [{
+      sheetName: 'PO',
+      businessRole: 'دفتر خرید',
+      rowMeaning: 'هر ردیف یک قلم خرید است.',
+      description: 'ثبت خرید کالا از تأمین‌کننده',
+      confidence: 0.9,
+      columns: [{ column: 'B', canonicalField: 'product_name', explanation: 'شرح کالا', confidence: 0.92 }],
+      relationships: [],
+    }],
+    dataRisks: [{ severity: 'high', sheetName: 'PO', issue: 'فرمول ناسازگار', evidence: 'DUMMYFUNCTION', recommendedCheck: 'بازسازی فرمول و تطبیق با سند اصلی' }],
+    recommendedNextSteps: ['نقشه کلیدهای PO را مشخص کنید.'],
+    warnings: ['مقادیر فرمول‌های ناسازگار قطعی نیستند.'],
+  },
+};
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('Workbook intelligence modal', () => {
+  it('does not upload before the user explicitly confirms masked Gemini analysis', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <WorkbookIntelligenceModal open token="test-token" isOffline={false} onClose={vi.fn()} />
+      </I18nContext.Provider>
+    );
+
+    const file = new File(['workbook bytes'], 'inventory-control.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
+    const analyzeButton = screen.getByRole('button', { name: 'تحلیل هوشمند فایل' });
+    expect((analyzeButton as HTMLButtonElement).disabled).toBe(true);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
+    expect((analyzeButton as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('uploads XLSX only after consent and renders the semantic workbook map and risk warnings', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      expect(request.sourceName).toBe('inventory-control.xlsx');
+      expect(request.confirmExternalAnalysis).toBe(true);
+      expect(request.workbookDataUrl).toMatch(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,/);
+      return response(analysis);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <WorkbookIntelligenceModal open token="test-token" isOffline={false} onClose={vi.fn()} />
+      </I18nContext.Provider>
+    );
+
+    const file = new File(['workbook bytes'], 'inventory-control.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
+    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
+    fireEvent.click(screen.getByRole('button', { name: 'تحلیل هوشمند فایل' }));
+
+    expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();
+    expect(screen.getByText('دفتر خرید')).toBeTruthy();
+    expect(screen.getByText('فرمول ناسازگار')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects legacy XLS before sending it to the server', async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <WorkbookIntelligenceModal open token="test-token" isOffline={false} onClose={vi.fn()} />
+      </I18nContext.Provider>
+    );
+
+    const file = new File(['legacy'], 'inventory.xls', { type: 'application/vnd.ms-excel' });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
+    expect(screen.getByRole('alert').textContent).toContain('فقط فایل Excel');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
