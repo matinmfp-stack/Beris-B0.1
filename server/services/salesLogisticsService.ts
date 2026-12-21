@@ -183,6 +183,7 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     permissions: {
       canCreateOrder: actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant' || roleId === 'sales',
       canDispatch: actor.role === 'owner' || roleId === 'admin' || roleId === 'warehouse' || roleId === 'sales',
+      canReturnDelivery: actor.role === 'owner' || roleId === 'admin' || roleId === 'sales',
     },
   };
 }

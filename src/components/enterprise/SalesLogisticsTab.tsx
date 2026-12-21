@@ -20,6 +20,9 @@ export interface SalesLogisticsOverview {
     expectedDeliveryIso: string | null;
     notes: string;
     createdAtIso: string;
+    invoiceId: string | null;
+    invoiceNumber: string | null;
+    invoiceReady: boolean;
   }>;
   reservations: Array<{
     id: string;
@@ -47,8 +50,9 @@ export interface SalesLogisticsOverview {
     deliveredAtIso: string | null;
     proofOfDeliveryNote: string;
     failureReason: string;
+    customerReturnId: string | null;
   }>;
-  permissions: { canCreateOrder: boolean; canDispatch: boolean };
+  permissions: { canCreateOrder: boolean; canDispatch: boolean; canReturnDelivery: boolean };
 }
 
 interface Props {
@@ -89,6 +93,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
   const [dispatchQtyBySo, setDispatchQtyBySo] = useState<Record<string, string>>({});
   const [driverBySo, setDriverBySo] = useState<Record<string, string>>({});
   const [podByDlv, setPodByDlv] = useState<Record<string, string>>({});
+  const [failureReasonByDlv, setFailureReasonByDlv] = useState<Record<string, string>>({});
 
   const warehouses = workspace.warehouses ?? [];
 
@@ -223,6 +228,11 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         </span>
                         <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
                           {statusLabel}
+                          {so.invoiceNumber && (
+                            <span className="text-[var(--status-success)]">
+                              {' · '}{t('فاکتور', 'Invoice')} {so.invoiceNumber}
+                            </span>
+                          )}
                           {firstLine && (
                             <>
                               {' · '}{firstLine.productName}: {fmtNum(firstLine.deliveredQty ?? 0)}/{fmtNum(firstLine.qty)}
@@ -230,8 +240,9 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                           )}
                         </div>
                       </div>
-                      {so.status === 'draft' && (
-                        <button
+                      <div className="flex flex-wrap items-center gap-2">
+                        {so.status === 'draft' && (
+                          <button
                           type="button"
                           onClick={async () => {
                             try {
@@ -248,9 +259,37 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                           }}
                           className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
                         >
-                          {t('رزرو موجودی', 'Reserve')}
-                        </button>
-                      )}
+                            {t('رزرو موجودی', 'Reserve')}
+                          </button>
+                        )}
+                        {so.invoiceReady && !so.invoiceId && data.permissions.canCreateOrder && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/sales-orders/${so.id}/invoice-draft`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey: createIdempotencyKey(),
+                                  body: {},
+                                });
+                                await onSuccess(
+                                  t(
+                                    `پیش‌نویس فاکتور سفارش ${so.number} ایجاد شد. موجودی دوباره کسر نشده است.`,
+                                    `Invoice draft created for ${so.number}. Stock was not deducted again.`
+                                  )
+                                );
+                              } catch (err) {
+                                onError(err instanceof Error ? err.message : t('ایجاد پیش‌نویس فاکتور ناموفق بود.', 'Invoice draft creation failed.'));
+                              }
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                          >
+                            {t('ایجاد پیش‌نویس فاکتور', 'Create invoice draft')}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     {data.permissions.canDispatch &&
@@ -347,31 +386,102 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       </div>
                     </div>
                     {dlv.status === 'in_transit' && data.permissions.canDispatch && (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            value={podByDlv[dlv.id] ?? ''}
+                            onChange={(e) => setPodByDlv((prev) => ({ ...prev, [dlv.id]: e.target.value }))}
+                            placeholder={t('نام گیرنده یا توضیح تحویل (PoD)', 'Receiver / PoD note')}
+                            className="min-h-[32px] flex-1 min-w-[140px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/deliveries/${dlv.id}/status`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey: createIdempotencyKey(),
+                                  body: { status: 'delivered', proofOfDeliveryNote: podByDlv[dlv.id] ?? 'تحویل کامل' },
+                                });
+                                await onSuccess(t(`تحویل حواله ${dlv.number} ثبت شد ✓`, `${dlv.number} marked delivered ✓`));
+                              } catch (err) {
+                                onError(err instanceof Error ? err.message : t('خطا در ثبت تحویل.', 'Delivery update failed.'));
+                              }
+                            }}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                          >
+                            {t('تأیید تحویل', 'Mark Delivered')}
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <input
+                            value={failureReasonByDlv[dlv.id] ?? ''}
+                            onChange={(e) => setFailureReasonByDlv((prev) => ({ ...prev, [dlv.id]: e.target.value }))}
+                            placeholder={t('علت عدم تحویل', 'Reason delivery failed')}
+                            className="min-h-[32px] flex-1 min-w-[140px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const reason = (failureReasonByDlv[dlv.id] ?? '').trim();
+                              if (reason.length < 2) {
+                                onError(t('علت عدم تحویل را وارد کنید.', 'Enter a reason for failed delivery.'));
+                                return;
+                              }
+                              try {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/deliveries/${dlv.id}/status`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey: createIdempotencyKey(),
+                                  body: { status: 'failed', failureReason: reason },
+                                });
+                                await onSuccess(t(`عدم تحویل حواله ${dlv.number} ثبت شد.`, `${dlv.number} marked as failed.`));
+                              } catch (err) {
+                                onError(err instanceof Error ? err.message : t('ثبت عدم تحویل ناموفق بود.', 'Failed to record failed delivery.'));
+                              }
+                            }}
+                            className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-danger)]/10 text-[var(--status-danger)] font-semibold cursor-pointer"
+                          >
+                            {t('ثبت عدم تحویل', 'Mark Failed')}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {dlv.status === 'failed' && data.permissions.canReturnDelivery && !dlv.customerReturnId && (
                       <div className="flex flex-wrap gap-2">
                         <input
-                          value={podByDlv[dlv.id] ?? ''}
-                          onChange={(e) => setPodByDlv((prev) => ({ ...prev, [dlv.id]: e.target.value }))}
-                          placeholder={t('نام گیرنده یا توضیح تحویل (PoD)', 'Receiver / PoD note')}
+                          value={failureReasonByDlv[dlv.id] ?? ''}
+                          onChange={(e) => setFailureReasonByDlv((prev) => ({ ...prev, [dlv.id]: e.target.value }))}
+                          placeholder={t('شرح بازگشت فیزیکی کالا به انبار', 'Describe physical return to warehouse')}
                           className="min-h-[32px] flex-1 min-w-[140px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
                         />
                         <button
                           type="button"
                           onClick={async () => {
+                            const reason = (failureReasonByDlv[dlv.id] ?? '').trim();
+                            if (reason.length < 3) {
+                              onError(t('شرح بازگشت کالا باید حداقل ۳ نویسه باشد.', 'Enter at least 3 characters describing the return.'));
+                              return;
+                            }
                             try {
                               await mutateApiJson({
                                 url: `/api/enterprise/deliveries/${dlv.id}/status`,
                                 method: 'POST',
                                 token: authToken,
-                                body: { status: 'delivered', proofOfDeliveryNote: podByDlv[dlv.id] ?? 'تحویل کامل' },
+                                idempotencyKey: createIdempotencyKey(),
+                                body: { status: 'returned', failureReason: reason },
                               });
-                              await onSuccess(t(`تحویل حواله ${dlv.number} ثبت شد ✓`, `${dlv.number} marked delivered ✓`));
+                              await onSuccess(t(`حواله ${dlv.number} به قرنطینه کنترل کیفیت منتقل شد.`, `${dlv.number} was routed to quality quarantine.`));
                             } catch (err) {
-                              onError(err instanceof Error ? err.message : t('خطا در ثبت تحویل.', 'Delivery update failed.'));
+                              onError(err instanceof Error ? err.message : t('ثبت بازگشت کالا ناموفق بود.', 'Failed to record the returned goods.'));
                             }
                           }}
-                          className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-success)]/15 text-[var(--status-success)] font-semibold cursor-pointer"
+                          className="min-h-[32px] px-2.5 rounded-lg bg-[var(--status-warning)]/15 text-[var(--status-warning)] font-semibold cursor-pointer"
                         >
-                          {t('تأیید تحویل', 'Mark Delivered')}
+                          {t('ثبت بازگشت به قرنطینه', 'Return to quarantine')}
                         </button>
                       </div>
                     )}
