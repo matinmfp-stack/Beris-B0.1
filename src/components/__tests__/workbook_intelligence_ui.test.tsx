@@ -158,7 +158,7 @@ describe('Workbook intelligence modal', () => {
     expect(screen.getByText('دفتر خرید')).toBeTruthy();
     expect(screen.getByText(/ناحیه A:B · جدول اقلام سفارش خرید/)).toBeTruthy();
     expect(screen.getByText(/ناحیه H:I · فهرست پایه کالا و تأمین‌کننده/)).toBeTruthy();
-    expect(screen.getByText(/نمونه ماسک‌شده/)).toBeTruthy();
+    expect(screen.getAllByText(/نمونه ماسک‌شده/)).toHaveLength(2);
     expect(screen.getByText(/فرمول ناسازگار/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
