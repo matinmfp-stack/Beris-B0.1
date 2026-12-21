@@ -38,7 +38,11 @@ const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
 
 const DEFAULT_PERSONAL_SHORTCUTS = ['sale', 'scan', 'party', 'settlement'];
 
-function storageKey(businessId: string, userId: string): string {
+function storageKey(businessId: string, userId: string, roleId: string): string {
+  return `beris.shell.prefs.${businessId}.${userId}.${roleId}`;
+}
+
+function legacyStorageKey(businessId: string, userId: string): string {
   return `beris.shell.prefs.${businessId}.${userId}`;
 }
 
@@ -79,12 +83,15 @@ function makeDefaultPrefs(): WorkspaceUiPreferences {
   };
 }
 
-function loadPreferences(businessId: string, userId: string): WorkspaceUiPreferences {
+function loadPreferences(businessId: string, userId: string, roleId: string): WorkspaceUiPreferences {
   if (typeof window === 'undefined') {
     return makeDefaultPrefs();
   }
   try {
-    const raw = window.localStorage.getItem(storageKey(businessId, userId));
+    // Migrate the previous tenant+user preference record into a role-specific scope.
+    const raw =
+      window.localStorage.getItem(storageKey(businessId, userId, roleId)) ??
+      window.localStorage.getItem(legacyStorageKey(businessId, userId));
     if (!raw) {
       return makeDefaultPrefs();
     }
@@ -124,10 +131,15 @@ function loadPreferences(businessId: string, userId: string): WorkspaceUiPrefere
   }
 }
 
-function savePreferences(businessId: string, userId: string, prefs: WorkspaceUiPreferences): void {
+function savePreferences(
+  businessId: string,
+  userId: string,
+  roleId: string,
+  prefs: WorkspaceUiPreferences
+): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(storageKey(businessId, userId), JSON.stringify(prefs));
+    window.localStorage.setItem(storageKey(businessId, userId, roleId), JSON.stringify(prefs));
   } catch {
     // Ignore storage quota errors in restricted/private browsers
   }
@@ -238,18 +250,18 @@ export function WorkspaceProvider({
 }: WorkspaceProviderProps) {
   const [activeWarehouseId, setActiveWarehouseId] = useState<string>('all');
   const [uiPrefs, setUiPrefs] = useState<WorkspaceUiPreferences>(() =>
-    loadPreferences(activeOrganization.id, activeUser.id)
+    loadPreferences(activeOrganization.id, activeUser.id, activeRoleId)
   );
 
   const updatePrefs = useCallback(
     (updater: (prev: WorkspaceUiPreferences) => WorkspaceUiPreferences) => {
       setUiPrefs((prev) => {
         const next = updater(prev);
-        savePreferences(activeOrganization.id, activeUser.id, next);
+        savePreferences(activeOrganization.id, activeUser.id, activeRoleId, next);
         return next;
       });
     },
-    [activeOrganization.id, activeUser.id]
+    [activeOrganization.id, activeUser.id, activeRoleId]
   );
 
   const setSidebarCollapsed = useCallback(

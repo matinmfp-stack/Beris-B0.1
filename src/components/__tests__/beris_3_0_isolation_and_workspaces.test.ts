@@ -31,7 +31,7 @@ import {
   getSalesLogisticsOverview,
 } from '../../../server/services/salesLogisticsService.ts';
 import { resolveBusinessContext } from '../../../server/ai/commandCenter/contextResolver.ts';
-import type { WorkTask } from '../../types/workCenter.ts';
+import type { AiMission, WorkTask } from '../../types/workCenter.ts';
 
 function makeTestDb() {
   const db = new DatabaseSync(':memory:');
@@ -257,7 +257,7 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
   it('fails closed for AI missions with explicit warehouse scopes', () => {
     const biz = 'biz_b3_wc';
     const actor = { userId: 'u_wh', businessId: biz, name: 'انباردار', role: 'warehouse' as const };
-    const mission = {
+    const mission: AiMission = {
       id: 'm_wh_scope',
       businessId: biz,
       agentName: 'Inventory Agent',
@@ -277,7 +277,7 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
       aiUsage: { provider: 'test' },
       startedAtIso: new Date().toISOString(),
       updatedAtIso: new Date().toISOString(),
-    } as const;
+    };
 
     const emptyWarehousePolicy = {
       active: true,

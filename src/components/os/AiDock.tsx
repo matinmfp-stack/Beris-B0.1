@@ -31,6 +31,7 @@ interface AiDockProps {
   onTriggerUploadFile?: () => void;
   onOpenContextualAi?: () => void;
   onOpenAiWorkspace?: () => void;
+  sidebarCollapsed?: boolean;
   isEn?: boolean;
 }
 
@@ -134,6 +135,7 @@ export function AiDock({
   onTriggerUploadFile,
   onOpenContextualAi,
   onOpenAiWorkspace,
+  sidebarCollapsed = false,
   isEn = false,
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
@@ -210,7 +212,9 @@ export function AiDock({
     <div
       data-testid="beris-ai-dock"
       aria-label={tr('نوار ابزار هوشمند پایین صفحه', 'Bottom AI dock')}
-      className="no-print sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 z-30 w-full flex justify-center px-3 sm:px-6 pb-1 pointer-events-none"
+      className={`no-print fixed inset-x-0 md:inset-x-auto md:end-0 ${
+        sidebarCollapsed ? 'md:start-[74px]' : 'md:start-[248px]'
+      } bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-4 z-[35] w-full md:w-auto flex justify-center px-3 sm:px-6 pb-1 pointer-events-none`}
     >
       <div
         ref={containerRef}
@@ -235,7 +239,7 @@ export function AiDock({
           {trayOpen && (
             <div
               data-testid="ai-capabilities-tray"
-              className="w-full rounded-[24px] frosted-surface border border-[var(--border-hairline)] shadow-2xl p-3.5 sm:p-4 space-y-3"
+              className="w-full max-h-[min(60vh,520px)] overflow-y-auto overscroll-contain rounded-[24px] frosted-surface border border-[var(--border-hairline)] shadow-2xl p-3.5 sm:p-4 space-y-3"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
