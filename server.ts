@@ -87,6 +87,7 @@ import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
 import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
+import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -122,7 +123,8 @@ const aiRateLimiter = createRateLimiter({
 });
 
 const app = express();
-app.use(express.json({ limit: '10mb' }));
+// XLSX base64 uploads need room for the original file plus base64 expansion.
+app.use(express.json({ limit: '16mb' }));
 app.use(attachRequestContext);
 
 // Silence direct /favicon.ico requests with 204
@@ -2540,6 +2542,7 @@ registerAiCommandCenterRoutes(app);
 registerExperienceOsRoutes(app);
 registerEnterpriseOpsRoutes(app);
 registerSearchRoutes(app);
+registerWorkbookIntelligenceRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {
