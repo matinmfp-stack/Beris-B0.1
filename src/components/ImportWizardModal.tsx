@@ -153,6 +153,7 @@ export function ImportWizardModal({
   existingProducts,
   onClose,
   onImportRows,
+  onCommitImport,
 }: ImportWizardModalProps) {
   const { t } = useI18n();
   const [kind, setKind] = useState<ImportEntityKind>(defaultKind);
