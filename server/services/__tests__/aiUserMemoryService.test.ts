@@ -67,6 +67,10 @@ describe('private AI user memories', () => {
       title: 'اطلاعات مشتری',
       content: 'شماره تماس 09123456789',
     })).toMatchObject({ ok: false, reason: 'sensitive' });
+    expect(saveAiUserMemory(database, owner, {
+      title: 'شماره تماس فارسی',
+      content: 'شماره تماس ۰۹۱۲۳۴۵۶۷۸۹',
+    })).toMatchObject({ ok: false, reason: 'sensitive' });
     expect(listAiUserMemories(database, owner)).toHaveLength(0);
   });
 
