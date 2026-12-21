@@ -2289,6 +2289,8 @@ export default function App() {
                       token={token}
                       aiProviderMode={aiProviderMode}
                       aiStatus={aiStatus}
+                      activeWorkspace={activePillar}
+                      activeSubTab={activeSubTarget}
                     onRefreshWorkspace={async () => {
                       await fetchWorkspace(token);
                     }}

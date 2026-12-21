@@ -37,6 +37,10 @@ describe('persistent AI assistant conversations', () => {
       content: 'برای بررسی موجودی انبار، از داده‌های مجاز استفاده می‌کنم.',
       providerName: 'gemini-test',
       suggestedActions: [{ label: 'باز کردن انبار', targetSection: 'business', targetSubTab: 'inventory' }],
+      responseMetadata: {
+        toolsUsed: ['search_products_and_stock'],
+        preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
+      },
     })).toBe(true);
 
     const restored = loadLatestAiAssistantConversation(db, owner);
@@ -46,6 +50,10 @@ describe('persistent AI assistant conversations', () => {
     expect(restored?.messages[1].suggestedActions[0]).toMatchObject({
       targetSection: 'business',
       targetSubTab: 'inventory',
+    });
+    expect(restored?.messages[1].responseMetadata).toEqual({
+      toolsUsed: ['search_products_and_stock'],
+      preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
     });
     expect(loadAiAssistantHistory(db, owner, conversationId)).toEqual([
       { role: 'user', text: 'وضعیت موجودی انبار چیست؟' },
@@ -63,9 +71,12 @@ describe('persistent AI assistant conversations', () => {
     expect(appendAiAssistantMessage(db, {
       ...owner, conversationId, role: 'assistant', requestId: 'retry_1',
       content: 'موجودی تأییدشده از موتور انبار دریافت شد.',
+      responseMetadata: { toolsUsed: ['search_products_and_stock'], preparedDraft: null },
     })).toBe(true);
     expect(loadAiAssistantResponseForRequest(db, owner, conversationId, 'retry_1')?.content)
       .toBe('موجودی تأییدشده از موتور انبار دریافت شد.');
+    expect(loadAiAssistantResponseForRequest(db, owner, conversationId, 'retry_1')?.responseMetadata)
+      .toEqual({ toolsUsed: ['search_products_and_stock'], preparedDraft: null });
     expect(loadAiAssistantResponseForRequest(db, { ...owner, userId: 'user_2' }, conversationId, 'retry_1'))
       .toBeNull();
   });
@@ -96,4 +107,27 @@ describe('persistent AI assistant conversations', () => {
     expect(appendAiAssistantMessage(db, message)).toBe(false);
     expect(loadAiAssistantConversation(db, owner, conversationId)?.messages).toHaveLength(1);
   });
+
+  it('adds response metadata to an existing pre-metadata conversation database', () => {
+    database = new DatabaseSync(':memory:');
+    database.exec(`
+      CREATE TABLE ai_assistant_conversations (
+        id TEXT PRIMARY KEY, business_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        title TEXT NOT NULL DEFAULT '', created_at_iso TEXT NOT NULL, updated_at_iso TEXT NOT NULL,
+        UNIQUE(id, business_id, user_id)
+      );
+      CREATE TABLE ai_assistant_messages (
+        id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, business_id TEXT NOT NULL, user_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK(role IN ('user', 'assistant')), content TEXT NOT NULL, request_id TEXT,
+        provider_name TEXT NOT NULL DEFAULT '', suggested_actions_json TEXT NOT NULL DEFAULT '[]',
+        created_at_iso TEXT NOT NULL,
+        FOREIGN KEY(conversation_id, business_id, user_id)
+          REFERENCES ai_assistant_conversations(id, business_id, user_id) ON DELETE CASCADE
+      );
+    `);
+    ensureAiAssistantConversationSchema(database);
+    const columns = database.prepare('PRAGMA table_info(ai_assistant_messages)').all() as Array<{ name: string }>;
+    expect(columns.some((column) => column.name === 'response_metadata_json')).toBe(true);
+  });
+
 });

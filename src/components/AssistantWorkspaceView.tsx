@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Brain,
@@ -71,6 +71,8 @@ interface AssistantWorkspaceViewProps {
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (section: NavSection, subTab?: BusinessSubTab | FinanceSubTab | string) => void;
   onSaveDraftFromAgent: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
+  activeWorkspace?: string;
+  activeSubTab?: string;
   onAiStatusChange?: (status: {
     mode: 'online' | 'local';
     model: string;
@@ -88,6 +90,8 @@ export function AssistantWorkspaceView({
   onRefreshWorkspace,
   onNavigate,
   onSaveDraftFromAgent,
+  activeWorkspace = 'ai_workforce',
+  activeSubTab,
   onAiStatusChange,
 }: AssistantWorkspaceViewProps) {
   const { lang, t, formatMoney, formatDate } = useI18n();
@@ -108,6 +112,8 @@ export function AssistantWorkspaceView({
   ]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [conversationLoading, setConversationLoading] = useState(true);
   const [recording, setRecording] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -120,9 +126,62 @@ export function AssistantWorkspaceView({
   const [memScope, setMemScope] = useState<AiMemoryItem['scope']>('business');
   const [memBusy, setMemBusy] = useState(false);
 
+
+  useEffect(() => {
+    let active = true;
+    setConversationLoading(true);
+    void fetch('/api/ai/advisor/conversation/latest', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+      .then((response) => safeReadJson<{
+        conversation: null | {
+          id: string;
+          messages: Array<{
+            id: string;
+            role: 'user' | 'assistant';
+            content: string;
+            providerName: string;
+            suggestedActions: AgentMessage['suggestedActions'];
+            responseMetadata?: Record<string, unknown>;
+          }>;
+        };
+      }>(response, 'بازیابی گفتگوی دستیار ناموفق بود'))
+      .then(({ conversation }) => {
+        if (!active) return;
+        setConversationId(conversation?.id ?? null);
+        if (conversation?.messages?.length) {
+          setMessages(conversation.messages.map((message) => {
+            const metadata = message.responseMetadata ?? {};
+            return {
+              id: message.id,
+              role: message.role,
+              text: message.content,
+              providerName: message.providerName || undefined,
+              suggestedActions: message.suggestedActions,
+              toolsUsed: Array.isArray(metadata.toolsUsed)
+                ? metadata.toolsUsed.filter((item): item is string => typeof item === 'string').slice(0, 20)
+                : undefined,
+              preparedDraft: metadata.preparedDraft && typeof metadata.preparedDraft === 'object'
+                ? metadata.preparedDraft as AgentDraftPreview
+                : undefined,
+            };
+          }));
+        }
+      })
+      .catch(() => {
+        if (active) setConversationId(null);
+      })
+      .finally(() => {
+        if (active) setConversationLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, workspace.business.id]);
+
   const sendQuestion = async (questionText: string) => {
     const q = questionText.trim();
-    if (!q || busy) return;
+    if (!q || busy || conversationLoading) return;
 
     const userMsg: AgentMessage = {
       id: `u_${Date.now()}`,
@@ -134,7 +193,8 @@ export function AssistantWorkspaceView({
     setBusy(true);
 
     try {
-      const res = await fetch('/api/ai/agent', {
+      const requestId = `beris_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      const res = await fetch('/api/ai/advisor', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -142,20 +202,28 @@ export function AssistantWorkspaceView({
         },
         body: JSON.stringify({
           question: q,
-          history: messages.slice(-6).map((m) => ({ role: m.role, text: m.text })),
+          conversationId,
+          requestId,
+          uiContext: { activeWorkspace, activeSubTab },
           providerMode: aiProviderMode,
           lang,
         }),
       });
       const data = await safeReadJson<{
-        agent: AgentMessage & {
+        conversationId: string;
+        answer: {
+          providerName: string;
           reply: string;
-          aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
-          memorySaved?: unknown;
+          suggestedActions?: AgentMessage['suggestedActions'];
         };
+        aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
+        toolsUsed?: string[];
+        preparedDraft?: AgentDraftPreview;
+        memorySaved?: unknown;
       }>(res, 'خطای دستیار');
 
-      const ag = data.agent;
+      setConversationId(data.conversationId);
+      const ag = data.answer;
       if (ag.aiStatus && onAiStatusChange) {
         onAiStatusChange(ag.aiStatus);
       }
@@ -166,12 +234,12 @@ export function AssistantWorkspaceView({
           role: 'assistant',
           text: ag.reply,
           providerName: ag.providerName,
-          toolsUsed: ag.toolsUsed,
-          preparedDraft: ag.preparedDraft,
+          toolsUsed: data.toolsUsed,
+          preparedDraft: data.preparedDraft,
           suggestedActions: ag.suggestedActions,
         },
       ]);
-      if (ag.memorySaved) {
+      if (data.memorySaved) {
         await onRefreshWorkspace();
       }
     } catch (err) {
@@ -188,6 +256,39 @@ export function AssistantWorkspaceView({
       ]);
     } finally {
       setBusy(false);
+    }
+  };
+
+
+  const handleNewConversation = async () => {
+    if (busy || conversationLoading) return;
+    setConversationLoading(true);
+    try {
+      const response = await fetch('/api/ai/advisor/conversation', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await safeReadJson<{ conversationId: string }>(response, 'ساخت گفتگوی جدید ناموفق بود');
+      setConversationId(data.conversationId);
+      setMessages([{
+        id: 'welcome',
+        role: 'assistant',
+        text: lang === 'en'
+          ? `New conversation started for ${workspace.business.name}. I will use only verified business data available to your role.`
+          : `گفتگوی تازه شروع شد. وضعیت «${workspace.business.name}» را با داده‌های معتبر و فقط در محدوده دسترسی شما بررسی می‌کنم.`,
+        suggestedActions: [
+          { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
+          { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
+        ],
+      }]);
+    } catch (error) {
+      setMessages((previous) => [...previous, {
+        id: `conversation_error_${Date.now()}`,
+        role: 'assistant',
+        text: error instanceof Error ? error.message : t('ساخت گفتگوی جدید ناموفق بود.', 'Could not start a new conversation.'),
+      }]);
+    } finally {
+      setConversationLoading(false);
     }
   };
 
@@ -416,6 +517,15 @@ export function AssistantWorkspaceView({
               </p>
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => void handleNewConversation()}
+            disabled={busy || conversationLoading}
+            className="min-h-[34px] px-3 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            {t('گفتگوی جدید', 'New chat')}
+          </button>
           <span
             title={aiStatus.reason || aiStatus.model}
             className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-full ${
@@ -451,6 +561,11 @@ export function AssistantWorkspaceView({
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {conversationLoading && (
+            <div className="text-xs text-[var(--text-secondary)] animate-pulse px-2" role="status">
+              {t('در حال بازیابی گفتگوی قبلی…', 'Restoring previous conversation…')}
+            </div>
+          )}
           {messages.map((m) => (
             <div
               key={m.id}
@@ -571,6 +686,7 @@ export function AssistantWorkspaceView({
           <input
             type="text"
             value={input}
+            disabled={conversationLoading}
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               recording
@@ -584,7 +700,7 @@ export function AssistantWorkspaceView({
           />
           <button
             type="submit"
-            disabled={busy || !input.trim()}
+            disabled={busy || conversationLoading || !input.trim()}
             className="h-11 px-5 rounded-2xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-medium flex items-center gap-2 disabled:opacity-50 cursor-pointer"
           >
             <Send className="w-4 h-4" />
