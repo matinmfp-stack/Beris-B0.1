@@ -76,7 +76,11 @@ import {
   QuickActionModal,
   type QuickModalKind,
 } from './components/ModalsAndPanels.tsx';
-import type { AdvisorConversationTurn, AdvisorSuggestedAction } from './components/AiAdvisorDrawer.tsx';
+import type {
+  AdvisorConversationTurn,
+  AdvisorSuggestedAction,
+  PersistedAdvisorConversation,
+} from './components/AiAdvisorDrawer.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
@@ -974,7 +978,23 @@ export default function App() {
     }
   };
 
-  const handleAskAdvisor = async (question: string, history: AdvisorConversationTurn[] = []) => {
+  const handleLoadLatestAdvisorConversation = async (): Promise<PersistedAdvisorConversation | null> => {
+    if (!token) return null;
+    const res = await fetch('/api/ai/advisor/conversation/latest', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ conversation: PersistedAdvisorConversation | null }>(
+      res,
+      'بازیابی گفتگوی قبلی ناموفق بود'
+    );
+    return data.conversation;
+  };
+
+  const handleAskAdvisor = async (
+    question: string,
+    history: AdvisorConversationTurn[] = [],
+    request: { conversationId?: string; requestId: string } = { requestId: `req_${Date.now()}` }
+  ) => {
     if (!token) {
       throw new Error('لطفاً ابتدا وارد شوید.');
     }
@@ -987,6 +1007,8 @@ export default function App() {
       body: JSON.stringify({
         question,
         history: history.slice(-8),
+        conversationId: request.conversationId,
+        requestId: request.requestId,
         uiContext: {
           activeWorkspace: activePillar,
           activeSubTab: activeSubTarget,
@@ -995,6 +1017,7 @@ export default function App() {
       }),
     });
     const data = await safeReadJson<{
+      conversationId: string;
       answer: {
         providerName: string;
         reply: string;
@@ -1005,7 +1028,7 @@ export default function App() {
     if (data.aiStatus) {
       setAiStatus(data.aiStatus);
     }
-    return data.answer;
+    return { ...data.answer, conversationId: data.conversationId };
   };
 
   const startBrowserSpeechFallback = () => {
@@ -2746,14 +2769,14 @@ export default function App() {
               workspace={workspace}
               onClose={() => setAdvisorOpen(false)}
               onAskAdvisor={handleAskAdvisor}
+              onLoadLatestConversation={handleLoadLatestAdvisorConversation}
               onRunCommand={handleRunCommand}
-              onNavigate={(legacy) => {
-                if (legacy === 'checks') navigateTo('finance', 'checks');
-                else if (legacy === 'parties') navigateTo('business', 'parties');
-                else if (legacy === 'inventory') navigateTo('business', 'inventory');
-                else if (legacy === 'review') navigateTo('business', 'review');
-                else if (legacy === 'reports') navigateTo('analytics', 'reports');
-                else if (legacy === 'accountant') navigateTo('finance', 'accountant');
+              onNavigate={(targetSection, targetSubTab) => {
+                if (targetSection === 'business') navigateTo('business', targetSubTab ?? 'sales');
+                else if (targetSection === 'finance') navigateTo('finance', targetSubTab ?? 'checks');
+                else if (targetSection === 'analytics') navigateTo('analytics', targetSubTab ?? 'overview');
+                else if (targetSection === 'assistant') navigateTo('assistant');
+                else if (targetSection === 'settings') navigateTo('settings', targetSubTab);
                 else navigateTo('home');
               }}
               onOpenQuickAction={(type) => {
