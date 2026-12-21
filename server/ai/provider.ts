@@ -746,8 +746,14 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : fallback;
     const safeText = (value: unknown, max = 180) =>
       typeof value === 'string' ? sanitizeUntrustedDocumentText(value).trim().slice(0, max) : '';
-    const safeInteger = (value: unknown) =>
-      typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
+    const safeInteger = (value: unknown, allowNegative = false) =>
+      typeof value === 'number' &&
+      Number.isSafeInteger(value) &&
+      (allowNegative || value >= 0)
+        ? value
+        : null;
+    const documentCurrency =
+      parsed.currency === 'rial' || parsed.currency === 'toman' ? parsed.currency : 'unknown';
     const toRial = (value: number | null, currency: string) => {
       if (value === null) return null;
       if (currency === 'rial') return value;
@@ -762,7 +768,10 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
         const recordType = validRecordTypes.has(String(raw.recordType))
           ? raw.recordType as HistoricalDocumentRecord['recordType']
           : 'unknown';
-        const currency = raw.currency === 'rial' || raw.currency === 'toman' ? raw.currency : 'unknown';
+        const currency =
+          raw.currency === 'rial' || raw.currency === 'toman'
+            ? raw.currency
+            : documentCurrency;
         const fieldConfidenceRaw = raw.fieldConfidence && typeof raw.fieldConfidence === 'object'
           ? raw.fieldConfidence as Record<string, unknown>
           : {};
@@ -803,7 +812,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
             : 'unknown',
           dateIso: typeof raw.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dateIso) ? raw.dateIso : '',
           referenceNumber: safeText(raw.referenceNumber, 120),
-          runningBalanceRaw: safeInteger(raw.runningBalanceRaw),
+          runningBalanceRaw: safeInteger(raw.runningBalanceRaw, true),
           confidence: clampConfidence(raw.confidence),
           fieldConfidence,
           warnings,
