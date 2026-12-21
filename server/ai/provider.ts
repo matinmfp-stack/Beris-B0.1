@@ -148,6 +148,16 @@ export interface AiProvider {
   ): Promise<BusinessAdvisorAnswer>;
 }
 
+function normalizeExtractedIsoDate(value: unknown): string {
+  if (typeof value !== 'string') return '';
+  const candidate = value.trim();
+  const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(candidate);
+  if (!match || Number(match[1]) < 1) return '';
+  const parsed = new Date(candidate + 'T00:00:00.000Z');
+  if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate) return '';
+  return candidate;
+}
+
 export function containsPromptInjection(rawText: string): boolean {
   const lower = rawText.toLowerCase();
   return (
@@ -790,6 +800,11 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
         const warnings = Array.isArray(raw.warnings)
           ? raw.warnings.filter((value): value is string => typeof value === 'string').slice(0, 12).map((value) => safeText(value, 180))
           : [];
+        const dateIso = normalizeExtractedIsoDate(raw.dateIso);
+        if (typeof raw.dateIso === 'string' && raw.dateIso.trim() && !dateIso) {
+          warnings.push('تاریخ این ردیف از نظر تقویمی معتبر نیست و برای بررسی خالی نگه داشته شد.');
+          fieldConfidence.dateIso = 0;
+        }
         const unitPriceRaw = safeInteger(raw.unitPriceRaw);
         const costPriceRaw = safeInteger(raw.costPriceRaw);
         // Ledger and bank-statement amounts may be explicitly signed.
@@ -818,7 +833,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
           direction: ['in','out','debit','credit'].includes(String(raw.direction))
             ? raw.direction as HistoricalDocumentRecord['direction']
             : 'unknown',
-          dateIso: typeof raw.dateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw.dateIso) ? raw.dateIso : '',
+          dateIso,
           referenceNumber: safeText(raw.referenceNumber, 120),
           runningBalanceRaw: safeInteger(raw.runningBalanceRaw, true),
           confidence: clampConfidence(raw.confidence),
@@ -840,6 +855,10 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
     if (mayBeTruncated && !analysisWarnings.includes('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.')) {
       analysisWarnings.push('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.');
     }
+    const documentDateIso = normalizeExtractedIsoDate(parsed.documentDateIso);
+    if (typeof parsed.documentDateIso === 'string' && parsed.documentDateIso.trim() && !documentDateIso) {
+      analysisWarnings.push('تاریخ سربرگ سند از نظر تقویمی معتبر نبود و خالی نگه داشته شد.');
+    }
     return {
       providerName: `${usedModel} (تشخیص سند آرشیوی)`,
       documentKind,
@@ -854,9 +873,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
         : 'unknown',
       partyName: safeText(parsed.partyName),
       documentNumber: safeText(parsed.documentNumber, 100),
-      documentDateIso: typeof parsed.documentDateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.documentDateIso)
-        ? parsed.documentDateIso
-        : '',
+      documentDateIso,
       mayBeTruncated,
       records,
       warnings: analysisWarnings,
