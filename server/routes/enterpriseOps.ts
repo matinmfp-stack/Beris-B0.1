@@ -160,7 +160,11 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/org/delegations', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post(
+    '/api/enterprise/org/delegations',
+    requireAuth,
+    requirePermission('system.permissions.manage'),
+    (req: AuthenticatedRequest, res) => {
     try {
       res.status(201).json(createPermissionDelegationTx(db, actorFrom(req), req.body ?? {}));
     } catch (err) {
