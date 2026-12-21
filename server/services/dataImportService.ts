@@ -339,6 +339,7 @@ export function commitOnboardingImportTx(
         duplicatesSkipped: batch.duplicate_rows,
         invalidSkipped: batch.invalid_rows,
         reviewRequiredCount: batch.review_required_rows,
+        reviewRows: [],
         replayed: true,
       };
     }

@@ -2281,6 +2281,9 @@ export default function App() {
                           }
                         }}
                         onImportCsvRows={async (kind, rows) => {
+                          if (isOffline) {
+                            throw new Error('برای ورود گروهی داده باید اتصال آنلاین فعال باشد تا پیش‌نمایش و ثبت قطعی هر دو انجام شوند.');
+                          }
                           const staged = await apiMutate(
                             '/api/onboarding/import/prepare',
                             'POST',
