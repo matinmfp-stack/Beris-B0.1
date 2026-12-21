@@ -1,10 +1,10 @@
-import { useState } from 'react';
-import { Landmark, RotateCcw, Sparkles } from 'lucide-react';
+import { useState, type ChangeEvent } from 'react';
+import { FileSpreadsheet, Landmark, RotateCcw, Sparkles, Upload, X } from 'lucide-react';
 import { todayIsoDate } from '../../engine/jalali.ts';
 import { formatToman } from '../../engine/money.ts';
-import { toPersianDigits } from '../../engine/persian.ts';
+import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
-import { mutateApiJson } from '../../lib/apiClient.ts';
+import { fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import { GlassCard } from '../os/GlassPrimitives.tsx';
 
 export interface TreasuryOverview {
@@ -35,11 +35,133 @@ export interface TreasuryOverview {
   matchedCount: number;
 }
 
+interface StatementImportPreviewRow {
+  rowIndex: number;
+  name: string;
+  status: 'ready' | 'duplicate' | 'invalid' | 'imported';
+  warnings: string[];
+  errors: string[];
+}
+
+interface StatementImportBatch {
+  batchId: string;
+  kind: 'bank_statements';
+  status: 'staged' | 'committed';
+  sourceName?: string;
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  importedRows?: number;
+  previewRows: StatementImportPreviewRow[];
+}
+
+interface StatementImportHistoryItem {
+  batchId: string;
+  sourceName: string;
+  kind: string;
+  status: string;
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  importedRows: number;
+  createdAtIso: string;
+}
+
 interface Props {
   data: TreasuryOverview | null;
   authToken: string | null;
   onSuccess: (msg: string) => Promise<void>;
   onError: (msg: string) => void;
+}
+
+function parseCsvMatrix(rawText: string): string[][] {
+  const firstLine = rawText.split(/\r?\n/).find((line) => line.trim()) ?? '';
+  const delimiters = [',', ';', '\t', '،'];
+  const delimiter = delimiters
+    .map((value) => ({ value, count: firstLine.split(value).length - 1 }))
+    .sort((a, b) => b.count - a.count)[0]?.value ?? ',';
+
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < rawText.length; i++) {
+    const char = rawText[i];
+    if (char === '"') {
+      if (quoted && rawText[i + 1] === '"') {
+        cell += '"';
+        i++;
+      } else {
+        quoted = !quoted;
+      }
+      continue;
+    }
+    if (!quoted && char === delimiter) {
+      row.push(cell.trim());
+      cell = '';
+      continue;
+    }
+    if (!quoted && (char === '\n' || char === '\r')) {
+      if (char === '\r' && rawText[i + 1] === '\n') i++;
+      row.push(cell.trim());
+      if (row.some((value) => value.length > 0)) rows.push(row);
+      row = [];
+      cell = '';
+      continue;
+    }
+    cell += char;
+  }
+  row.push(cell.trim());
+  if (row.some((value) => value.length > 0)) rows.push(row);
+  return rows;
+}
+
+export function parseStatementCsv(rawText: string, bankAccountId: string): Array<Record<string, unknown>> {
+  const matrix = parseCsvMatrix(rawText.replace(/^\uFEFF/, ''));
+  if (matrix.length < 2) throw new Error('فایل باید حداقل یک ردیف داده و یک ردیف عنوان ستون داشته باشد.');
+  const headers = matrix[0].map((value) => normalizePersianText(value).toLowerCase());
+  const findColumn = (matches: (header: string) => boolean) => headers.findIndex(matches);
+  const dateCol = findColumn((h) => h.includes('تاریخ') || h === 'date' || h.includes('transaction date'));
+  const amountCol = findColumn((h) => h.includes('مبلغ') || h.includes('amount') || h.includes('ارزش'));
+  const directionCol = findColumn((h) => h.includes('جهت') || h.includes('نوع تراکنش') || h.includes('direction') || h.includes('debit') || h.includes('credit'));
+  const referenceCol = findColumn((h) => h.includes('پیگیری') || h.includes('مرجع') || h.includes('شناسه') || h.includes('reference') || h.includes('trace'));
+  const counterpartyCol = findColumn((h) => h.includes('طرف') || h.includes('مقابل') || h.includes('counterparty') || h.includes('beneficiary'));
+  const descriptionCol = findColumn((h) => h.includes('شرح') || h.includes('توضیح') || h.includes('description') || h.includes('memo'));
+  if (dateCol < 0 || amountCol < 0) throw new Error('ستون تاریخ و مبلغ در فایل شناسایی نشد. عنوان ستون‌ها را به «تاریخ» و «مبلغ» نزدیک کنید.');
+
+  return matrix.slice(1).map((cells) => {
+    const amountRaw = toAsciiDigits(cells[amountCol] ?? '').replace(/[٬,\s]/g, '');
+    let direction = directionCol >= 0 ? (cells[directionCol] ?? '') : '';
+    let amountValue: unknown = amountRaw;
+
+    if (directionCol < 0 && /^[-+]?\d+$/.test(amountRaw)) {
+      direction = amountRaw.startsWith('-') ? 'out' : 'in';
+      amountValue = amountRaw.replace(/^[-+]/, '');
+    } else if (directionCol >= 0) {
+      const normalizedDirection = normalizePersianText(direction).toLowerCase();
+      if (normalizedDirection.includes('برداشت') || normalizedDirection.includes('خروج') || normalizedDirection.includes('debit') || normalizedDirection === 'out') {
+        direction = 'out';
+      } else if (normalizedDirection.includes('واریز') || normalizedDirection.includes('ورود') || normalizedDirection.includes('credit') || normalizedDirection === 'in') {
+        direction = 'in';
+      }
+    }
+
+    const headerAmount = headers[amountCol] ?? '';
+    if (headerAmount.includes('تومان') && /^\d+$/.test(String(amountValue))) {
+      amountValue = String(Number(amountValue) * 10);
+    }
+    return {
+      bankAccountId,
+      txDateIso: cells[dateCol] ?? '',
+      direction,
+      amountRial: amountValue,
+      referenceNumber: referenceCol >= 0 ? cells[referenceCol] ?? '' : '',
+      counterpartyName: counterpartyCol >= 0 ? cells[counterpartyCol] ?? '' : '',
+      description: descriptionCol >= 0 ? cells[descriptionCol] ?? '' : '',
+    };
+  });
 }
 
 export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Props) {
@@ -58,6 +180,12 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
   const [stmtAmount, setStmtAmount] = useState('');
   const [stmtRef, setStmtRef] = useState('');
   const [stmtParty, setStmtParty] = useState('');
+  const [statementFileBusy, setStatementFileBusy] = useState(false);
+  const [statementSourceName, setStatementSourceName] = useState('');
+  const [statementStage, setStatementStage] = useState<StatementImportBatch | null>(null);
+  const [statementHistoryOpen, setStatementHistoryOpen] = useState(false);
+  const [statementHistory, setStatementHistory] = useState<StatementImportHistoryItem[]>([]);
+  const [statementHistoryBusy, setStatementHistoryBusy] = useState(false);
 
   const handleCreateAccount = async () => {
     try {
@@ -111,6 +239,95 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
       await onSuccess(t('ردیف صورت‌حساب بانکی وارد شد ✓', 'Statement line imported ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ورود صورت‌حساب.', 'Import failed.'));
+    }
+  };
+
+  const handlePrepareStatementFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    const accountId = stmtAccId || data?.accounts[0]?.id;
+    if (!accountId) {
+      onError(t('ابتدا یک حساب بانکی فعال انتخاب یا ایجاد کنید.', 'Select or create an active bank account first.'));
+      return;
+    }
+    setStatementFileBusy(true);
+    setStatementStage(null);
+    setStatementSourceName(file.name);
+    try {
+      const text = await file.text();
+      const rows = parseStatementCsv(text, accountId);
+      const staged = await mutateApiJson<StatementImportBatch>({
+        url: '/api/enterprise/treasury/statements/prepare',
+        method: 'POST',
+        token: authToken,
+        body: {
+          sourceName: file.name,
+          sourceFormat: file.name.split('.').pop()?.toLowerCase() || 'csv',
+          rows,
+        },
+      });
+      setStatementStage(staged);
+      await onSuccess(t('پیش‌نمایش بانکی از سرور آماده شد.', 'Server-side statement preview is ready.'));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('آماده‌سازی فایل بانکی ناموفق بود.', 'Could not prepare bank statement file.'));
+    } finally {
+      setStatementFileBusy(false);
+    }
+  };
+
+  const handleCommitStatementBatch = async () => {
+    if (!statementStage || statementStage.status !== 'staged' || statementStage.readyRows < 1) return;
+    setStatementFileBusy(true);
+    try {
+      const result = await mutateApiJson<{ importedCount: number; duplicatesSkipped: number; invalidSkipped: number }>({
+        url: `/api/enterprise/treasury/statements/batches/${encodeURIComponent(statementStage.batchId)}/commit`,
+        method: 'POST',
+        token: authToken,
+        body: {},
+      });
+      setStatementStage({ ...statementStage, status: 'committed', importedRows: result.importedCount });
+      await onSuccess(t(
+        `${fmtNum(result.importedCount)} تراکنش ثبت شد؛ ${fmtNum(result.duplicatesSkipped)} تکراری و ${fmtNum(result.invalidSkipped)} نامعتبر رد شد.`,
+        `${result.importedCount} transactions imported; ${result.duplicatesSkipped} duplicates and ${result.invalidSkipped} invalid rows skipped.`
+      ));
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('ثبت قطعی صورت‌حساب ناموفق بود.', 'Statement commit failed.'));
+    } finally {
+      setStatementFileBusy(false);
+    }
+  };
+
+  const handleLoadStatementHistory = async () => {
+    setStatementHistoryBusy(true);
+    try {
+      const result = await fetchApiJson<{ batches: StatementImportHistoryItem[] }>({
+        url: '/api/onboarding/import/batches?limit=50',
+        token: authToken,
+      });
+      setStatementHistory(result.batches.filter((batch) => batch.kind === 'bank_statements'));
+      setStatementHistoryOpen(true);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('دریافت تاریخچه صورت‌حساب ناموفق بود.', 'Could not load statement history.'));
+    } finally {
+      setStatementHistoryBusy(false);
+    }
+  };
+
+  const handleResumeStatementBatch = async (batchId: string) => {
+    setStatementHistoryBusy(true);
+    try {
+      const batch = await fetchApiJson<StatementImportBatch>({
+        url: `/api/onboarding/import/batches/${encodeURIComponent(batchId)}`,
+        token: authToken,
+      });
+      setStatementStage(batch);
+      setStatementSourceName(batch.sourceName ?? batchId);
+      setStatementHistoryOpen(false);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : t('بازیابی بسته صورت‌حساب ناموفق بود.', 'Could not resume bank statement batch.'));
+    } finally {
+      setStatementHistoryBusy(false);
     }
   };
 
@@ -250,6 +467,87 @@ export function TreasuryReconcileTab({ data, authToken, onSuccess, onError }: Pr
         </GlassCard>
       </div>
 
+              <GlassCard as="section" className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-bold inline-flex items-center gap-1.5">
+              <FileSpreadsheet className="w-4 h-4 text-[var(--brand-primary)]" />
+              ورود گروهی صورت‌حساب بانکی (CSV)
+            </h3>
+            <button type="button" onClick={() => void handleLoadStatementHistory()} disabled={statementHistoryBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
+              {statementHistoryBusy ? 'در حال بارگذاری...' : 'تاریخچه ورود بانکی'}
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] text-xs font-semibold inline-flex items-center gap-2 cursor-pointer">
+              <Upload className="w-4 h-4" />
+              <span>{statementFileBusy ? 'در حال اعتبارسنجی...' : 'انتخاب فایل CSV'}</span>
+              <input type="file" accept=".csv,text/csv,.txt,text/plain" className="hidden" disabled={statementFileBusy} onChange={(event) => void handlePrepareStatementFile(event)} />
+            </label>
+            <span className="text-[11px] text-[var(--text-secondary)]">ستون‌های تاریخ، مبلغ و در صورت وجود جهت، شماره پیگیری، طرف‌حساب و شرح پشتیبانی می‌شوند. تاریخ شمسی یا میلادی.</span>
+          </div>
+          {statementStage && (
+            <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="font-semibold text-xs truncate">{statementSourceName}</div>
+                  <div className="text-[10px] text-[var(--text-secondary)]">{statementStage.batchId}</div>
+                </div>
+                <span className={statementStage.status === 'committed' ? 'text-[var(--status-success)] text-xs font-semibold' : 'text-[var(--status-warning)] text-xs font-semibold'}>
+                  {statementStage.status === 'committed' ? 'ثبت‌شده' : 'در انتظار تأیید'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  ['کل ردیف‌ها', statementStage.totalRows],
+                  ['آماده', statementStage.readyRows],
+                  ['تکراری', statementStage.duplicateRows],
+                  ['نامعتبر', statementStage.invalidRows],
+                ].map(([label, value]) => (
+                  <div key={String(label)} className="rounded-xl bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] p-2.5">
+                    <div className="text-[10px] text-[var(--text-secondary)]">{label}</div>
+                    <div className="text-lg font-bold tabular-nums">{fmtNum(Number(value))}</div>
+                  </div>
+                ))}
+              </div>
+              <div className="max-h-64 overflow-y-auto divide-y divide-[var(--border-hairline)]">
+                {statementStage.previewRows.slice(0, 60).map((row) => (
+                  <div key={row.rowIndex} className="py-2 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate">{fmtNum(row.rowIndex)} · {row.name || 'بدون شرح'}</span>
+                      <span className={row.status === 'ready' ? 'text-[var(--status-success)]' : row.status === 'duplicate' ? 'text-[var(--brand-gold)]' : 'text-[var(--status-danger)]'}>
+                        {row.status === 'ready' ? 'آماده' : row.status === 'duplicate' ? 'تکراری' : row.status === 'invalid' ? 'نامعتبر' : 'ثبت‌شده'}
+                      </span>
+                    </div>
+                    {row.warnings.length > 0 && <div className="text-[var(--status-warning)]">{row.warnings.join(' · ')}</div>}
+                    {row.errors.length > 0 && <div className="text-[var(--status-danger)]">{row.errors.join(' · ')}</div>}
+                  </div>
+                ))}
+              </div>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setStatementStage(null)} className="min-h-[36px] px-3 rounded-lg bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] text-xs">بستن پیش‌نمایش</button>
+                {statementStage.status === 'staged' && (
+                  <button type="button" onClick={() => void handleCommitStatementBatch()} disabled={statementFileBusy || statementStage.readyRows === 0} className="min-h-[36px] px-4 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40">
+                    {statementFileBusy ? 'در حال ثبت...' : `ثبت قطعی ${fmtNum(statementStage.readyRows)} تراکنش`}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {statementHistoryOpen && (
+            <div className="rounded-2xl border border-[var(--border-hairline)] p-3 space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="font-semibold text-xs">تاریخچه بسته‌های بانکی</div>
+                <button type="button" onClick={() => setStatementHistoryOpen(false)} aria-label="بستن تاریخچه" className="w-7 h-7 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center"><X className="w-4 h-4" /></button>
+              </div>
+              {statementHistory.length === 0 ? <div className="text-xs text-[var(--text-secondary)]">بسته‌ای در تاریخچه وجود ندارد.</div> : statementHistory.map((batch) => (
+                <button key={batch.batchId} type="button" disabled={statementHistoryBusy} onClick={() => void handleResumeStatementBatch(batch.batchId)} className="w-full rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-2.5 flex items-center justify-between gap-2 text-start">
+                  <span className="min-w-0 truncate text-xs">{batch.sourceName} · {fmtNum(batch.totalRows)} ردیف</span>
+                  <span className={batch.status === 'committed' ? 'text-[var(--status-success)] text-[11px]' : 'text-[var(--status-warning)] text-[11px]'}>{batch.status === 'committed' ? 'ثبت‌شده' : 'ناتمام'}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </GlassCard>
       <GlassCard as="section" className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="text-sm font-bold">

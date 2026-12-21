@@ -81,6 +81,11 @@ import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import type {
+  ImportBatchHistoryItem,
+  ImportCommitResult,
+  ImportStageResult,
+} from './components/ImportWizardModal.tsx';
 
 const AccountantView = lazy(() =>
   import('./components/AccountantView.tsx').then((m) => ({ default: m.AccountantView }))
@@ -278,7 +283,7 @@ export default function App() {
     attemptedModel?: string;
     fallbackUsed: boolean;
     reason?: string;
-  }>({ mode: 'online', model: 'gemini-4-hydrogen', fallbackUsed: false });
+  }>({ mode: 'online', model: 'gemini-helium', fallbackUsed: false });
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);
@@ -2281,7 +2286,32 @@ export default function App() {
                           }
                         }}
                         onImportCsvRows={async (kind, rows) => {
-                          await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود گروهی فایل');
+                          if (isOffline) {
+                            throw new Error('برای ورود گروهی داده باید اتصال آنلاین فعال باشد تا پیش‌نمایش و ثبت قطعی هر دو انجام شوند.');
+                          }
+                          const staged = await apiMutate(
+                            '/api/onboarding/import/prepare',
+                            'POST',
+                            { kind, rows, sourceName: 'onboarding-import-ui', sourceFormat: 'normalized-json' },
+                            'آماده‌سازی ورود گروهی فایل'
+                          ) as { batchId?: string; totalRows?: number; readyRows?: number; duplicateRows?: number; invalidRows?: number } | null;
+                          if (!staged?.batchId) {
+                            throw new Error('مرحله آماده‌سازی ورود داده انجام نشد؛ اتصال آنلاین و مجوز حساب را بررسی کنید.');
+                          }
+                          const committed = await apiMutate(
+                            `/api/onboarding/import/${encodeURIComponent(staged.batchId)}/commit`,
+                            'POST',
+                            {},
+                            'ثبت قطعی بسته ورود داده'
+                          ) as { importedCount?: number; duplicatesSkipped?: number; invalidSkipped?: number; reviewRequiredCount?: number } | null;
+                          if (!committed) {
+                            throw new Error('بسته در مرحله آماده‌سازی ذخیره شد، اما ثبت قطعی انجام نشد. همان بسته را از تاریخچه ورود داده ادامه دهید.');
+                          }
+                          const count = Number(committed.importedCount ?? 0);
+                          const review = Number(committed.reviewRequiredCount ?? 0);
+                          showToast(
+                            `${count.toLocaleString('fa-IR')} ردیف ثبت شد؛ ${Number(committed.duplicatesSkipped ?? 0).toLocaleString('fa-IR')} تکراری رد شد${review > 0 ? `؛ ${review.toLocaleString('fa-IR')} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                          );
                         }}
                         onOpenImportWizard={() => setImportWizardOpen(true)}
                         onSaveUserPolicy={async (userId, patch) => {
@@ -2799,9 +2829,60 @@ export default function App() {
               existingParties={workspace.parties}
               existingProducts={workspace.products}
               onClose={() => setImportWizardOpen(false)}
-              onImportRows={async (kind, rows) => {
-                await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود هوشمند فایل اکسل/CSV');
-                showToast(i18n.t(`${i18n.formatNum(rows.length)} ردیف با موفقیت وارد شد ✓`, `${rows.length} rows imported ✓`));
+              onImportRows={async (kind, rows, sourceName) => {
+                if (isOffline) {
+                  throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
+                }
+                const staged = await apiMutate(
+                  '/api/onboarding/import/prepare',
+                  'POST',
+                  {
+                    kind,
+                    rows,
+                    sourceName,
+                    sourceFormat: sourceName.split('.').pop()?.toLowerCase() || 'csv',
+                  },
+                  'آماده‌سازی بسته ورود فایل'
+                ) as ImportStageResult | null;
+                if (!staged?.batchId) {
+                  throw new Error('بسته ورود داده در سرور ساخته نشد.');
+                }
+                return staged;
+              }}
+              onCommitImport={async (batchId) => {
+                if (isOffline) {
+                  throw new Error('برای ثبت قطعی بسته ورود باید آنلاین باشید.');
+                }
+                const committed = await apiMutate(
+                  `/api/onboarding/import/${encodeURIComponent(batchId)}/commit`,
+                  'POST',
+                  {},
+                  'ثبت قطعی بسته ورود فایل'
+                ) as ImportCommitResult | null;
+                if (!committed) throw new Error('پاسخی برای ثبت قطعی بسته دریافت نشد.');
+                const review = committed.reviewRequiredCount ?? 0;
+                showToast(
+                  `${i18n.formatNum(committed.importedCount)} ردیف ثبت شد؛ ${i18n.formatNum(committed.duplicatesSkipped)} تکراری و ${i18n.formatNum(committed.invalidSkipped)} نامعتبر رد شد${review ? `؛ ${i18n.formatNum(review)} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                );
+                return committed;
+              }}
+              onListBatches={async () => {
+                if (isOffline || !token) throw new Error('برای مشاهده تاریخچه ورود داده باید آنلاین و وارد حساب باشید.');
+                const response = await fetch('/api/onboarding/import/batches', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'دریافت تاریخچه ورود ناموفق بود.');
+                return (Array.isArray(data.batches) ? data.batches : []) as ImportBatchHistoryItem[];
+              }}
+              onGetBatch={async (batchId) => {
+                if (isOffline || !token) throw new Error('برای بازیابی بسته ورود باید آنلاین و وارد حساب باشید.');
+                const response = await fetch(`/api/onboarding/import/batches/${encodeURIComponent(batchId)}`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'بازیابی بسته ورود ناموفق بود.');
+                return data as ImportStageResult;
               }}
             />
           </Suspense>

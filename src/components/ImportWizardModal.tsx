@@ -6,13 +6,72 @@ import { useI18n } from '../i18n/index.tsx';
 
 export type ImportEntityKind = 'parties' | 'products';
 
+export interface ImportStagePreviewRow {
+  rowIndex: number;
+  name: string;
+  status: 'ready' | 'duplicate' | 'invalid' | 'imported' | 'imported_review_required';
+  warnings: string[];
+  errors: string[];
+}
+
+export interface ImportStageResult {
+  batchId: string;
+  kind: ImportEntityKind;
+  status: 'staged' | 'committed';
+  sourceName?: string;
+  sourceFormat?: string;
+  importedRows?: number;
+  reviewRequiredRows?: number;
+  createdAtIso?: string;
+  committedAtIso?: string | null;
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  previewRows: ImportStagePreviewRow[];
+}
+
+export interface ImportBatchHistoryItem {
+  batchId: string;
+  sourceName: string;
+  sourceFormat: string;
+  kind: ImportEntityKind;
+  status: string;
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  importedRows: number;
+  reviewRequiredRows: number;
+  createdAtIso: string;
+  committedAtIso: string | null;
+}
+
+export interface ImportCommitResult {
+  batchId: string;
+  status: 'committed';
+  importedCount: number;
+  duplicatesSkipped: number;
+  invalidSkipped: number;
+  reviewRequiredCount: number;
+  reviewRows?: Array<{ rowIndex: number; name: string; openingStockQty: number; reason: string[] }>;
+  replayed: boolean;
+}
+
 interface ImportWizardModalProps {
   open: boolean;
   defaultKind?: ImportEntityKind;
   existingParties: Party[];
   existingProducts: Product[];
   onClose: () => void;
-  onImportRows: (kind: ImportEntityKind, rows: Array<Record<string, unknown>>) => Promise<void>;
+  onImportRows: (
+    kind: ImportEntityKind,
+    rows: Array<Record<string, unknown>>,
+    sourceName: string
+  ) => Promise<ImportStageResult>;
+  onCommitImport: (batchId: string) => Promise<ImportCommitResult>;
+  onListBatches: () => Promise<ImportBatchHistoryItem[]>;
+  onGetBatch: (batchId: string) => Promise<ImportStageResult>;
 }
 
 function detectDelimiter(sample: string): string {
@@ -74,22 +133,35 @@ function guessProductColumnMap(headers: string[]): {
   qtyCol: number;
   unitCol: number;
   skuCol: number;
+  costCol: number;
 } {
   let nameCol = 0;
   let priceCol = headers.length > 1 ? 1 : -1;
   let qtyCol = headers.length > 2 ? 2 : -1;
   let unitCol = headers.length > 3 ? 3 : -1;
   let skuCol = -1;
+  let costCol = -1;
 
   headers.forEach((h, idx) => {
     const n = normalizePersianText(h);
+    const isCostColumn =
+      n.includes('بهای') ||
+      n.includes('قیمت خرید') ||
+      n.includes('هزینه خرید') ||
+      n.includes('cost') ||
+      n.includes('purchase price') ||
+      n.includes('buy price');
     if (n.includes('نام') || n.includes('کالا') || n.includes('شرح') || n.includes('name')) nameCol = idx;
-    if (n.includes('قیمت') || n.includes('فی') || n.includes('فروش') || n.includes('price')) priceCol = idx;
+    if (isCostColumn) {
+      costCol = idx;
+    } else if (n.includes('قیمت') || n.includes('فی') || n.includes('فروش') || n.includes('price')) {
+      priceCol = idx;
+    }
     if (n.includes('موجودی') || n.includes('تعداد') || n.includes('qty') || n.includes('stock')) qtyCol = idx;
     if (n.includes('واحد') || n.includes('unit')) unitCol = idx;
     if (n.includes('کد') || n.includes('sku')) skuCol = idx;
   });
-  return { nameCol, priceCol, qtyCol, unitCol, skuCol };
+  return { nameCol, priceCol, qtyCol, unitCol, skuCol, costCol };
 }
 
 function parseNumericToken(raw: string): number {
@@ -105,14 +177,21 @@ export function ImportWizardModal({
   existingProducts,
   onClose,
   onImportRows,
+  onCommitImport,
+  onListBatches,
+  onGetBatch,
 }: ImportWizardModalProps) {
   const { t } = useI18n();
   const [kind, setKind] = useState<ImportEntityKind>(defaultKind);
   const [rawText, setRawText] = useState('');
   const [hasHeader, setHasHeader] = useState(true);
-  const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [sourceName, setSourceName] = useState('manual-entry.csv');
+  const [stagedBatch, setStagedBatch] = useState<ImportStageResult | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRows, setHistoryRows] = useState<ImportBatchHistoryItem[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   // Manual column index overrides (-1 = none)
@@ -127,6 +206,7 @@ export function ImportWizardModal({
     qtyCol?: number;
     unitCol?: number;
     skuCol?: number;
+    costCol?: number;
   }>({});
 
   const parsedGrid = useMemo(() => {
@@ -164,6 +244,7 @@ export function ImportWizardModal({
       qtyCol: productColsOverride.qtyCol ?? guessed.qtyCol,
       unitCol: productColsOverride.unitCol ?? guessed.unitCol,
       skuCol: productColsOverride.skuCol ?? guessed.skuCol,
+      costCol: productColsOverride.costCol ?? guessed.costCol,
     };
   }, [parsedGrid.headers, productColsOverride]);
 
@@ -200,7 +281,7 @@ export function ImportWizardModal({
             isValid: name.length >= 2,
           };
         })
-        .filter((r) => r.name.length > 0 || r.phone.length > 0);
+        ;
     }
 
     return parsedGrid.dataRows
@@ -213,6 +294,8 @@ export function ImportWizardModal({
         const unit =
           (productMapping.unitCol >= 0 ? (cols[productMapping.unitCol] ?? '').trim() : '') || 'عدد';
         const sku = productMapping.skuCol >= 0 ? (cols[productMapping.skuCol] ?? '').trim() : '';
+        const costPriceToman =
+          productMapping.costCol >= 0 ? parseNumericToken(cols[productMapping.costCol] ?? '') : null;
         const isDuplicate =
           (name.length > 0 && existingProductNames.has(normalizePersianText(name))) ||
           (sku.length > 0 && existingProductSkus.has(sku.toLowerCase()));
@@ -222,22 +305,27 @@ export function ImportWizardModal({
           sku,
           unitPriceToman,
           unitPriceRial: unitPriceToman * 10,
+          costPriceToman,
+          costPriceRial: costPriceToman === null ? null : costPriceToman * 10,
           stockQty,
           unit,
           isDuplicate,
           isValid: name.length >= 2,
         };
       })
-      .filter((r) => r.name.length > 0);
   }, [kind, parsedGrid.dataRows, partyMapping, productMapping, existingParties, existingProducts]);
 
-  const rowsToSubmit = previewRows.filter((r) => r.isValid && (!skipDuplicates || !r.isDuplicate));
+  // Preserve every parsed source row for server-side validation and provenance.
+  // Client preview is advisory; it never decides which source rows disappear.
+  const rowsToSubmit = previewRows;
   const duplicateCount = previewRows.filter((r) => r.isDuplicate).length;
 
   if (!open) return null;
 
   const handleFilePick = async (file: File) => {
     setErrorMsg(null);
+    setStagedBatch(null);
+    setSourceName(file.name || 'uploaded-file.csv');
     try {
       const text = await file.text();
       setRawText(text);
@@ -259,19 +347,187 @@ export function ImportWizardModal({
           name: r.name,
           sku: r.sku || undefined,
           unitPriceRial: r.unitPriceRial,
+          costPriceRial: r.costPriceRial,
           stockQty: r.stockQty,
           unit: r.unit,
         };
       });
-      await onImportRows(kind, payload);
-      setRawText('');
-      onClose();
+      const staged = await onImportRows(kind, payload, sourceName);
+      setStagedBatch(staged);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('خطا در ورود داده‌ها', 'Import failed'));
     } finally {
       setBusy(false);
     }
   };
+
+  const handleCommitImport = async () => {
+    if (!stagedBatch || busy || stagedBatch.readyRows === 0) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await onCommitImport(stagedBatch.batchId);
+      setRawText('');
+      setStagedBatch(null);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : t('ثبت قطعی بسته ورود ناموفق بود.', 'Import commit failed.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleLoadHistory = async () => {
+    setHistoryBusy(true);
+    setErrorMsg(null);
+    try {
+      const batches = await onListBatches();
+      setHistoryRows(batches);
+      setHistoryOpen(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'بازیابی تاریخچه ورود ناموفق بود.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  const handleOpenHistoryBatch = async (batchId: string) => {
+    setHistoryBusy(true);
+    setErrorMsg(null);
+    try {
+      const batch = await onGetBatch(batchId);
+      setSourceName(batch.sourceName ?? batch.batchId);
+      setStagedBatch(batch);
+      setHistoryOpen(false);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'بازیابی جزئیات بسته ورود ناموفق بود.');
+    } finally {
+      setHistoryBusy(false);
+    }
+  };
+
+  if (historyOpen) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold">تاریخچه ورود داده</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">بسته‌های ذخیره‌شده در همین سازمان</p>
+            </div>
+            <button type="button" onClick={() => setHistoryOpen(false)} aria-label="بازگشت" className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"><X className="w-4 h-4" /></button>
+          </div>
+          <div className="p-5 overflow-y-auto space-y-2 text-xs">
+            {historyRows.length === 0 && (
+              <div className="p-5 rounded-xl bg-[var(--bg-canvas)] text-center text-[var(--text-secondary)]">هنوز بسته ورودی برای این حساب ثبت نشده است.</div>
+            )}
+            {historyRows.map((batch) => (
+              <button
+                key={batch.batchId}
+                type="button"
+                disabled={historyBusy}
+                onClick={() => handleOpenHistoryBatch(batch.batchId)}
+                className="w-full p-3 rounded-xl border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/40 bg-[var(--bg-canvas)] text-start flex items-center justify-between gap-3 disabled:opacity-50"
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold truncate">{batch.sourceName || batch.batchId}</div>
+                  <div className="text-[var(--text-secondary)]">{batch.kind === 'parties' ? 'طرف‌حساب‌ها' : 'کالاها'} · {toPersianDigits(batch.totalRows)} ردیف · {new Date(batch.createdAtIso).toLocaleString('fa-IR')}</div>
+                </div>
+                <div className="shrink-0 text-end">
+                  <div className={batch.status === 'committed' ? 'text-[var(--status-success)]' : 'text-[var(--status-warning)]'}>
+                    {batch.status === 'committed' ? 'ثبت‌شده' : 'در انتظار ثبت'}
+                  </div>
+                  <div className="text-[var(--text-secondary)]">{toPersianDigits(batch.importedRows)} ثبت قطعی</div>
+                </div>
+              </button>
+            ))}
+            {errorMsg && <div className="text-[var(--status-danger)]">{errorMsg}</div>}
+          </div>
+          <div className="px-5 py-3 border-t border-[var(--border-hairline)] flex justify-between items-center">
+            <button type="button" onClick={() => setHistoryOpen(false)} className="min-h-[38px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs">بازگشت</button>
+            <button type="button" disabled={historyBusy} onClick={handleLoadHistory} className="min-h-[38px] px-4 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-xs disabled:opacity-50">
+              {historyBusy ? 'در حال بارگذاری...' : 'به‌روزرسانی'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (stagedBatch) {
+    const statusLabel = (status: ImportStagePreviewRow['status']) => {
+      if (status === 'ready') return 'آماده';
+      if (status === 'duplicate') return 'تکراری';
+      if (status === 'invalid') return 'نامعتبر';
+      if (status === 'imported_review_required') return 'ثبت‌شده، نیازمند بررسی';
+      return 'ثبت‌شده';
+    };
+    return (
+      <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
+        <div className="soft-card w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
+          <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-bold">بازبینی نهایی سمت سرور</h2>
+              <p className="text-xs text-[var(--text-secondary)] mt-1">
+                {stagedBatch.batchId} · {sourceName}
+              </p>
+            </div>
+            <button type="button" onClick={onClose} aria-label="بستن" className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="p-5 overflow-y-auto space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {[
+                { label: 'کل ردیف‌ها', value: stagedBatch.totalRows },
+                { label: 'آماده ثبت', value: stagedBatch.readyRows },
+                { label: 'تکراری', value: stagedBatch.duplicateRows },
+                { label: 'نامعتبر', value: stagedBatch.invalidRows },
+              ].map((item) => (
+                <div key={item.label} className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3">
+                  <div className="text-[var(--text-secondary)]">{item.label}</div>
+                  <div className="text-xl font-bold tabular-nums mt-1">{toPersianDigits(item.value)}</div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[var(--text-secondary)] leading-relaxed">
+              فقط ردیف‌های آماده ثبت می‌شوند. تکراری‌ها و موارد نامعتبر وارد اطلاعات اصلی نمی‌شوند. موجودی اولیه کالاها مستقیماً ثبت نمی‌شود و برای افتتاحیه انبار به بررسی جداگانه نیاز دارد.
+            </p>
+            <div className="rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
+              {stagedBatch.previewRows.slice(0, 60).map((row) => (
+                <div key={row.rowIndex} className="p-3 space-y-1.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="font-semibold min-w-0 truncate">{toPersianDigits(row.rowIndex)} · {row.name || 'بدون نام'}</span>
+                    <span className={row.status === 'ready' ? 'text-[var(--status-success)]' : row.status === 'duplicate' ? 'text-[var(--brand-gold)]' : 'text-[var(--status-danger)]'}>
+                      {statusLabel(row.status)}
+                    </span>
+                  </div>
+                  {row.warnings.length > 0 && <div className="text-[var(--status-warning)]">{row.warnings.join(' · ')}</div>}
+                  {row.errors.length > 0 && <div className="text-[var(--status-danger)]">{row.errors.join(' · ')}</div>}
+                </div>
+              ))}
+              {stagedBatch.previewRows.length > 60 && (
+                <div className="p-3 text-[var(--text-secondary)]">۶۰ ردیف اول نمایش داده شده‌اند. همه ردیف‌ها و منشأ آن‌ها در بسته ورود ذخیره شده است.</div>
+              )}
+            </div>
+            {errorMsg && <div className="text-[var(--status-danger)] font-medium">{errorMsg}</div>}
+          </div>
+          <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-3">
+            <button type="button" disabled={busy} onClick={() => { setStagedBatch(null); setErrorMsg(null); }} className="min-h-[40px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-medium cursor-pointer disabled:opacity-40">
+              بازگشت و اصلاح فایل
+            </button>
+            {stagedBatch.status === 'committed' ? (
+              <div className="text-[var(--status-success)] text-xs font-semibold">این بسته قبلاً ثبت قطعی شده است.</div>
+            ) : (
+              <button type="button" disabled={busy || stagedBatch.readyRows === 0} onClick={handleCommitImport} className="min-h-[40px] px-5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer">
+                {busy ? 'در حال ثبت قطعی...' : `ثبت قطعی ${toPersianDigits(stagedBatch.readyRows)} ردیف آماده`}
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -288,10 +544,14 @@ export function ImportWizardModal({
             <div>
               <h2 className="text-base font-bold">{t('ویزارد هوشمند ورود اکسل / CSV', 'Smart CSV Import Wizard')}</h2>
               <p className="text-xs text-[var(--text-secondary)]">
-                {t('تشخیص خودکار ستون‌ها، تبدیل اعداد فارسی و پیشگیری از رکورد تکراری', 'Auto column mapping, Persian digit normalization & duplicate check')}
+                {t('تشخیص خودکار ستون‌ها، تبدیل اعداد فارسی و اعتبارسنجی سمت سرور', 'Auto column mapping, Persian digit normalization & server validation')}
               </p>
             </div>
           </div>
+          <div className="flex items-center gap-1.5">
+          <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
+            تاریخچه ورود
+          </button>
           <button
             type="button"
             onClick={onClose}
@@ -300,6 +560,7 @@ export function ImportWizardModal({
           >
             <X className="w-4 h-4" />
           </button>
+          </div>
         </div>
 
         <div className="p-5 overflow-y-auto space-y-4 text-xs">
@@ -376,16 +637,9 @@ export function ImportWizardModal({
               />
               <span>{t('ردیف اول سرستون است', 'First row is header')}</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipDuplicates}
-                onChange={(e) => setSkipDuplicates(e.target.checked)}
-              />
-              <span>
-                {t('رد کردن ردیف‌های تکراری', 'Skip duplicates')} ({toPersianDigits(duplicateCount)})
-              </span>
-            </label>
+            <span className="text-[var(--text-secondary)]">
+              {toPersianDigits(duplicateCount)} مورد مشابه در پیش‌نمایش محلی؛ بررسی نهایی تکراری‌ها در سرور انجام می‌شود.
+            </span>
           </div>
 
           {/* Step 2: Column Mapping */}
@@ -486,6 +740,21 @@ export function ImportWizardModal({
                     </select>
                   </label>
                   <label className="space-y-1">
+                    <span className="text-[11px] text-[var(--text-secondary)]">بهای خرید/تمام‌شده (تومان)</span>
+                    <select
+                      value={productMapping.costCol}
+                      onChange={(e) =>
+                        setProductColsOverride((prev) => ({ ...prev, costCol: Number(e.target.value) }))
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)]"
+                    >
+                      <option value={-1}>در فایل نیست</option>
+                      {parsedGrid.headers.map((h, i) => (
+                        <option key={i} value={i}>{h}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="space-y-1">
                     <span className="text-[11px] text-[var(--text-secondary)]">واحد</span>
                     <select
                       value={productMapping.unitCol}
@@ -530,7 +799,7 @@ export function ImportWizardModal({
                         </span>
                       ) : (
                         <span className="text-[var(--text-secondary)]">
-                          {' '}· {toPersianDigits(row.unitPriceToman)} تومان · {toPersianDigits(row.stockQty)} {row.unit}
+                          {' '}· فروش {toPersianDigits(row.unitPriceToman)} تومان · بهای {row.costPriceToman === null ? 'نامشخص' : `${toPersianDigits(row.costPriceToman)} تومان`} · {toPersianDigits(row.stockQty)} {row.unit}
                         </span>
                       )}
                     </div>
@@ -539,7 +808,7 @@ export function ImportWizardModal({
                         <span className="text-[var(--status-danger)]">نامعتبر</span>
                       ) : row.isDuplicate ? (
                         <span className="text-[var(--brand-gold)]">
-                          {skipDuplicates ? 'تکراری (رد می‌شود)' : 'تکراری'}
+                          تکراری؛ بررسی نهایی در سرور
                         </span>
                       ) : (
                         <span className="text-[var(--status-success)] inline-flex items-center gap-1">
@@ -559,7 +828,7 @@ export function ImportWizardModal({
 
         <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-            {toPersianDigits(rowsToSubmit.length)} ردیف برای ورود آماده است
+            {toPersianDigits(rowsToSubmit.length)} ردیف منبع برای اعتبارسنجی سرور آماده است
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -575,7 +844,7 @@ export function ImportWizardModal({
               onClick={handleConfirmImport}
               className="min-h-[38px] px-5 rounded-full bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-40 cursor-pointer"
             >
-              {busy ? t('در حال ورود...', 'Importing...') : t('تأیید و ورود ردیف‌ها', 'Confirm Import')}
+              {busy ? 'در حال آماده‌سازی...' : 'اعتبارسنجی نهایی و پیش‌نمایش سرور'}
             </button>
           </div>
         </div>

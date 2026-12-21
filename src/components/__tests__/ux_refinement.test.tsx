@@ -145,7 +145,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
   it('removes narrow max-w-5xl clamp from OsShellLayout and moves AI controls into bottom AI Dock', () => {
     const shellSource = readFileSync(join(process.cwd(), 'src/components/OsShellLayout.tsx'), 'utf8');
     expect(shellSource).not.toContain('max-w-5xl');
-    expect(shellSource).toContain('max-w-[1760px]');
+    expect(shellSource).toContain('max-w-[1920px]');
 
     render(
       <OsShellLayout

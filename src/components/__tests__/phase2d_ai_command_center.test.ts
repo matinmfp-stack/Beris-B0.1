@@ -13,7 +13,10 @@ import {
   parseCommandDeterministic,
   resolvePersianDateExpression,
 } from '../../../server/ai/commandCenter/intentParser.ts';
-import { ToolRegistry } from '../../../server/ai/commandCenter/toolRegistry.ts';
+import {
+  assertToolRegistryIntegrity,
+  ToolRegistry,
+} from '../../../server/ai/commandCenter/toolRegistry.ts';
 import { db, initDatabase } from '../../../server/db.ts';
 import { executeIdempotentMutation } from '../../../server/services/transaction.ts';
 import { listWorkTasks } from '../../../server/services/workCenterService.ts';
@@ -104,6 +107,51 @@ describe('Phase 2D — Prompt Injection & Prohibited Action Defense', () => {
     for (const atk of attacks) {
       expect(detectCommandInjection(atk).blocked).toBe(true);
     }
+  });
+
+  it('fails closed when a future tool registration weakens risk, approval, idempotency or audit contracts', () => {
+    const { owner } = getFixtureActors();
+    const registry = new ToolRegistry(db);
+    const definitions = registry.listAll();
+
+    expect(definitions.length).toBeGreaterThan(0);
+    expect(() => assertToolRegistryIntegrity(definitions)).not.toThrow();
+
+    const levelThree = definitions.find((tool) => tool.riskLevel === 3);
+    expect(levelThree).toBeTruthy();
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, approvalPolicy: 'auto' },
+      ])
+    ).toThrow(/تأیید صریح|explicit user confirmation/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, idempotencyPolicy: 'not_required' },
+      ])
+    ).toThrow(/idempotency/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, auditRequirements: [] },
+      ])
+    ).toThrow(/audit logging/);
+
+    const readTool = definitions.find((tool) => tool.operation === 'read');
+    expect(readTool).toBeTruthy();
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...readTool!, riskLevel: 1 as const },
+      ])
+    ).toThrow(/Read-only/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        ...definitions,
+        definitions[0],
+      ])
+    ).toThrow(/Duplicate or empty/);
   });
 
   it('rejects unknown tools and Level 4 actions in ToolRegistry', () => {
@@ -220,8 +268,27 @@ describe('Phase 2D — Vertical Slice Execution, Verification, Cancel & Idempote
     });
     expect(second.statusCode).toBe(200);
 
-    // Verify canonical Work Center reflects the task
+    // A different idempotency key must not re-run a mission already marked completed.
+    expect(() =>
+      executeIdempotentMutation(db, {
+        businessId: owner.businessId,
+        idempotencyKey: `test_cmd_exec_new_key_${Date.now()}`,
+        method: 'POST',
+        path: `/api/ai/command/missions/${plan.missionId}/execute`,
+        execute: () => ({
+          statusCode: 200,
+          body: executeAiCommandMission(db, owner, {
+            missionId: plan.missionId!,
+            confirmed: true,
+            editedFields: { priority: 'urgent' },
+          }),
+        }),
+      })
+    ).toThrow(/قبلاً اجرا شده است/);
+
+    // Verify canonical Work Center reflects one completed task, not a second execution.
     const tasks = listWorkTasks(db, owner);
+    expect(tasks.filter((t) => t.id === body.createdEntity?.id)).toHaveLength(1);
     expect(tasks.some((t) => t.id === body.createdEntity?.id && t.priority === 'high')).toBe(true);
   });
 

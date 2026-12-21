@@ -67,6 +67,20 @@ import { PersonalizeSheet } from './PersonalizeSheet.tsx';
 export type OsPillarId = ShellPillarId;
 export type CommandIntent = 'idle' | 'search' | 'transaction' | 'policy';
 
+const ROLE_SELECTOR_GROUPS: Array<{
+  id: string;
+  labelFa: string;
+  labelEn: string;
+  roles: RoleId[];
+}> = [
+  { id: 'leadership', labelFa: 'مدیریت', labelEn: 'Management', roles: ['admin'] },
+  { id: 'finance', labelFa: 'مالی و حسابداری', labelEn: 'Finance', roles: ['accountant'] },
+  { id: 'commercial', labelFa: 'فروش و مشتریان', labelEn: 'Sales & Customers', roles: ['sales'] },
+  { id: 'operations', labelFa: 'عملیات و زنجیره تأمین', labelEn: 'Operations & Supply', roles: ['buyer', 'warehouse'] },
+  { id: 'people', labelFa: 'منابع انسانی', labelEn: 'People', roles: ['hr'] },
+  { id: 'other', labelFa: 'سایر دسترسی‌ها', labelEn: 'Other Access', roles: ['medical_plugin', 'restricted'] },
+];
+
 /**
  * Deterministic lightweight classifier so the Command Pill visually separates
  * table/data search from transactional AI drafts and access policy rules.
@@ -341,18 +355,32 @@ export function OsShellLayout({
       ctx.uiPrefs.hiddenNavGroups.filter((id) => id !== 'home' && id !== 'system_admin')
     );
     const orderMap = new Map(ctx.uiPrefs.navGroupOrder.map((id, idx) => [id, idx]));
-    return permitted
+    const personalized = permitted
       .filter((g) => !hidden.has(g.id))
       .sort((a, b) => {
         const ai = orderMap.has(a.id) ? orderMap.get(a.id)! : 100 + a.order;
         const bi = orderMap.has(b.id) ? orderMap.get(b.id)! : 100 + b.order;
         return ai - bi;
       });
+
+    // Simple mode is a focused workspace lens, not a permission change:
+    // keep only Home, Work Center, the active section, and this role's default workspace.
+    if (activeUiMode !== 'simple') return personalized;
+    const simpleGroupIds = new Set<string>([
+      'home',
+      'work_center',
+      activePillar,
+      ctx.activeWorkspaceDef?.defaultPillar ?? '',
+    ]);
+    return personalized.filter((group) => simpleGroupIds.has(group.id));
   }, [
     activeRoleId,
+    activePillar,
+    activeUiMode,
     ctx.enabledModules,
     ctx.permissions,
     ctx.activeWorkspaceDef?.allowedPillars,
+    ctx.activeWorkspaceDef?.defaultPillar,
     hasProvider,
     ctx.uiPrefs.hiddenNavGroups,
     ctx.uiPrefs.navGroupOrder,
@@ -672,12 +700,16 @@ export function OsShellLayout({
                   aria-label={tr('تغییر میز کار نقش', 'Switch active role workspace')}
                   value={activeRoleId}
                   onChange={(e) => onSwitchRole(e.target.value as RoleId)}
-                  className="w-full min-h-[36px] px-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-medium cursor-pointer"
+                  className="w-full min-h-[38px] px-2.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] font-medium cursor-pointer focus:outline-none focus:ring-2 focus:ring-[var(--brand-primary)]/20"
                 >
-                  {(Object.keys(ROLE_WORKSPACES) as RoleId[]).map((rid) => (
-                    <option key={rid} value={rid}>
-                      {ROLE_WORKSPACES[rid].titleFa}
-                    </option>
+                  {ROLE_SELECTOR_GROUPS.map((group) => (
+                    <optgroup key={group.id} label={isEn ? group.labelEn : group.labelFa}>
+                      {group.roles.map((rid) => (
+                        <option key={rid} value={rid}>
+                          {ROLE_WORKSPACES[rid].titleFa}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </label>
@@ -737,10 +769,10 @@ export function OsShellLayout({
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Global Top Bar — Collision-Free Fluid Flex -> Centered 3-Zone Grid on XL+ */}
         <header className="no-print sticky top-0 z-40 px-3 sm:px-5 lg:px-7 xl:px-8 pt-2.5 pb-2 header-frosted">
-          <div className="w-full max-w-[1760px] mx-auto space-y-1.5">
-            <div className="flex items-center gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_minmax(340px,540px)_minmax(0,1fr)] xl:items-center xl:gap-3 min-w-0">
+          <div className="w-full max-w-[1920px] mx-auto space-y-1.5">
+            <div className="flex items-center gap-2 2xl:grid 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,600px)_minmax(0,1fr)] 2xl:items-center 2xl:gap-3 min-w-0">
               {/* RIGHT (RTL start): Suggested Quick Actions Cluster */}
-              <div className="flex items-center gap-1.5 shrink-0 xl:justify-self-start">
+              <div className="flex items-center gap-1.5 shrink-0 2xl:justify-self-start">
                 {/* Mobile Navigation Drawer Trigger */}
                 <button
                   type="button"
@@ -837,7 +869,7 @@ export function OsShellLayout({
               </div>
 
               {/* LEFT (RTL end): Upgraded Status & Utility Controls Cluster */}
-              <div className="flex items-center gap-1.5 shrink-0 xl:justify-self-end">
+              <div className="flex items-center gap-1.5 shrink-0 2xl:justify-self-end">
                 {/* Desktop Upgraded Utility Glass Pill */}
                 <div className="hidden md:flex items-center gap-0.5 glass-pill rounded-full h-10 px-1.5">
                   {/* Live Shift & Connection Indicator */}
@@ -1057,7 +1089,7 @@ export function OsShellLayout({
         </header>
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1760px] w-full mx-auto min-w-0 pb-6 md:pb-8">
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1840px] w-full mx-auto min-w-0 pb-36 md:pb-32">
           {children}
         </main>
 
@@ -1083,6 +1115,7 @@ export function OsShellLayout({
           onOpenContextualAi={onOpenContextualAi}
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
+          sidebarCollapsed={railCollapsed}
         />
       </div>
 
@@ -1203,28 +1236,37 @@ export function OsShellLayout({
               <div className="text-xs font-semibold text-[var(--text-secondary)]">
                 {tr('میز کار نقش فعال', 'Active Role Workspace')}
               </div>
-              <div className="grid grid-cols-1 gap-1.5">
-                {(Object.keys(ROLE_WORKSPACES) as RoleId[]).map((rid) => {
-                  const selected = rid === activeRoleId;
-                  return (
-                    <button
-                      key={rid}
-                      type="button"
-                      onClick={() => {
-                        setMobileProfileOpen(false);
-                        onSwitchRole(rid);
-                      }}
-                      className={`min-h-[44px] px-3.5 rounded-2xl text-xs font-medium flex items-center justify-between border cursor-pointer ${
-                        selected
-                          ? 'bg-[var(--brand-primary-soft)] border-[var(--brand-primary)]/40 text-[var(--brand-primary)] font-semibold'
-                          : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <span>{ROLE_WORKSPACES[rid].titleFa}</span>
-                      {selected && <Check className="w-4 h-4 shrink-0" />}
-                    </button>
-                  );
-                })}
+              <div className="space-y-3">
+                {ROLE_SELECTOR_GROUPS.map((group) => (
+                  <section key={group.id} className="space-y-1.5">
+                    <h3 className="px-1 text-[10px] font-semibold text-[var(--text-secondary)]">
+                      {isEn ? group.labelEn : group.labelFa}
+                    </h3>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {group.roles.map((rid) => {
+                        const selected = rid === activeRoleId;
+                        return (
+                          <button
+                            key={rid}
+                            type="button"
+                            onClick={() => {
+                              setMobileProfileOpen(false);
+                              onSwitchRole(rid);
+                            }}
+                            className={`min-h-[44px] px-3.5 rounded-2xl text-xs font-medium flex items-center justify-between border cursor-pointer ${
+                              selected
+                                ? 'bg-[var(--brand-primary-soft)] border-[var(--brand-primary)]/40 text-[var(--brand-primary)] font-semibold'
+                                : 'bg-[var(--bg-canvas)] border-[var(--border-hairline)] text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <span>{ROLE_WORKSPACES[rid].titleFa}</span>
+                            {selected && <Check className="w-4 h-4 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
               </div>
             </div>
           )}

@@ -90,6 +90,29 @@ function resolveUserAndPolicy(
   return { effectiveRoleId, policy, userRole: userRow.role };
 }
 
+export function filterWorkPodsForActor<
+  T extends {
+    memberUserIds: string[];
+    items: Array<{ createdByUserId: string; assignedToUserId?: string | null }>;
+  },
+>(workPods: readonly T[], userId: string, isAdmin: boolean): T[] {
+  return workPods
+    .filter((pod) =>
+      isAdmin ||
+      pod.memberUserIds.includes(userId) ||
+      pod.items.some((item) => item.createdByUserId === userId || item.assignedToUserId === userId)
+    )
+    .map((pod) => {
+      if (isAdmin || pod.memberUserIds.includes(userId)) return pod;
+      return {
+        ...pod,
+        items: pod.items.filter(
+          (item) => item.createdByUserId === userId || item.assignedToUserId === userId
+        ),
+      };
+    });
+}
+
 export interface ScopedSnapshotOptions {
   includeWorkTasks?: boolean;
 }
@@ -394,19 +417,7 @@ export function getUserScopedWorkspaceSnapshot(
           : [];
 
   // 15. WorkPods & Handoffs
-  const workPods = (full.workPods ?? [])
-    .filter((pod) => isAdmin || isAccountant || pod.memberUserIds.includes(actor.userId))
-    .map((pod) => ({
-      ...pod,
-      items: isAdmin || isAccountant
-        ? pod.items
-        : pod.items.filter(
-            (item) =>
-              pod.memberUserIds.includes(actor.userId) ||
-              item.createdByUserId === actor.userId ||
-              item.assignedToUserId === actor.userId
-          ),
-    }));
+  const workPods = filterWorkPodsForActor(full.workPods ?? [], actor.userId, isAdmin);
 
   // 16. Canonical Work Tasks shared with Work Center
   const workTasks =

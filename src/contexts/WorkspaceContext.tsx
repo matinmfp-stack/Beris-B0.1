@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
@@ -25,6 +25,7 @@ export interface WorkspaceUiPreferences {
   accentTheme: AccentThemeId;
   hiddenNavGroups: string[];
   navGroupOrder: string[];
+  preferredWorkspaceId?: string;
 }
 
 const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
@@ -38,7 +39,11 @@ const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
 
 const DEFAULT_PERSONAL_SHORTCUTS = ['sale', 'scan', 'party', 'settlement'];
 
-function storageKey(businessId: string, userId: string): string {
+function storageKey(businessId: string, userId: string, roleId: string): string {
+  return `beris.shell.prefs.${businessId}.${userId}.${roleId}`;
+}
+
+function legacyStorageKey(businessId: string, userId: string): string {
   return `beris.shell.prefs.${businessId}.${userId}`;
 }
 
@@ -79,12 +84,20 @@ function makeDefaultPrefs(): WorkspaceUiPreferences {
   };
 }
 
-function loadPreferences(businessId: string, userId: string): WorkspaceUiPreferences {
+function loadPreferences(
+  businessId: string,
+  userId: string,
+  roleId: string,
+  allowLegacyMigration = false
+): WorkspaceUiPreferences {
   if (typeof window === 'undefined') {
     return makeDefaultPrefs();
   }
   try {
-    const raw = window.localStorage.getItem(storageKey(businessId, userId));
+    // Migrate the previous tenant+user preference record into a role-specific scope.
+    const raw =
+      window.localStorage.getItem(storageKey(businessId, userId, roleId)) ??
+      (allowLegacyMigration ? window.localStorage.getItem(legacyStorageKey(businessId, userId)) : null);
     if (!raw) {
       return makeDefaultPrefs();
     }
@@ -118,16 +131,25 @@ function loadPreferences(businessId: string, userId: string): WorkspaceUiPrefere
         Array.isArray(parsed.navGroupOrder) && parsed.navGroupOrder.length > 0
           ? parsed.navGroupOrder.map(String)
           : DEFAULT_NAV_GROUP_ORDER,
+      preferredWorkspaceId:
+        typeof parsed.preferredWorkspaceId === 'string' && parsed.preferredWorkspaceId.trim()
+          ? parsed.preferredWorkspaceId.trim()
+          : undefined,
     };
   } catch {
     return makeDefaultPrefs();
   }
 }
 
-function savePreferences(businessId: string, userId: string, prefs: WorkspaceUiPreferences): void {
+function savePreferences(
+  businessId: string,
+  userId: string,
+  roleId: string,
+  prefs: WorkspaceUiPreferences
+): void {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(storageKey(businessId, userId), JSON.stringify(prefs));
+    window.localStorage.setItem(storageKey(businessId, userId, roleId), JSON.stringify(prefs));
   } catch {
     // Ignore storage quota errors in restricted/private browsers
   }
@@ -226,6 +248,14 @@ interface WorkspaceProviderProps {
  * UI preferences (sidebar collapse & group expansion) persist safely per tenant+user.
  * Permissions are never elevated by client-side role toggles.
  */
+function canMigrateLegacyPreferences(activeRoleId: RoleId, baseRole: UserAccount['role']): boolean {
+  return (
+    (activeRoleId === 'admin' && baseRole === 'owner') ||
+    (activeRoleId === 'sales' && baseRole === 'salesperson') ||
+    activeRoleId === baseRole
+  );
+}
+
 export function WorkspaceProvider({
   activeUser,
   activeRoleId,
@@ -236,20 +266,29 @@ export function WorkspaceProvider({
   authContext,
   children,
 }: WorkspaceProviderProps) {
+  const allowLegacyPreferenceMigration = canMigrateLegacyPreferences(activeRoleId, activeUser.role);
   const [activeWarehouseId, setActiveWarehouseId] = useState<string>('all');
   const [uiPrefs, setUiPrefs] = useState<WorkspaceUiPreferences>(() =>
-    loadPreferences(activeOrganization.id, activeUser.id)
+    loadPreferences(activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration)
   );
+
+  // The provider can stay mounted while the user changes role or organization.
+  // Reload each scope so one role never inherits another role's interface state.
+  useEffect(() => {
+    setUiPrefs(
+      loadPreferences(activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration)
+    );
+  }, [activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration]);
 
   const updatePrefs = useCallback(
     (updater: (prev: WorkspaceUiPreferences) => WorkspaceUiPreferences) => {
       setUiPrefs((prev) => {
         const next = updater(prev);
-        savePreferences(activeOrganization.id, activeUser.id, next);
+        savePreferences(activeOrganization.id, activeUser.id, activeRoleId, next);
         return next;
       });
     },
-    [activeOrganization.id, activeUser.id]
+    [activeOrganization.id, activeUser.id, activeRoleId]
   );
 
   const setSidebarCollapsed = useCallback(
@@ -354,14 +393,13 @@ export function WorkspaceProvider({
     [authContext, activeRoleId]
   );
 
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<WorkspaceId | null>(null);
-
   const activeWorkspaceId = useMemo<WorkspaceId | null>(() => {
-    if (selectedWorkspaceId && authorizedWorkspaces.some((w) => w.id === selectedWorkspaceId)) {
-      return selectedWorkspaceId;
+    const preferred = uiPrefs.preferredWorkspaceId as WorkspaceId | undefined;
+    if (preferred && authorizedWorkspaces.some((w) => w.id === preferred)) {
+      return preferred;
     }
     return pickDefaultWorkspaceId(authorizedWorkspaces, activeRoleId);
-  }, [selectedWorkspaceId, authorizedWorkspaces, activeRoleId]);
+  }, [uiPrefs.preferredWorkspaceId, authorizedWorkspaces, activeRoleId]);
 
   const activeWorkspaceDef = useMemo<WorkspaceDefinition | null>(
     () => authorizedWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null,
@@ -374,10 +412,10 @@ export function WorkspaceProvider({
       if (!authorizedWorkspaces.some((w) => w.id === workspaceId)) {
         return false;
       }
-      setSelectedWorkspaceId(workspaceId);
+      updatePrefs((prev) => ({ ...prev, preferredWorkspaceId: workspaceId }));
       return true;
     },
-    [authorizedWorkspaces]
+    [authorizedWorkspaces, updatePrefs]
   );
 
   const value = useMemo<WorkspaceContextValue>(

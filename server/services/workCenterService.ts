@@ -1575,14 +1575,12 @@ export function canViewAiMission(
     return false;
   }
 
-  if (
-    allowedWarehouseIds &&
-    allowedWarehouseIds.length > 0 &&
-    !isPrivilegedRole(roleId) &&
-    policy &&
-    policy.allowedWarehouseIds.length > 0
-  ) {
-    const intersects = allowedWarehouseIds.some((wid) => policy.allowedWarehouseIds.includes(wid));
+  // An explicit warehouse scope is a hard boundary. Missing or empty actor scope
+  // grants zero access; it must never silently turn into unrestricted visibility.
+  if (allowedWarehouseIds !== undefined && !isPrivilegedRole(roleId)) {
+    const actorWarehouseIds = policy?.allowedWarehouseIds ?? [];
+    if (allowedWarehouseIds.length === 0 || actorWarehouseIds.length === 0) return false;
+    const intersects = allowedWarehouseIds.some((wid) => actorWarehouseIds.includes(wid));
     if (!intersects) return false;
   }
 

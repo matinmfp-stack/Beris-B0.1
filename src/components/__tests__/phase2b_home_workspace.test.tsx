@@ -429,7 +429,7 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(onToggleUiMode).toHaveBeenCalledWith('simple');
 
     fireEvent.click(screen.getByRole('button', { name: 'فشرده' }));
-    const saved = JSON.parse(window.localStorage.getItem('beris.shell.prefs.biz_2b.u_owner') ?? '{}');
+    const saved = JSON.parse(window.localStorage.getItem('beris.shell.prefs.biz_2b.u_owner.admin') ?? '{}');
     expect(saved.uiModeOverride).toBe('simple');
     expect(saved.workspaceDensity).toBe('compact');
   });

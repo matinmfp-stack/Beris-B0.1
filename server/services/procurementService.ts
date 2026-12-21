@@ -49,10 +49,17 @@ function getEffectiveRole(db: DatabaseSync, actor: LifecycleActor): string {
 
 function assertProcurementRead(db: DatabaseSync, actor: LifecycleActor): string {
   const roleId = getEffectiveRole(db, actor);
-  if (roleId === 'hr') {
-    throw new HttpServiceError(403, 'نقش منابع انسانی دسترسی به تدارکات ندارد.');
+  if (!['admin', 'accountant', 'buyer', 'warehouse'].includes(roleId)) {
+    throw new HttpServiceError(403, 'نقش فعلی مجوز مشاهده اطلاعات تدارکات را ندارد.');
   }
   return roleId;
+}
+
+function assertCanCreateRequisition(db: DatabaseSync, actor: LifecycleActor): void {
+  const roleId = getEffectiveRole(db, actor);
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'buyer') {
+    throw new HttpServiceError(403, 'مجوز ثبت درخواست خرید را ندارید.');
+  }
 }
 
 function assertCanApproveProcurement(db: DatabaseSync, actor: LifecycleActor): string {
@@ -188,7 +195,7 @@ export function createPurchaseRequisitionTx(
     notes?: string;
   }
 ) {
-  assertProcurementRead(db, actor);
+  assertCanCreateRequisition(db, actor);
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای درخواست خرید الزامی است.');
   }
@@ -334,7 +341,7 @@ export function createPurchaseOrderTx(
   }
 ) {
   const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'buyer') {
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'buyer') {
     throw new HttpServiceError(403, 'مجوز صدور سفارش خرید (PO) ندارید.');
   }
 

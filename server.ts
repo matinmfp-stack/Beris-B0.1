@@ -94,6 +94,12 @@ import {
 } from './server/services/invoiceLifecycleService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
+import {
+  commitOnboardingImportTx,
+  getOnboardingImportBatchTx,
+  listOnboardingImportBatches,
+  stageOnboardingImportTx,
+} from './server/services/dataImportService.ts';
 
 initDatabase();
 
@@ -538,77 +544,105 @@ app.post(
   }
 );
 
-// Bulk import parties or products from Excel/CSV onboarding
+// Import recovery: list and inspect staged or completed batches in the caller's tenant.
+app.get(
+  '/api/onboarding/import/batches',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    const requestedLimit = Number(req.query.limit ?? 30);
+    res.json({ batches: listOnboardingImportBatches(db, actor, requestedLimit) });
+  }
+);
+
+app.get(
+  '/api/onboarding/import/batches/:batchId',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    try {
+      res.json(getOnboardingImportBatchTx(db, actor, String(req.params.batchId)));
+    } catch (err) {
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'خطا در بازیابی بسته ورود داده.' });
+    }
+  }
+);
+
+// Durable, auditable onboarding import: stage first, then commit after explicit user confirmation.
+app.post(
+  '/api/onboarding/import/prepare',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+    const result = executeIdempotentMutation(db, {
+      businessId: s.businessId,
+      idempotencyKey: idemKey,
+      method: req.method,
+      path: req.path,
+      execute: () => ({
+        statusCode: 201,
+        body: stageOnboardingImportTx(db, {
+          userId: s.userId,
+          businessId: s.businessId,
+          name: s.name,
+          role: s.role,
+        }, req.body ?? {}),
+      }),
+    });
+    res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+  }
+);
+
+app.post(
+  '/api/onboarding/import/:batchId/commit',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+    const result = executeIdempotentMutation(db, {
+      businessId: s.businessId,
+      idempotencyKey: idemKey,
+      method: req.method,
+      path: req.path,
+      execute: () => ({
+        statusCode: 200,
+        body: commitOnboardingImportTx(db, {
+          userId: s.userId,
+          businessId: s.businessId,
+          name: s.name,
+          role: s.role,
+        }, String(req.params.batchId)),
+      }),
+    });
+    res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+  }
+);
+
+// Backward-compatible adapter for older onboarding clients. New clients use prepare + commit separately.
 app.post(
   '/api/onboarding/import',
   requireAuth,
   requireRole(['owner', 'accountant']),
   (req: AuthenticatedRequest, res) => {
     const s = req.session!;
-    const { kind, rows } = req.body ?? {};
-    if (!Array.isArray(rows) || rows.length === 0) {
-      res.status(400).json({ error: 'هیچ ردیفی برای ورود اطلاعات ارسال نشده است.' });
-      return;
-    }
-    const now = todayIsoDate();
-    let importedCount = 0;
-
-    if (kind === 'parties') {
-      const stmt = db.prepare(
-        `INSERT INTO parties (id, business_id, name, type, phone, national_or_economic_id, credit_limit_rial, notes, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const r of rows.slice(0, 200)) {
-        if (!r.name) continue;
-        stmt.run(
-          `pty_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          s.businessId,
-          String(r.name).trim(),
-          r.type === 'supplier' ? 'supplier' : 'customer',
-          String(r.phone || '').trim(),
-          String(r.nationalOrEconomicId || '').trim(),
-          0,
-          'ورود از فایل اکسل',
-          now
-        );
-        importedCount++;
-      }
-    } else if (kind === 'products') {
-      const stmt = db.prepare(
-        `INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      );
-      for (const r of rows.slice(0, 200)) {
-        if (!r.name) continue;
-        const unitPriceRial = Number.isSafeInteger(Number(r.unitPriceRial)) ? Number(r.unitPriceRial) : 0;
-        const stockQty = Number.isSafeInteger(Number(r.stockQty)) ? Number(r.stockQty) : 0;
-        stmt.run(
-          `prd_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-          s.businessId,
-          String(r.sku || `SKU-${importedCount + 1}`),
-          String(r.name).trim(),
-          String(r.unit || 'عدد'),
-          Math.max(0, unitPriceRial),
-          Math.max(0, Math.round(unitPriceRial * 0.85)),
-          Math.max(0, stockQty),
-          5
-        );
-        importedCount++;
-      }
-    }
-
-    appendAuditLog({
-      businessId: s.businessId,
-      userId: s.userId,
-      userName: s.name,
-      userRole: s.role,
-      action: 'ورود گروهی از اکسل',
-      targetType: String(kind),
-      targetId: s.businessId,
-      summary: `${importedCount} ردیف از فایل وارد شد`,
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    const result = runInTransaction(db, () => {
+      const staged = stageOnboardingImportTx(db, actor, req.body ?? {});
+      const committed = commitOnboardingImportTx(db, actor, staged.batchId);
+      return { ...staged, ...committed };
     });
-
-    res.json({ importedCount });
+    res.status(201).json(result);
   }
 );
 

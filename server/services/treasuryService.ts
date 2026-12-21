@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { todayIsoDate } from '../../src/engine/jalali.ts';
+import { jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../src/engine/jalali.ts';
+import { toAsciiDigits } from '../../src/engine/persian.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
@@ -125,6 +126,27 @@ export function createBankAccountTx(
   });
 }
 
+function parseStatementIsoDate(value: unknown): string {
+  const raw = toAsciiDigits(String(value ?? '')).trim();
+  const match = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (!match) throw new HttpServiceError(400, 'تاریخ تراکنش باید شمسی YYYY/MM/DD یا میلادی YYYY-MM-DD باشد.');
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1700) {
+    if (month < 1 || month > 12 || day < 1 || day > jalaliMonthLength(year, month)) {
+      throw new HttpServiceError(400, 'تاریخ شمسی تراکنش معتبر نیست.');
+    }
+    return jalaliToIsoDate(year, month, day);
+  }
+  const iso = `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+  const date = new Date(`${iso}T00:00:00.000Z`);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
+    throw new HttpServiceError(400, 'تاریخ میلادی تراکنش معتبر نیست.');
+  }
+  return iso;
+}
+
 export function importBankStatementsTx(
   db: DatabaseSync,
   actor: LifecycleActor,
@@ -144,14 +166,49 @@ export function importBankStatementsTx(
   if (!Array.isArray(params.rows) || params.rows.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک ردیف صورت‌حساب بانکی برای ورود الزامی است.');
   }
+  if (params.rows.length > 5_000) {
+    throw new HttpServiceError(413, 'حداکثر ۵۰۰۰ ردیف در هر ورود صورت‌حساب مجاز است.');
+  }
 
   return runInTransaction(db, () => {
     const acc = db
-      .prepare('SELECT id, label FROM bank_accounts WHERE id = ? AND business_id = ?')
-      .get(params.bankAccountId, actor.businessId) as { id: string; label: string } | undefined;
-    if (!acc) throw new HttpServiceError(404, 'حساب بانکی یافت نشد.');
+      .prepare('SELECT id, label, active FROM bank_accounts WHERE id = ? AND business_id = ?')
+      .get(params.bankAccountId, actor.businessId) as { id: string; label: string; active: number } | undefined;
+    if (!acc || !acc.active) throw new HttpServiceError(404, 'حساب بانکی فعال در این سازمان یافت نشد.');
 
-    const nowIso = new Date().toISOString();
+    const preparedRows = params.rows.map((row, index) => {
+      const txDateIso = parseStatementIsoDate(row.txDateIso);
+      if (row.direction !== 'in' && row.direction !== 'out') {
+        throw new HttpServiceError(400, `جهت تراکنش در ردیف ${index + 1} باید in یا out باشد.`);
+      }
+      const amountRial = Number(toAsciiDigits(String(row.amountRial ?? '')).replace(/[\s,٬]/g, ''));
+      if (!Number.isSafeInteger(amountRial) || amountRial <= 0) {
+        throw new HttpServiceError(400, `مبلغ ردیف ${index + 1} باید عدد صحیح مثبت و معتبر باشد.`);
+      }
+      return {
+        txDateIso,
+        direction: row.direction,
+        amountRial,
+        referenceNumber: String(row.referenceNumber ?? '').trim(),
+        counterpartyName: String(row.counterpartyName ?? '').trim(),
+        description: String(row.description ?? '').trim(),
+      };
+    });
+
+    const existing = db.prepare(
+      `SELECT id, tx_date_iso, direction, amount_rial, reference_number
+       FROM bank_statements WHERE business_id = ? AND bank_account_id = ?`
+    ).all(actor.businessId, acc.id) as Array<{
+      id: string; tx_date_iso: string; direction: 'in' | 'out'; amount_rial: number; reference_number: string;
+    }>;
+    const keyOf = (row: { txDateIso: string; direction: 'in' | 'out'; amountRial: number; referenceNumber: string }) =>
+      [row.txDateIso, row.direction, row.amountRial, row.referenceNumber.toLowerCase()].join('|');
+    const keys = new Set(existing.map((row) => keyOf({
+      txDateIso: row.tx_date_iso,
+      direction: row.direction,
+      amountRial: Number(row.amount_rial),
+      referenceNumber: row.reference_number ?? '',
+    })));
     const stmt = db.prepare(
       `INSERT INTO bank_statements (
         id, business_id, bank_account_id, tx_date_iso, direction, amount_rial,
@@ -160,23 +217,20 @@ export function importBankStatementsTx(
     );
 
     const insertedIds: string[] = [];
-    for (const r of params.rows.slice(0, 200)) {
-      const amountRial = Math.trunc(Number(r.amountRial));
-      if (!Number.isSafeInteger(amountRial) || amountRial <= 0) continue;
+    let duplicatesSkipped = 0;
+    const nowIso = new Date().toISOString();
+    for (const row of preparedRows) {
+      const key = keyOf(row);
+      if (keys.has(key)) {
+        duplicatesSkipped++;
+        continue;
+      }
       const id = genId('bst');
-      const txDateIso = r.txDateIso && /^\d{4}-\d{2}-\d{2}$/.test(r.txDateIso) ? r.txDateIso : todayIsoDate();
       stmt.run(
-        id,
-        actor.businessId,
-        acc.id,
-        txDateIso,
-        r.direction === 'out' ? 'out' : 'in',
-        amountRial,
-        String(r.referenceNumber ?? '').trim(),
-        String(r.counterpartyName ?? '').trim(),
-        String(r.description ?? '').trim(),
-        nowIso
+        id, actor.businessId, acc.id, row.txDateIso, row.direction, row.amountRial,
+        row.referenceNumber, row.counterpartyName, row.description, nowIso
       );
+      keys.add(key);
       insertedIds.push(id);
     }
 
@@ -188,10 +242,10 @@ export function importBankStatementsTx(
       action: 'ورود صورت‌حساب بانکی',
       targetType: 'bank_statement',
       targetId: acc.id,
-      summary: `ورود ${insertedIds.length} تراکنش به حساب «${acc.label}»`,
+      summary: `ورود ${insertedIds.length} تراکنش به حساب «${acc.label}»؛ ${duplicatesSkipped} تکراری رد شد`,
     });
 
-    return { ok: true, importedCount: insertedIds.length, ids: insertedIds };
+    return { ok: true, importedCount: insertedIds.length, duplicatesSkipped, ids: insertedIds };
   });
 }
 

@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildEffectivePermissionContext } from '../../engine/authorization.ts';
+import { buildEffectivePermissionContext, evaluateGranularPermission } from '../../engine/authorization.ts';
 import { evaluateSegregationOfDuties } from '../../engine/segregationOfDuties.ts';
 import {
   WORKSPACE_REGISTRY,
@@ -21,7 +21,9 @@ import {
   resolveEffectiveUserAuthorities,
   revokePermissionDelegationTx,
 } from '../../../server/services/organizationService.ts';
+import { filterWorkPodsForActor } from '../../../server/services/workspaceScopeService.ts';
 import {
+  canViewAiMission,
   canViewTask,
   listEnhancedHandoffs,
 } from '../../../server/services/workCenterService.ts';
@@ -30,7 +32,7 @@ import {
   getSalesLogisticsOverview,
 } from '../../../server/services/salesLogisticsService.ts';
 import { resolveBusinessContext } from '../../../server/ai/commandCenter/contextResolver.ts';
-import type { WorkTask } from '../../types/workCenter.ts';
+import type { AiMission, WorkTask } from '../../types/workCenter.ts';
 
 function makeTestDb() {
   const db = new DatabaseSync(':memory:');
@@ -61,6 +63,7 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
     );
     insUser.run('u_own', biz, 'مالک', 'o@b3.local', 'owner', now);
     insUser.run('u_acc', biz, 'حسابدار', 'a@b3.local', 'accountant', now);
+    insUser.run('u_admin', biz, 'مدیر سیستم', 'admin@b3.local', 'accountant', now);
     insUser.run('u_wh', biz, 'انباردار', 'w@b3.local', 'warehouse', now);
     insUser.run('u_sales', biz, 'فروشنده', 's@b3.local', 'salesperson', now);
     insUser.run('u_inact', biz, 'غیرفعال', 'i@b3.local', 'salesperson', now);
@@ -74,11 +77,14 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 0, NULL, 0, ?)`
     );
     insPol.run('u_acc', biz, 'حسابدار', 'accountant', 1, shift, 10_000_000, '[]', now);
+    insPol.run('u_admin', biz, 'مدیر سیستم', 'admin', 1, shift, 10_000_000, '[]', now);
     insPol.run('u_wh', biz, 'انباردار', 'warehouse', 1, shift, 1_000_000, '["wh_1"]', now);
     insPol.run('u_inact', biz, 'غیرفعال', 'sales', 0, shift, 0, '[]', now);
 
     const whActor = { userId: 'u_wh', businessId: biz, name: 'انباردار', role: 'warehouse' as const };
     const accActor = { userId: 'u_acc', businessId: biz, name: 'حسابدار', role: 'accountant' as const };
+    // Admin is an effective policy role, not a UserRole literal.
+    const adminActor = { userId: 'u_admin', businessId: biz, name: 'مدیر سیستم', role: 'accountant' as const };
     const ownerActor = { userId: 'u_own', businessId: biz, name: 'مالک', role: 'owner' as const };
 
     // 1. Warehouse user CANNOT delegate 'accountant' role they don't hold
@@ -90,11 +96,22 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
         reason: 'تلاش برای ارتقای سطح دسترسی',
         endsAtIso: futureDateIso(5),
       })
-    ).toThrow(/دارای این اختیار نیستید/);
+    ).toThrow(/فقط مالک یا مدیر سیستم/);
 
-    // 2. Accountant CANNOT delegate higher approval amount than own ceiling
+    // 2. A specialist cannot create delegations, even when the requested role is their own.
     expect(() =>
       createPermissionDelegationTx(db, accActor, {
+        toUserId: 'u_sales',
+        scopeRole: 'accountant',
+        maxAmountRial: 5_000_000,
+        reason: 'تفویض توسط حسابدار',
+        endsAtIso: futureDateIso(5),
+      })
+    ).toThrow(/فقط مالک یا مدیر سیستم/);
+
+    // 3. An administrator cannot exceed their own approval ceiling.
+    expect(() =>
+      createPermissionDelegationTx(db, adminActor, {
         toUserId: 'u_sales',
         scopeRole: 'accountant',
         maxAmountRial: 50_000_000,
@@ -103,7 +120,7 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
       })
     ).toThrow(/سقف تأیید مجاز/);
 
-    // 3. Cannot delegate to inactive user
+    // 4. Cannot delegate to inactive user
     expect(() =>
       createPermissionDelegationTx(db, ownerActor, {
         toUserId: 'u_inact',
@@ -114,19 +131,45 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
       })
     ).toThrow(/غیرفعال/);
 
-    // 4. Valid delegation works, duplicate conflict is rejected
-    const dlg = createPermissionDelegationTx(db, accActor, {
+    // A delegated admin grant is not allowed to become an onward-delegation capability.
+    const adminGrant = createPermissionDelegationTx(db, ownerActor, {
+      toUserId: 'u_sales',
+      scopeRole: 'admin',
+      maxAmountRial: 0,
+      reason: 'دسترسی موقت مدیریتی',
+      endsAtIso: futureDateIso(3),
+    });
+    expect(resolveEffectiveUserAuthorities(db, biz, 'u_sales').activeRoles).toContain('admin');
+    const delegatedAdminActor = {
+      userId: 'u_sales',
+      businessId: biz,
+      name: 'فروشنده',
+      role: 'salesperson' as const,
+    };
+    expect(() =>
+      createPermissionDelegationTx(db, delegatedAdminActor, {
+        toUserId: 'u_wh',
+        scopeRole: 'sales',
+        maxAmountRial: 0,
+        reason: 'تلاش برای تفویض زنجیره‌ای',
+        endsAtIso: futureDateIso(2),
+      })
+    ).toThrow(/فقط مالک یا مدیر سیستم/);
+    revokePermissionDelegationTx(db, ownerActor, adminGrant.id, 'پایان آزمون تفویض زنجیره‌ای');
+
+    // 5. A real administrator may delegate within their own approval ceiling.
+    const dlg = createPermissionDelegationTx(db, adminActor, {
       toUserId: 'u_sales',
       scopeRole: 'accountant',
       maxAmountRial: 5_000_000,
-      reason: 'مرخصی سه‌روزه حسابدار',
+      reason: 'پوشش موقت وظایف حسابداری',
       endsAtIso: futureDateIso(3),
     });
     expect(dlg.active).toBe(true);
     expect(resolveEffectiveUserAuthorities(db, biz, 'u_sales').activeRoles).toContain('accountant');
 
     expect(() =>
-      createPermissionDelegationTx(db, accActor, {
+      createPermissionDelegationTx(db, adminActor, {
         toUserId: 'u_sales',
         scopeRole: 'accountant',
         maxAmountRial: 5_000_000,
@@ -136,11 +179,11 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
     ).toThrow(/قبلاً ثبت شده/);
 
     // 5. Deactivating delegator immediately invalidates delegated authority
-    db.prepare('UPDATE user_policies SET active = 0 WHERE user_id = ?').run('u_acc');
+    db.prepare('UPDATE user_policies SET active = 0 WHERE user_id = ?').run('u_admin');
     expect(resolveEffectiveUserAuthorities(db, biz, 'u_sales').activeRoles).not.toContain('accountant');
 
     // Re-activate delegator, verify active again, then revoke cleanly
-    db.prepare('UPDATE user_policies SET active = 1 WHERE user_id = ?').run('u_acc');
+    db.prepare('UPDATE user_policies SET active = 1 WHERE user_id = ?').run('u_admin');
     expect(resolveEffectiveUserAuthorities(db, biz, 'u_sales').activeRoles).toContain('accountant');
 
     const rev = revokePermissionDelegationTx(db, ownerActor, dlg.id, 'پایان نیاز');
@@ -237,6 +280,101 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
       enabledModules: [],
     });
     expect(resolveAuthorizedWorkspaces(ownerCtx)).toHaveLength(22);
+  });
+
+  it('scopes Work Pods by membership or direct participation, not accountant status', () => {
+    const pod = {
+      id: 'pod_private',
+      nameFa: 'گروه خصوصی',
+      memberUserIds: ['u_wh'],
+      allowedKinds: [],
+      autoDraftForTargetRole: false,
+      pinnedNotes: [],
+      items: [
+        { id: 'handoff_1', createdByUserId: 'u_wh', assignedToUserId: 'u_sales' },
+        { id: 'handoff_2', createdByUserId: 'u_wh', assignedToUserId: null },
+      ],
+    };
+    expect(filterWorkPodsForActor([pod], 'u_acc', false)).toHaveLength(0);
+    const directlyInvolved = filterWorkPodsForActor([pod], 'u_sales', false);
+    expect(directlyInvolved).toHaveLength(1);
+    expect(directlyInvolved[0].items.map((item) => item.id)).toEqual(['handoff_1']);
+    expect(filterWorkPodsForActor([pod], 'u_wh', false)[0].items).toHaveLength(2);
+    expect(filterWorkPodsForActor([pod], 'u_acc', true)).toHaveLength(1);
+  });
+
+  it('grants the buyer explicit scoped permissions for receipt, quality and matching actions', () => {
+    const buyerCtx = buildEffectivePermissionContext({
+      userId: 'u_b',
+      businessId: 'biz_1',
+      baseUserRole: 'buyer',
+      effectiveRoleId: 'buyer',
+      policy: {
+        userId: 'u_b',
+        fullName: 'خریدار',
+        role: 'buyer',
+        active: true,
+        shift: { daysOfWeek: [0, 1, 2, 3, 4, 5, 6], startTime: '00:00', endTime: '23:59', timezone: 'Asia/Tehran' },
+        approvalLimitRial: 5_000_000,
+        allowedWarehouseIds: ['wh_1'],
+        allowedCustomerGroupIds: [],
+        canOverrideAfterHours: false,
+        canAccessPayroll: false,
+      },
+      enabledModules: [],
+    });
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', { warehouseId: 'wh_1' }).allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.quality.resolve', { warehouseId: 'wh_1' }).allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'procurement.three_way_match.manage').allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', { warehouseId: 'wh_other' }).allowed).toBe(false);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', {}).allowed).toBe(false);
+  });
+
+  it('fails closed for AI missions with explicit warehouse scopes', () => {
+    const biz = 'biz_b3_wc';
+    const actor = { userId: 'u_wh', businessId: biz, name: 'انباردار', role: 'warehouse' as const };
+    const mission: AiMission = {
+      id: 'm_wh_scope',
+      businessId: biz,
+      agentName: 'Inventory Agent',
+      missionType: 'low_stock',
+      title: 'هشدار کمبود موجودی',
+      goal: 'بررسی موجودی انبار',
+      initiatedByUserId: 'u_other',
+      initiatedByName: 'مدیر',
+      authorizedScope: { allowedWarehouseIds: ['wh_1'], sensitivity: 'normal' },
+      inputRefs: [],
+      plannedActions: [],
+      executedSteps: [],
+      status: 'queued',
+      requiresApproval: false,
+      outputRefs: [],
+      retryCount: 0,
+      aiUsage: { provider: 'test' },
+      startedAtIso: new Date().toISOString(),
+      updatedAtIso: new Date().toISOString(),
+    };
+
+    const emptyWarehousePolicy = {
+      active: true,
+      allowedWarehouseIds: [],
+      canAccessPayroll: false,
+    } as never;
+    const matchingWarehousePolicy = {
+      active: true,
+      allowedWarehouseIds: ['wh_1'],
+      canAccessPayroll: false,
+    } as never;
+
+    expect(canViewAiMission(mission, actor, 'warehouse', null)).toBe(false);
+    expect(canViewAiMission(mission, actor, 'warehouse', emptyWarehousePolicy)).toBe(false);
+    expect(canViewAiMission(mission, actor, 'warehouse', matchingWarehousePolicy)).toBe(true);
+    expect(canViewAiMission(
+      { ...mission, authorizedScope: { allowedWarehouseIds: [] } },
+      actor,
+      'warehouse',
+      matchingWarehousePolicy
+    )).toBe(false);
   });
 
   it('isolates unassigned tasks, private warehouse/HR tasks from accountant, and non-member pods from AI & Work Center', () => {

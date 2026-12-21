@@ -1,7 +1,11 @@
 import type { Express } from 'express';
 import { type AuthenticatedRequest, requireAuth } from '../auth.ts';
 import { db } from '../db.ts';
-import { requirePermission, resolveEffectiveAuthContext } from '../services/authorizationService.ts';
+import {
+  requireAnyPermission,
+  requirePermission,
+  resolveEffectiveAuthContext,
+} from '../services/authorizationService.ts';
 import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import {
   assignPositionToUserTx,
@@ -50,6 +54,10 @@ import {
   resolveSupportTicketTx,
 } from '../services/supportDocsService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
+import {
+  commitOnboardingImportTx,
+  stageOnboardingImportTx,
+} from '../services/dataImportService.ts';
 
 function handleErr(
   res: { status: (code: number) => { json: (body: unknown) => void } },
@@ -160,17 +168,23 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/org/delegations', requireAuth, (req: AuthenticatedRequest, res) => {
-    try {
-      res.status(201).json(createPermissionDelegationTx(db, actorFrom(req), req.body ?? {}));
-    } catch (err) {
-      handleErr(res, err, 'خطا در ثبت تفویض اختیار.');
+  app.post(
+    '/api/enterprise/org/delegations',
+    requireAuth,
+    requirePermission('system.permissions.manage'),
+    (req: AuthenticatedRequest, res) => {
+      try {
+        res.status(201).json(createPermissionDelegationTx(db, actorFrom(req), req.body ?? {}));
+      } catch (err) {
+        handleErr(res, err, 'خطا در ثبت تفویض اختیار.');
+      }
     }
-  });
+  );
 
   app.post(
     '/api/enterprise/org/delegations/:id/revoke',
     requireAuth,
+    requirePermission('system.permissions.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -188,7 +202,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   );
 
   // ── A4 / B1: Procurement Lifecycle (PR -> PO -> GRN -> QC -> 3-Way Match) ──
-  app.get('/api/enterprise/procurement', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/enterprise/procurement', requireAuth, requirePermission('procurement.supplier.read'), (req: AuthenticatedRequest, res) => {
     try {
       res.json(getProcurementOverview(db, actorFrom(req)));
     } catch (err) {
@@ -199,6 +213,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/procurement/requisitions',
     requireAuth,
+    requirePermission('procurement.request.create'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
@@ -223,6 +238,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/procurement/requisitions/:id/decision',
     requireAuth,
+    requirePermission('procurement.request.approve'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -238,7 +254,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/procurement/orders', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/procurement/orders', requireAuth, requirePermission('procurement.purchase_order.create'), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -258,7 +274,13 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/procurement/grns', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post(
+    '/api/enterprise/procurement/grns',
+    requireAuth,
+    requirePermission('inventory.receipt.confirm', {
+      getTarget: (req) => ({ warehouseId: String(req.body?.warehouseId ?? '') || null }),
+    }),
+    (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -281,6 +303,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/procurement/inspections/:id/resolve',
     requireAuth,
+    requirePermission('inventory.quality.resolve', {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM quality_inspections WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -300,6 +330,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/procurement/three-way-match',
     requireAuth,
+    requirePermission('procurement.three_way_match.manage'),
     (req: AuthenticatedRequest, res) => {
       const s = req.session!;
       const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
@@ -322,7 +353,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   );
 
   // ── A6 / A7: Independent Financial Settlements & Multi-Invoice Allocations ──
-  app.get('/api/enterprise/settlements', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/enterprise/settlements', requireAuth, requirePermission('finance.settlement.read'), (req: AuthenticatedRequest, res) => {
     try {
       res.json(getSettlementOverview(db, actorFrom(req)));
     } catch (err) {
@@ -330,7 +361,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/settlements', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/settlements', requireAuth, requirePermission('finance.settlement.create'), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -353,6 +384,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/settlements/:id/reverse',
     requireAuth,
+    requirePermission('finance.settlement.reverse'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -368,7 +400,16 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   );
 
   // ── A5 / B2 / B4: Sales Orders, Reservations & Logistics ──
-  app.get('/api/enterprise/sales-logistics', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get(
+    '/api/enterprise/sales-logistics',
+    requireAuth,
+    requireAnyPermission(['sales.customer.read', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const ctx = resolveEffectiveAuthContext(db, actorFrom(req));
+        return { warehouseId: ctx.scopes.allowedWarehouseIds[0] ?? null };
+      },
+    }),
+    (req: AuthenticatedRequest, res) => {
     try {
       res.json(getSalesLogisticsOverview(db, actorFrom(req)));
     } catch (err) {
@@ -376,7 +417,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/sales-orders', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/sales-orders', requireAuth, requirePermission('sales.order.manage'), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -399,6 +440,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/sales-orders/:id/reserve',
     requireAuth,
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(reserveSalesOrderInventoryTx(db, actorFrom(req), String(req.params.id)));
@@ -408,7 +457,18 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/deliveries', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post(
+    '/api/enterprise/deliveries',
+    requireAuth,
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.body?.salesOrderId ?? ''), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
+    (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -431,6 +491,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/deliveries/:id/status',
     requireAuth,
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM delivery_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -463,6 +531,61 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
       handleErr(res, err, 'خطا در ایجاد حساب بانکی.');
     }
   });
+
+  app.post(
+    '/api/enterprise/treasury/statements/prepare',
+    requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: stageOnboardingImportTx(db, actorFrom(req), {
+              kind: 'bank_statements',
+              rows: req.body?.rows ?? [],
+              sourceName: req.body?.sourceName,
+              sourceFormat: req.body?.sourceFormat ?? 'csv',
+            }),
+          }),
+        });
+        res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+      } catch (err) {
+        handleErr(res, err, 'خطا در آماده‌سازی صورت‌حساب بانکی.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/treasury/statements/batches/:batchId/commit',
+    requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 200,
+            body: commitOnboardingImportTx(db, actorFrom(req), String(req.params.batchId)),
+          }),
+        });
+        res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+      } catch (err) {
+        handleErr(res, err, 'خطا در ثبت قطعی صورت‌حساب بانکی.');
+      }
+    }
+  );
 
   app.post(
     '/api/enterprise/treasury/statements/import',
@@ -504,7 +627,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   );
 
   // ── B9: Customer Support Tickets & Quarantine Returns ──
-  app.get('/api/enterprise/support', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/enterprise/support', requireAuth, requirePermission('support.ticket.manage'), (req: AuthenticatedRequest, res) => {
     try {
       res.json(getSupportOverview(db, actorFrom(req)));
     } catch (err) {
@@ -512,7 +635,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/support/tickets', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/support/tickets', requireAuth, requirePermission('support.ticket.manage'), (req: AuthenticatedRequest, res) => {
     try {
       res.status(201).json(createSupportTicketTx(db, actorFrom(req), req.body ?? {}));
     } catch (err) {
@@ -523,6 +646,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/support/tickets/:id/status',
     requireAuth,
+    requirePermission('support.ticket.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -541,7 +665,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   );
 
-  app.post('/api/enterprise/support/returns', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/support/returns', requireAuth, requirePermission('sales.return.create'), (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -562,7 +686,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   });
 
   // ── B10: Unified Versioned Document Center ──
-  app.get('/api/enterprise/documents', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.get('/api/enterprise/documents', requireAuth, requirePermission('documents.internal.read'), (req: AuthenticatedRequest, res) => {
     try {
       res.json(getDocumentsOverview(db, actorFrom(req)));
     } catch (err) {
@@ -570,7 +694,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/documents', requireAuth, (req: AuthenticatedRequest, res) => {
+  app.post('/api/enterprise/documents', requireAuth, requirePermission('documents.internal.manage'), (req: AuthenticatedRequest, res) => {
     try {
       res.status(201).json(createDocumentTx(db, actorFrom(req), req.body ?? {}));
     } catch (err) {
@@ -581,6 +705,7 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/documents/:id/version',
     requireAuth,
+    requirePermission('documents.internal.manage'),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(

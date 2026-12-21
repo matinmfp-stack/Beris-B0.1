@@ -34,6 +34,23 @@ describe('Beris Phase 1C Isolated Prototype', () => {
     }
   });
 
+  it('prevents a role switch or direct navigation from retaining a restricted prototype hub', () => {
+    const initial = createInitialPrototypeState();
+    const adminHub = prototypeReducer(initial, { type: 'SET_HUB', hub: 'system_admin' });
+    expect(adminHub.activeHub).toBe('system_admin');
+
+    const warehouseState = prototypeReducer(adminHub, { type: 'SET_ROLE', role: 'warehouse' });
+    expect(warehouseState.activeRole).toBe('warehouse');
+    expect(warehouseState.activeHub).toBe('home');
+
+    const blockedDirectNavigation = prototypeReducer(warehouseState, {
+      type: 'SET_HUB',
+      hub: 'system_admin',
+    });
+    expect(blockedDirectNavigation.activeHub).toBe('home');
+    expect(blockedDirectNavigation.toast?.tone).toBe('warning');
+  });
+
   it('requires rejection reason when rejecting an approval and supports PO draft without auto-posting', () => {
     const initial = createInitialPrototypeState();
 
@@ -129,6 +146,13 @@ describe('Beris Phase 1C Isolated Prototype', () => {
     fireEvent.change(quickTaskInput, { target: { value: 'کنترل موجودی روغن شعبه تهران' } });
     fireEvent.click(screen.getByRole('button', { name: 'ثبت' }));
     expect(screen.getByText('کنترل موجودی روغن شعبه تهران')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'باز کردن جستجو و نوار فرمان' }));
+    const taskSearchDialog = screen.getByRole('dialog', { name: 'نوار فرمان سراسری بریس' });
+    fireEvent.change(within(taskSearchDialog).getByLabelText('جستجو یا فرمان سراسری'), {
+      target: { value: 'کنترل موجودی روغن شعبه تهران' },
+    });
+    expect(within(taskSearchDialog).getByText('کنترل موجودی روغن شعبه تهران')).toBeTruthy();
+    fireEvent.click(within(taskSearchDialog).getByRole('button', { name: 'بستن نوار فرمان' }));
 
     fireEvent.click(screen.getByRole('button', { name: /تأییدیه‌ها \(/ }));
     fireEvent.click(screen.getByText('تأیید سفارش خرید اضطراری روغن و برنج'));

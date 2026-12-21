@@ -41,6 +41,18 @@ function isOwnerOrAdmin(db: DatabaseSync, actor: LifecycleActor): boolean {
   return policy?.role === 'admin';
 }
 
+function assertPermissionDelegationManager(db: DatabaseSync, actor: LifecycleActor): void {
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (policy && !policy.active) {
+    throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است و مجاز به تفویض اختیار نیست.');
+  }
+  // A delegated admin role must not become an onward-delegation capability.
+  // Only the user's canonical owner role or persisted admin policy can issue grants.
+  if (!isOwnerOrAdmin(db, actor)) {
+    throw new HttpServiceError(403, 'فقط مالک یا مدیر سیستم مجاز به تفویض اختیار است.');
+  }
+}
+
 function assertOrgManager(db: DatabaseSync, actor: LifecycleActor): void {
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
   if (policy && !policy.active) {
@@ -569,6 +581,9 @@ export function createPermissionDelegationTx(
     endsAtIso: string;
   }
 ): PermissionDelegationDto {
+  // Defense in depth: delegation is an administrative capability, not a role-holder convenience.
+  assertPermissionDelegationManager(db, actor);
+
   const toUserId = String(params.toUserId ?? '').trim();
   const reason = String(params.reason ?? '').trim();
   const scopeRole = String(params.scopeRole ?? '').trim();
@@ -630,6 +645,8 @@ export function createPermissionDelegationTx(
   }
 
   return runInTransaction(db, () => {
+    // Re-check the issuer's current authority inside the transaction before writing.
+    assertPermissionDelegationManager(db, actor);
     const targetUser = db
       .prepare('SELECT id, name FROM users WHERE id = ? AND business_id = ?')
       .get(toUserId, actor.businessId) as { id: string; name: string } | undefined;

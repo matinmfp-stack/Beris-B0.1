@@ -1274,6 +1274,58 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 16,
+    name: '016_universal_import_staging_and_provenance',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS data_import_batches (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL DEFAULT '',
+          source_format TEXT NOT NULL DEFAULT 'normalized-json',
+          source_hash TEXT NOT NULL,
+          entity_kind TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'staged',
+          total_rows INTEGER NOT NULL DEFAULT 0,
+          ready_rows INTEGER NOT NULL DEFAULT 0,
+          duplicate_rows INTEGER NOT NULL DEFAULT 0,
+          invalid_rows INTEGER NOT NULL DEFAULT 0,
+          imported_rows INTEGER NOT NULL DEFAULT 0,
+          review_required_rows INTEGER NOT NULL DEFAULT 0,
+          schema_version INTEGER NOT NULL DEFAULT 1,
+          committed_by_user_id TEXT,
+          committed_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_batches_business_status
+          ON data_import_batches(business_id, status, created_at_iso DESC);
+
+        CREATE TABLE IF NOT EXISTS data_import_rows (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          batch_id TEXT NOT NULL,
+          row_index INTEGER NOT NULL,
+          source_locator TEXT NOT NULL DEFAULT '',
+          raw_json TEXT NOT NULL,
+          normalized_json TEXT NOT NULL,
+          status TEXT NOT NULL,
+          warnings_json TEXT NOT NULL DEFAULT '[]',
+          errors_json TEXT NOT NULL DEFAULT '[]',
+          matched_entity_id TEXT,
+          target_entity_id TEXT,
+          confidence_json TEXT,
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL,
+          UNIQUE(batch_id, row_index)
+        );
+        CREATE INDEX IF NOT EXISTS idx_import_rows_business_batch
+          ON data_import_rows(business_id, batch_id, status, row_index);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {
