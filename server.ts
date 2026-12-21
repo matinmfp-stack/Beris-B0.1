@@ -96,6 +96,10 @@ import {
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
 import {
+  listAiUserMemories,
+  deleteAiUserMemory,
+} from './server/services/aiUserMemoryService.ts';
+import {
   appendAiAssistantMessage,
   createAiAssistantConversation,
   isAiAssistantConversationOwned,
@@ -2359,6 +2363,36 @@ app.post('/api/ai/advisor/conversation', requireAuth, aiRateLimiter, (req: Authe
   const owner = { businessId: s.businessId, userId: s.userId };
   const conversationId = createAiAssistantConversation(db, owner);
   res.status(201).json({ conversationId });
+});
+
+// Personal assistant memory is visible and removable only by its owner within this business.
+app.get('/api/ai/advisor/memories', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  res.json({
+    memories: listAiUserMemories(db, { businessId: s.businessId, userId: s.userId }, 50),
+    maxMemories: 100,
+  });
+});
+
+app.delete('/api/ai/advisor/memories/:id', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const memoryId = String(req.params.id ?? '').slice(0, 100);
+  const deleted = deleteAiUserMemory(db, { businessId: s.businessId, userId: s.userId }, memoryId);
+  if (!deleted) {
+    res.status(404).json({ error: 'این حافظه در حساب فعلی پیدا نشد.' });
+    return;
+  }
+  appendAuditLog({
+    businessId: s.businessId,
+    userId: s.userId,
+    userName: s.name ?? 'کاربر',
+    userRole: s.role,
+    action: 'حذف حافظه شخصی دستیار',
+    targetType: 'ai_user_memory',
+    targetId: memoryId,
+    summary: 'یک مورد از حافظه شخصی دستیار حذف شد.',
+  });
+  res.json({ deleted: true });
 });
 
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
