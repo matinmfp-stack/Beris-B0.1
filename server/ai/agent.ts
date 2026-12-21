@@ -1061,7 +1061,7 @@ function runLocalDeterministicAgent(
   question: string,
   snapshot: WorkspaceSnapshot,
   session: { userId: string; role: UserRole },
-  state: { preparedDraft?: AgentDraftPreview; memorySaved?: AiMemoryItem },
+  state: { preparedDraft?: AgentDraftPreview; memorySaved?: AiMemoryItem; navigationTarget?: AssistantNavigationTarget },
   lang: AppLanguage
 ): BusinessAgentResponse {
   const clean = normalizePersianText(question);
