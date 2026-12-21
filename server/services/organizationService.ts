@@ -46,9 +46,9 @@ function assertPermissionDelegationManager(db: DatabaseSync, actor: LifecycleAct
   if (policy && !policy.active) {
     throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است و مجاز به تفویض اختیار نیست.');
   }
-  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
-  const hasDelegatedAdmin = resolveEffectiveUserAuthorities(db, actor.businessId, actor.userId).activeRoles.includes('admin');
-  if (actor.role !== 'owner' && roleId !== 'admin' && !hasDelegatedAdmin) {
+  // A delegated admin role must not become an onward-delegation capability.
+  // Only the user's canonical owner role or persisted admin policy can issue grants.
+  if (!isOwnerOrAdmin(db, actor)) {
     throw new HttpServiceError(403, 'فقط مالک یا مدیر سیستم مجاز به تفویض اختیار است.');
   }
 }

@@ -62,7 +62,7 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
     );
     insUser.run('u_own', biz, 'مالک', 'o@b3.local', 'owner', now);
     insUser.run('u_acc', biz, 'حسابدار', 'a@b3.local', 'accountant', now);
-    insUser.run('u_admin', biz, 'مدیر سیستم', 'admin@b3.local', 'admin', now);
+    insUser.run('u_admin', biz, 'مدیر سیستم', 'admin@b3.local', 'accountant', now);
     insUser.run('u_wh', biz, 'انباردار', 'w@b3.local', 'warehouse', now);
     insUser.run('u_sales', biz, 'فروشنده', 's@b3.local', 'salesperson', now);
     insUser.run('u_inact', biz, 'غیرفعال', 'i@b3.local', 'salesperson', now);
@@ -82,7 +82,8 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
 
     const whActor = { userId: 'u_wh', businessId: biz, name: 'انباردار', role: 'warehouse' as const };
     const accActor = { userId: 'u_acc', businessId: biz, name: 'حسابدار', role: 'accountant' as const };
-    const adminActor = { userId: 'u_admin', businessId: biz, name: 'مدیر سیستم', role: 'admin' as const };
+    // Admin is an effective policy role, not a UserRole literal.
+    const adminActor = { userId: 'u_admin', businessId: biz, name: 'مدیر سیستم', role: 'accountant' as const };
     const ownerActor = { userId: 'u_own', businessId: biz, name: 'مالک', role: 'owner' as const };
 
     // 1. Warehouse user CANNOT delegate 'accountant' role they don't hold
@@ -128,6 +129,32 @@ describe('BERIS 3.0 — Workstream A: Delegation Hardening & SoD', () => {
         endsAtIso: futureDateIso(5),
       })
     ).toThrow(/غیرفعال/);
+
+    // A delegated admin grant is not allowed to become an onward-delegation capability.
+    const adminGrant = createPermissionDelegationTx(db, ownerActor, {
+      toUserId: 'u_sales',
+      scopeRole: 'admin',
+      maxAmountRial: 0,
+      reason: 'دسترسی موقت مدیریتی',
+      endsAtIso: futureDateIso(3),
+    });
+    expect(resolveEffectiveUserAuthorities(db, biz, 'u_sales').activeRoles).toContain('admin');
+    const delegatedAdminActor = {
+      userId: 'u_sales',
+      businessId: biz,
+      name: 'فروشنده',
+      role: 'salesperson' as const,
+    };
+    expect(() =>
+      createPermissionDelegationTx(db, delegatedAdminActor, {
+        toUserId: 'u_wh',
+        scopeRole: 'sales',
+        maxAmountRial: 0,
+        reason: 'تلاش برای تفویض زنجیره‌ای',
+        endsAtIso: futureDateIso(2),
+      })
+    ).toThrow(/فقط مالک یا مدیر سیستم/);
+    revokePermissionDelegationTx(db, ownerActor, adminGrant.id, 'پایان آزمون تفویض زنجیره‌ای');
 
     // 5. A real administrator may delegate within their own approval ceiling.
     const dlg = createPermissionDelegationTx(db, adminActor, {
