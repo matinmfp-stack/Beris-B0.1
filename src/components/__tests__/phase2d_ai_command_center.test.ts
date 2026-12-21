@@ -10,6 +10,7 @@ import {
 import { resolveBusinessContext } from '../../../server/ai/commandCenter/contextResolver.ts';
 import {
   detectCommandInjection,
+  isSafeAiIntentRefinement,
   parseCommandDeterministic,
   resolvePersianDateExpression,
 } from '../../../server/ai/commandCenter/intentParser.ts';
@@ -356,5 +357,14 @@ describe('Phase 2D — Vertical Slice Execution, Verification, Cancel & Idempote
       expect(whPlan.state).toBe('failed');
       expect(whPlan.plan[0]?.permissionCheck.allowed).toBe(false);
     }
+  });
+
+  it('allows Gemini to refine a read query but never escalate an ambiguous request into a mutation', () => {
+    expect(isSafeAiIntentRefinement('business_search', 'business_search')).toBe(true);
+    expect(isSafeAiIntentRefinement('ambiguous', 'business_search')).toBe(true);
+    expect(isSafeAiIntentRefinement('ambiguous', 'create_task')).toBe(false);
+    expect(isSafeAiIntentRefinement('ambiguous', 'prepare_handoff')).toBe(false);
+    expect(isSafeAiIntentRefinement('business_search', 'prepare_purchase_request')).toBe(false);
+    expect(isSafeAiIntentRefinement('create_task', 'business_search')).toBe(false);
   });
 });
