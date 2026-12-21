@@ -26,7 +26,7 @@ const MAX_MEMORIES_PER_USER = 100;
 const SENSITIVE_PATTERN =
   /(password|passcode|api[_ -]?key|access[_ -]?token|secret|رمز عبور|کلمه عبور|کلید دسترسی|توکن|شماره کارت|cvv|کد ملی|شناسه ملی|شماره پاسپورت|شماره شناسنامه)/i;
 const PERSONAL_IDENTIFIER_PATTERN =
-  /(?:\\+?98|0)?9\\d{9}|[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}/i;
+  /(?:\+?98|0)?9\d{9}|[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i;
 
 function normalizeType(value: unknown): AiUserMemoryType {
   return value === 'workflow' || value === 'role_context' ? value : 'preference';
@@ -176,7 +176,7 @@ export function rankAiUserMemories<T extends Pick<AiUserMemory, 'memoryType' | '
   limit = 8
 ): T[] {
   const cleanQuery = normalizePersianText(query);
-  const terms = [...new Set(cleanQuery.split(/\\s+/).filter((term) => term.length >= 2))];
+  const terms = [...new Set(cleanQuery.split(/\s+/).filter((term) => term.length >= 2))];
   const scored = memories.map((memory, index) => {
     const title = normalizePersianText(memory.title);
     const content = normalizePersianText(memory.content);
