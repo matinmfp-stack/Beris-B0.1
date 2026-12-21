@@ -78,7 +78,7 @@ interface Props {
 
 function parseCsvMatrix(rawText: string): string[][] {
   const firstLine = rawText.split(/\r?\n/).find((line) => line.trim()) ?? '';
-  const delimiters = [',', ';', '\\t', '،'];
+  const delimiters = [',', ';', '\t', '،'];
   const delimiter = delimiters
     .map((value) => ({ value, count: firstLine.split(value).length - 1 }))
     .sort((a, b) => b.count - a.count)[0]?.value ?? ',';
@@ -118,7 +118,7 @@ function parseCsvMatrix(rawText: string): string[][] {
   return rows;
 }
 
-function parseStatementCsv(rawText: string, bankAccountId: string): Array<Record<string, unknown>> {
+export function parseStatementCsv(rawText: string, bankAccountId: string): Array<Record<string, unknown>> {
   const matrix = parseCsvMatrix(rawText.replace(/^\uFEFF/, ''));
   if (matrix.length < 2) throw new Error('فایل باید حداقل یک ردیف داده و یک ردیف عنوان ستون داشته باشد.');
   const headers = matrix[0].map((value) => normalizePersianText(value).toLowerCase());
