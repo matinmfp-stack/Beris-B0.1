@@ -184,6 +184,7 @@ describe('Historical document intake — upload to reviewed data', () => {
     fireEvent.change(screen.getByLabelText('انتخاب فایل سند قدیمی'), { target: { files: [file] } });
 
     expect(await screen.findByText('فهرست کالاهای انبار قدیمی')).toBeTruthy();
+    expect(screen.getByTitle('پیش‌نمایش سند PDF')).toBeTruthy();
     expect(screen.getByText('سرنگ ۵ سی‌سی')).toBeTruthy();
     expect(screen.getByText('۹۶٪')).toBeTruthy();
 
