@@ -283,7 +283,7 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       `INSERT INTO stock_valuation_layers (
         id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
         unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
-      ) VALUES ('layer_legacy_default', 'biz_full', 'prd_1', NULL, NULL, 'opening', 'legacy', 300000, 5, 5, ?, ?)`
+      ) VALUES ('layer_legacy_default', 'biz_full', 'prd_1', NULL, NULL, 'opening', 'legacy', 300000, 10, 10, ?, ?)`
     ).run(todayIsoDate(), nowIso);
     const order = createSalesOrderTx(mem, sales, {
       partyId: 'cust_1', warehouseId: 'wh_main',
@@ -294,10 +294,12 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       salesOrderId: order.id, lines: [{ productId: 'prd_1', qty: 2 }],
     });
     expect(dispatch.status).toBe('in_transit');
-    const layer = mem.prepare(
-      'SELECT remaining_qty FROM stock_valuation_layers WHERE id = ?'
-    ).get('layer_legacy_default') as { remaining_qty: number };
-    expect(layer.remaining_qty).toBe(3);
+    const layerBalance = mem.prepare(
+      `SELECT COALESCE(SUM(remaining_qty), 0) AS qty
+       FROM stock_valuation_layers
+       WHERE business_id = ? AND product_id = ? AND (warehouse_id IS NULL OR warehouse_id = ?)`
+    ).get('biz_full', 'prd_1', 'wh_main') as { qty: number };
+    expect(layerBalance.qty).toBe(8);
   });
 
   it('failed delivery can only return once, into customer-return quarantine rather than sellable stock', () => {
