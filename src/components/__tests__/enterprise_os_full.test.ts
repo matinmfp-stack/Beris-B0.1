@@ -239,8 +239,76 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
     ).toThrowError(/مرجوعی واقعی کالا/);
   });
 
+  it('never reserves or dispatches stock physically held in a different warehouse', () => {
+    const { mem, sales } = setupMemDb();
+    const nowIso = new Date().toISOString();
+    mem.prepare(
+      `INSERT INTO warehouses (id, business_id, name, code, location, is_default, created_at)
+       VALUES ('wh_other', 'biz_full', 'انبار دوم', 'WH2', '', 0, ?)`
+    ).run(nowIso);
+    mem.prepare(
+      `INSERT INTO stock_valuation_layers (
+        id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
+        unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
+      ) VALUES ('layer_only_main', 'biz_full', 'prd_1', 'wh_main', NULL, 'purchase', 'seed', 300000, 10, 10, ?, ?)`
+    ).run(todayIsoDate(), nowIso);
+
+    const otherWarehouseOrder = createSalesOrderTx(mem, sales, {
+      partyId: 'cust_1',
+      warehouseId: 'wh_other',
+      lines: [{ productId: 'prd_1', qty: 2, unitPriceRial: 500_000 }],
+    });
+    expect(() => reserveSalesOrderInventoryTx(mem, sales, otherWarehouseOrder.id))
+      .toThrowError(/موجودی آزاد کالای/);
+    expect(() => dispatchDeliveryOrderTx(mem, sales, {
+      salesOrderId: otherWarehouseOrder.id,
+      lines: [{ productId: 'prd_1', qty: 2 }],
+    })).toThrowError(/موجودی آزاد کالا در انبار سفارش/);
+
+    const reservations = mem.prepare(
+      'SELECT COUNT(*) AS count FROM inventory_reservations WHERE sales_order_id = ?'
+    ).get(otherWarehouseOrder.id) as { count: number };
+    const product = mem.prepare(
+      'SELECT stock_qty, reserved_qty FROM products WHERE id = ?'
+    ).get('prd_1') as { stock_qty: number; reserved_qty: number };
+    expect(reservations.count).toBe(0);
+    expect(product.stock_qty).toBe(10);
+    expect(product.reserved_qty).toBe(0);
+  });
+
+  it('treats legacy NULL valuation layers as default-warehouse stock only', () => {
+    const { mem, sales } = setupMemDb();
+    const nowIso = new Date().toISOString();
+    mem.prepare(
+      `INSERT INTO stock_valuation_layers (
+        id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
+        unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
+      ) VALUES ('layer_legacy_default', 'biz_full', 'prd_1', NULL, NULL, 'opening', 'legacy', 300000, 5, 5, ?, ?)`
+    ).run(todayIsoDate(), nowIso);
+    const order = createSalesOrderTx(mem, sales, {
+      partyId: 'cust_1', warehouseId: 'wh_main',
+      lines: [{ productId: 'prd_1', qty: 2, unitPriceRial: 500_000 }],
+    });
+    reserveSalesOrderInventoryTx(mem, sales, order.id);
+    const dispatch = dispatchDeliveryOrderTx(mem, sales, {
+      salesOrderId: order.id, lines: [{ productId: 'prd_1', qty: 2 }],
+    });
+    expect(dispatch.status).toBe('in_transit');
+    const layer = mem.prepare(
+      'SELECT remaining_qty FROM stock_valuation_layers WHERE id = ?'
+    ).get('layer_legacy_default') as { remaining_qty: number };
+    expect(layer.remaining_qty).toBe(3);
+  });
+
   it('failed delivery can only return once, into customer-return quarantine rather than sellable stock', () => {
     const { mem, sales } = setupMemDb();
+    const nowIso = new Date().toISOString();
+    mem.prepare(
+      `INSERT INTO stock_valuation_layers (
+        id, business_id, product_id, warehouse_id, batch_id, source_type, source_id,
+        unit_cost_rial, initial_qty, remaining_qty, acquired_date_iso, created_at
+      ) VALUES ('layer_return_test', 'biz_full', 'prd_1', 'wh_main', NULL, 'purchase', 'return_seed', 300000, 10, 10, ?, ?)`
+    ).run(todayIsoDate(), nowIso);
     const so = createSalesOrderTx(mem, sales, {
       partyId: 'cust_1',
       warehouseId: 'wh_main',

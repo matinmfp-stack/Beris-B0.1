@@ -12,6 +12,60 @@ import {
 import { createQuarantineReturnTx } from './supportDocsService.ts';
 import { runInTransaction } from './transaction.ts';
 
+function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
+  const row = db
+    .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
+    .get(businessId) as { id: string } | undefined;
+  return row?.id ?? 'wh_default';
+}
+
+function getWarehouseOnHandQtyTx(
+  db: DatabaseSync,
+  businessId: string,
+  productId: string,
+  warehouseId: string
+): number {
+  const product = db
+    .prepare('SELECT track_batches FROM products WHERE id = ? AND business_id = ?')
+    .get(productId, businessId) as { track_batches: number } | undefined;
+  if (!product) throw new HttpServiceError(404, 'کالای انبار یافت نشد.');
+
+  if (Number(product.track_batches) === 1) {
+    const row = db.prepare(
+      `SELECT COALESCE(SUM(qty_on_hand), 0) AS qty
+       FROM product_batches
+       WHERE business_id = ? AND product_id = ? AND warehouse_id = ?
+         AND recall_status = 'active' AND expiry_date_iso >= ?`
+    ).get(businessId, productId, warehouseId, todayIsoDate()) as { qty: number };
+    return Math.max(0, Number(row.qty) || 0);
+  }
+
+  const defaultWarehouseId = getDefaultWarehouseId(db, businessId);
+  const row = db.prepare(
+    `SELECT COALESCE(SUM(remaining_qty), 0) AS qty
+     FROM stock_valuation_layers
+     WHERE business_id = ? AND product_id = ?
+       AND (warehouse_id = ? OR (warehouse_id IS NULL AND ? = ?))`
+  ).get(businessId, productId, warehouseId, warehouseId, defaultWarehouseId) as { qty: number };
+  return Math.max(0, Number(row.qty) || 0);
+}
+
+function getActiveWarehouseReservationsTx(
+  db: DatabaseSync,
+  businessId: string,
+  productId: string,
+  warehouseId: string,
+  excludeSalesOrderId?: string
+): number {
+  const row = db.prepare(
+    `SELECT COALESCE(SUM(MAX(0, reserved_qty - released_qty)), 0) AS qty
+     FROM inventory_reservations
+     WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND status = 'active'
+       AND (? IS NULL OR sales_order_id <> ?)`
+  ).get(businessId, productId, warehouseId, excludeSalesOrderId ?? null, excludeSalesOrderId ?? null) as { qty: number };
+  return Math.max(0, Number(row.qty) || 0);
+}
+
 export interface SalesOrderLine {
   productId: string;
   productName: string;
@@ -332,16 +386,18 @@ export function reserveSalesOrderInventoryTx(
 
     for (const l of lines) {
       const prod = db
-        .prepare('SELECT id, name, stock_qty, reserved_qty FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as
-        | { id: string; name: string; stock_qty: number; reserved_qty: number }
-        | undefined;
+        .prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?')
+        .get(l.productId, actor.businessId) as { id: string; name: string } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
-      const available = Number(prod.stock_qty) - Number(prod.reserved_qty ?? 0);
+      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const reservedInWarehouse = getActiveWarehouseReservationsTx(
+        db, actor.businessId, l.productId, so.warehouse_id
+      );
+      const available = Math.max(0, warehouseOnHand - reservedInWarehouse);
       if (l.qty > available) {
         throw new HttpServiceError(
-          400,
-          `موجودی آزاد «${prod.name}» (${available}) برای رزرو ${l.qty} عدد کافی نیست.`
+          409,
+          `موجودی آزاد کالای «${prod.name}» در انبار انتخاب‌شده (${available}) برای رزرو ${l.qty} عدد کافی نیست.`
         );
       }
 
@@ -455,11 +511,19 @@ export function dispatchDeliveryOrderTx(
       }
 
       const prod = db
-        .prepare('SELECT stock_qty, reserved_qty FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as { stock_qty: number; reserved_qty: number } | undefined;
+        .prepare('SELECT stock_qty FROM products WHERE id = ? AND business_id = ?')
+        .get(l.productId, actor.businessId) as { stock_qty: number } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالای سفارش در کسب‌وکار یافت نشد.');
-      if (qty > prod.stock_qty) {
-        throw new HttpServiceError(400, `موجودی فیزیکی «${soLine.productName}» کافی نیست.`);
+      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const otherReservations = getActiveWarehouseReservationsTx(
+        db, actor.businessId, l.productId, so.warehouse_id, so.id
+      );
+      const availableForThisOrder = Math.max(0, warehouseOnHand - otherReservations);
+      if (qty > availableForThisOrder || qty > Number(prod.stock_qty)) {
+        throw new HttpServiceError(
+          409,
+          `موجودی آزاد کالا در انبار سفارش کافی نیست؛ موجودی قابل تخصیص ${availableForThisOrder} عدد است.`
+        );
       }
 
       // Capture FEFO batches and exact COGS layers when physical stock leaves the warehouse.

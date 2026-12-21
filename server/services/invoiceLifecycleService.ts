@@ -360,6 +360,7 @@ export function consumeDispatchedInventoryTx(
   const allocation = computeInventoryCostAllocation(layers, product.id, qty, {
     method: valuationMethod,
     warehouseId: params.warehouseId,
+    defaultWarehouseId: getDefaultWarehouseId(db, actor.businessId),
     fallbackUnitCostRial: product.cost_price_rial,
   });
 
@@ -708,6 +709,7 @@ function applyConfirmedInventoryEffects(
       const costRes = computeInventoryCostAllocation(layers, prod.id, line.qty, {
         method: valuationMethod,
         warehouseId: targetWhId,
+        defaultWarehouseId: defaultWh,
         fallbackUnitCostRial: prod.cost_price_rial,
       });
       cogsTotalRial += costRes.cogsTotalRial;
@@ -964,6 +966,7 @@ function applyConfirmedInventoryEffects(
       const costRes = computeInventoryCostAllocation(layers, prod.id, line.qty, {
         method: valuationMethod,
         warehouseId: targetWhId,
+        defaultWarehouseId: defaultWh,
         fallbackUnitCostRial: prod.cost_price_rial,
       });
       for (const c of costRes.consumptions) {
