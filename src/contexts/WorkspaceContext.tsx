@@ -84,7 +84,12 @@ function makeDefaultPrefs(): WorkspaceUiPreferences {
   };
 }
 
-function loadPreferences(businessId: string, userId: string, roleId: string): WorkspaceUiPreferences {
+function loadPreferences(
+  businessId: string,
+  userId: string,
+  roleId: string,
+  allowLegacyMigration = false
+): WorkspaceUiPreferences {
   if (typeof window === 'undefined') {
     return makeDefaultPrefs();
   }
@@ -92,7 +97,7 @@ function loadPreferences(businessId: string, userId: string, roleId: string): Wo
     // Migrate the previous tenant+user preference record into a role-specific scope.
     const raw =
       window.localStorage.getItem(storageKey(businessId, userId, roleId)) ??
-      window.localStorage.getItem(legacyStorageKey(businessId, userId));
+      (allowLegacyMigration ? window.localStorage.getItem(legacyStorageKey(businessId, userId)) : null);
     if (!raw) {
       return makeDefaultPrefs();
     }
@@ -243,6 +248,14 @@ interface WorkspaceProviderProps {
  * UI preferences (sidebar collapse & group expansion) persist safely per tenant+user.
  * Permissions are never elevated by client-side role toggles.
  */
+function canMigrateLegacyPreferences(activeRoleId: RoleId, baseRole: UserAccount['role']): boolean {
+  return (
+    (activeRoleId === 'admin' && baseRole === 'owner') ||
+    (activeRoleId === 'sales' && baseRole === 'salesperson') ||
+    activeRoleId === baseRole
+  );
+}
+
 export function WorkspaceProvider({
   activeUser,
   activeRoleId,
@@ -253,16 +266,19 @@ export function WorkspaceProvider({
   authContext,
   children,
 }: WorkspaceProviderProps) {
+  const allowLegacyPreferenceMigration = canMigrateLegacyPreferences(activeRoleId, activeUser.role);
   const [activeWarehouseId, setActiveWarehouseId] = useState<string>('all');
   const [uiPrefs, setUiPrefs] = useState<WorkspaceUiPreferences>(() =>
-    loadPreferences(activeOrganization.id, activeUser.id, activeRoleId)
+    loadPreferences(activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration)
   );
 
   // The provider can stay mounted while the user changes role or organization.
   // Reload each scope so one role never inherits another role's interface state.
   useEffect(() => {
-    setUiPrefs(loadPreferences(activeOrganization.id, activeUser.id, activeRoleId));
-  }, [activeOrganization.id, activeUser.id, activeRoleId]);
+    setUiPrefs(
+      loadPreferences(activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration)
+    );
+  }, [activeOrganization.id, activeUser.id, activeRoleId, allowLegacyPreferenceMigration]);
 
   const updatePrefs = useCallback(
     (updater: (prev: WorkspaceUiPreferences) => WorkspaceUiPreferences) => {
