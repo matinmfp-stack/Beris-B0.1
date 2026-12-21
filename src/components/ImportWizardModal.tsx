@@ -555,7 +555,7 @@ export function ImportWizardModal({
           <button
             type="button"
             onClick={onClose}
-            aria-label={t('بستن', 'Close')>
+            aria-label={t('بستن', 'Close')}
             className="w-8 h-8 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
           >
             <X className="w-4 h-4" />
