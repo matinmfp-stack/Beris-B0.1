@@ -1,4 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
+import { ensureAiAssistantConversationSchema } from './services/aiConversationService.ts';
 
 interface Migration {
   id: number;
@@ -1432,6 +1433,11 @@ const MIGRATIONS: Migration[] = [
           ON ai_user_memories(business_id, user_id, updated_at_iso DESC);
       `);
     },
+  },
+  {
+    id: 22,
+    name: '022_ai_assistant_persistent_conversations',
+    run: (db) => ensureAiAssistantConversationSchema(db),
   },
 ];
 
