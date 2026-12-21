@@ -22,6 +22,7 @@ import type { WorkspaceSnapshot } from '../types/workspace.ts';
 export interface AdvisorSuggestedAction {
   label: string;
   targetSection: string;
+  targetSubTab?: string;
 }
 
 export interface AdvisorConversationTurn {
@@ -66,7 +67,7 @@ interface AiAdvisorDrawerProps {
   }>;
   onLoadLatestConversation: () => Promise<PersistedAdvisorConversation | null>;
   onRunCommand: (commandText: string) => Promise<void>;
-  onNavigate: (section: string) => void;
+  onNavigate: (section: string, subTab?: string) => void;
   onOpenQuickAction: (type: 'sale' | 'purchase' | 'check' | 'expense' | 'party' | 'settlement' | 'product') => void;
   onApplyUserPolicy?: (userId: string, patch: Partial<UserPolicy>, summaryFa: string) => Promise<void>;
 }
@@ -368,7 +369,7 @@ export function AiAdvisorDrawer({
                               type="button"
                               onClick={() => {
                                 onClose();
-                                onNavigate(act.targetSection);
+                                onNavigate(act.targetSection, act.targetSubTab);
                               }}
                               className="px-3 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-medium inline-flex items-center gap-1 cursor-pointer"
                             >
