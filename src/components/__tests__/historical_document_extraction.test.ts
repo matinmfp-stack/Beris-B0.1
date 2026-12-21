@@ -116,4 +116,50 @@ describe('Historical document extraction normalization', () => {
     expect(result.warnings).toContain('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.');
   });
 
+
+  it('rejects impossible calendar dates from historical OCR while preserving valid leap days', async () => {
+    const provider = new GeminiAiProvider('test-key');
+    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
+      usedModel: 'gemini-test',
+      outputText: JSON.stringify({
+        documentKind: 'customer_ledger',
+        title: 'دفتر تاریخ‌دار آزمایشی',
+        summary: 'بررسی اعتبار تقویمی تاریخ‌های استخراج‌شده',
+        overallConfidence: 0.9,
+        hasMoreRecords: false,
+        documentDateIso: '2024-13-40',
+        records: [
+          {
+            rowIndex: 1,
+            pageNumber: 1,
+            recordType: 'ledger_entry',
+            dateIso: '2024-02-30',
+            confidence: 0.96,
+            fieldConfidence: { dateIso: 0.99 },
+            warnings: [],
+          },
+          {
+            rowIndex: 2,
+            pageNumber: 1,
+            recordType: 'ledger_entry',
+            dateIso: '2024-02-29',
+            confidence: 0.96,
+            fieldConfidence: { dateIso: 0.99 },
+            warnings: [],
+          },
+        ],
+        warnings: [],
+      }),
+    });
+
+    const result = await provider.analyzeHistoricalDocument('QQ==', 'application/pdf', 'dated-ledger.pdf');
+
+    expect(result.documentDateIso).toBe('');
+    expect(result.warnings).toContain('تاریخ سربرگ سند از نظر تقویمی معتبر نبود و خالی نگه داشته شد.');
+    expect(result.records[0].dateIso).toBe('');
+    expect(result.records[0].fieldConfidence.dateIso).toBe(0);
+    expect(result.records[0].warnings).toContain('تاریخ این ردیف از نظر تقویمی معتبر نیست و برای بررسی خالی نگه داشته شد.');
+    expect(result.records[1].dateIso).toBe('2024-02-29');
+  });
+
 });
