@@ -29,7 +29,7 @@ function fixture(permissions: string[]): WorkspaceSnapshot {
     authContext: {
       permissions,
     } as WorkspaceSnapshot['authContext'],
-  } as WorkspaceSnapshot;
+  } as unknown as WorkspaceSnapshot;
 }
 
 describe('AI Advisor — permission-aware business facts', () => {
