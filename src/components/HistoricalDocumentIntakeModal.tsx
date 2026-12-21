@@ -619,7 +619,7 @@ export function HistoricalDocumentIntakeModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-bold">{t('ردیف‌های شناسایی‌شده', 'Recognized records')}</h3>
-                <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{t('اطمینان هر فیلد جداگانه نمایش داده می‌شود؛ عدد خام با واحد چاپ‌شده نگه داشته شده است.', 'Confidence is shown per field. Raw amounts retain their printed currency unit.')}</p>
+                <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{t('فیلدها را قبل از ورود اصلاح کنید؛ اطمینان اولیه AI جدا باقی می‌ماند و اصلاح دستی مشخص می‌شود.', 'Correct fields before importing. Original AI confidence is preserved and manual edits are labeled.')}</p>
               </div>
               <button
                 type="button"
@@ -634,44 +634,102 @@ export function HistoricalDocumentIntakeModal({
             </div>
 
             <div className="max-h-[360px] overflow-y-auto rounded-2xl border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)]">
-              {selected.analysis.records.slice(0, 80).map((record) => {
-                const visibleFields = [
-                  ['name', record.name],
-                  ['description', record.description],
-                  ['phone', record.phone],
-                  ['sku', record.sku],
-                  ['quantity', record.quantity],
-                  ['unitPriceRaw', record.unitPriceRaw],
-                  ['costPriceRaw', record.costPriceRaw],
-                  ['amountRaw', record.amountRaw],
-                  ['direction', record.direction],
-                  ['dateIso', record.dateIso],
-                  ['referenceNumber', record.referenceNumber],
-                  ['runningBalanceRaw', record.runningBalanceRaw],
-                ].filter(([, value]) => value !== '' && value !== null && value !== undefined);
+              {activeRecords.slice(0, 80).map((record) => {
+                const candidateFields: Array<[string, unknown]> =
+                  record.recordType === 'party'
+                    ? [
+                        ['name', record.name],
+                        ['partyType', record.partyType],
+                        ['phone', record.phone],
+                        ['nationalOrEconomicId', record.nationalOrEconomicId],
+                      ]
+                    : record.recordType === 'product'
+                      ? [
+                          ['name', record.name],
+                          ['description', record.description],
+                          ['sku', record.sku],
+                          ['unit', record.unit],
+                          ['quantity', record.quantity],
+                          ['unitPriceRaw', record.unitPriceRaw],
+                          ['costPriceRaw', record.costPriceRaw],
+                          ['currency', record.currency],
+                        ]
+                      : [
+                          ['name', record.name],
+                          ['description', record.description],
+                          ['amountRaw', record.amountRaw],
+                          ['direction', record.direction],
+                          ['dateIso', record.dateIso],
+                          ['referenceNumber', record.referenceNumber],
+                          ['runningBalanceRaw', record.runningBalanceRaw],
+                          ['currency', record.currency],
+                        ];
+                const isEditable = !selected.staged && !commitBusy && !stageBusy;
                 return (
-                  <div key={`${record.rowIndex}-${record.pageNumber ?? 0}-${record.recordType}`} className="p-3 space-y-2">
+                  <div key={recordKey(record)} className="p-3 space-y-2">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="min-w-0">
                         <span className="text-xs font-semibold">{toPersianDigits(record.rowIndex)} · {recordDisplayName(record)}</span>
                         <span className="block text-[10px] text-[var(--text-secondary)] mt-0.5">
                           {record.recordType} {record.pageNumber ? `· صفحه ${toPersianDigits(record.pageNumber)}` : ''}
                         </span>
+                        {(record.manuallyEditedFields?.length ?? 0) > 0 && (
+                          <span className="inline-block mt-1 text-[9px] text-[var(--brand-primary)]">{t('اصلاح دستی', 'Manually edited')}</span>
+                        )}
                       </div>
                       <span className={`text-[10px] font-semibold rounded-full px-2 py-1 ${record.confidence >= 0.85 ? 'bg-[var(--status-success)]/10 text-[var(--status-success)]' : 'bg-[var(--status-warning)]/10 text-[var(--status-warning)]'}`}>
                         {confidenceLabel(record.confidence)}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
-                      {visibleFields.map(([key, value]) => (
-                        <div key={String(key)} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 min-w-0">
-                          <div className="text-[10px] text-[var(--text-secondary)]">{FIELD_LABELS[String(key)] ?? String(key)}</div>
-                          <div className="text-xs font-medium mt-0.5 break-words">{String(value)}{['amountRaw','unitPriceRaw','costPriceRaw','runningBalanceRaw'].includes(String(key)) ? ` ${currencyLabel(record.currency)}` : ''}</div>
-                          {record.fieldConfidence[String(key)] !== undefined && (
-                            <div className="text-[9px] text-[var(--text-tertiary)] mt-0.5">{t('اطمینان فیلد', 'Field confidence')}: {confidenceLabel(record.fieldConfidence[String(key)])}</div>
-                          )}
-                        </div>
-                      ))}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                      {candidateFields.map(([key, value]) => {
+                        const label = FIELD_LABELS[key] ?? key;
+                        const ariaLabel = `${label} ردیف ${record.rowIndex}`;
+                        const fieldValue = value === null || value === undefined ? '' : String(value);
+                        const confidence = record.fieldConfidence[key];
+                        const numeric = ['quantity','unitPriceRaw','costPriceRaw','amountRaw','runningBalanceRaw'].includes(key);
+                        const options =
+                          key === 'currency'
+                            ? [{ value: 'rial', label: 'ریال' }, { value: 'toman', label: 'تومان' }, { value: 'unknown', label: 'نامشخص' }]
+                            : key === 'partyType'
+                              ? [{ value: 'customer', label: 'مشتری' }, { value: 'supplier', label: 'تأمین‌کننده' }, { value: 'both', label: 'هر دو' }, { value: 'unknown', label: 'نامشخص' }]
+                              : key === 'direction'
+                                ? [{ value: 'in', label: 'ورودی' }, { value: 'out', label: 'خروجی' }, { value: 'debit', label: 'بدهکار' }, { value: 'credit', label: 'بستانکار' }, { value: 'unknown', label: 'نامشخص' }]
+                                : null;
+                        return (
+                          <label key={key} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 min-w-0 space-y-1">
+                            <span className="block text-[10px] text-[var(--text-secondary)]">{label}</span>
+                            {options ? (
+                              <select
+                                aria-label={ariaLabel}
+                                value={fieldValue}
+                                disabled={!isEditable}
+                                onChange={(event) => updateRecordField(record, key as keyof HistoricalDocumentRecord, event.target.value)}
+                                className="w-full min-h-[34px] bg-transparent text-xs disabled:opacity-60"
+                              >
+                                {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                              </select>
+                            ) : (
+                              <input
+                                aria-label={ariaLabel}
+                                type={numeric ? 'number' : key === 'dateIso' ? 'date' : 'text'}
+                                step={numeric ? 1 : undefined}
+                                inputMode={numeric ? 'numeric' : undefined}
+                                value={fieldValue}
+                                disabled={!isEditable}
+                                onChange={(event) => updateRecordField(record, key as keyof HistoricalDocumentRecord, event.target.value)}
+                                className="w-full min-w-0 min-h-[34px] bg-transparent text-xs font-medium disabled:opacity-60"
+                              />
+                            )}
+                            {confidence !== undefined && (
+                              <span className="block text-[9px] text-[var(--text-tertiary)]">
+                                {t('اطمینان AI', 'AI confidence')}: {confidenceLabel(confidence)}
+                                {(record.manuallyEditedFields ?? []).includes(key) ? ` · ${t('اصلاح‌شده', 'edited')}` : ''}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
                     </div>
                     {record.warnings.length > 0 && (
                       <p className="text-[10px] text-[var(--status-warning)]">{record.warnings.join(' · ')}</p>
@@ -679,12 +737,12 @@ export function HistoricalDocumentIntakeModal({
                   </div>
                 );
               })}
-              {selected.analysis.records.length > 80 && (
+              {activeRecords.length > 80 && (
                 <div className="p-3 text-[11px] text-[var(--text-secondary)]">
                   {t('۸۰ ردیف نخست نمایش داده شده؛ خروجی CSV همه ردیف‌ها را دارد.', 'Showing first 80 rows. CSV contains all rows.')}
                 </div>
               )}
-              {selected.analysis.records.length === 0 && (
+              {activeRecords.length === 0 && (
                 <p className="p-5 text-xs text-[var(--text-secondary)] text-center">{t('ردیف قابل‌استخراجی تشخیص داده نشد.', 'No extractable rows were detected.')}</p>
               )}
             </div>
