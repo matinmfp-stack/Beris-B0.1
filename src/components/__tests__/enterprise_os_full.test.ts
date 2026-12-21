@@ -229,6 +229,20 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
     expect(confirmed.invoice.cogsTotalRial).toBe(1_800_000);
     expect(confirmed.invoice.costAllocations?.reduce((sum, item) => sum + item.qty, 0)).toBe(6);
 
+    const postedJournal = mem.prepare(
+      'SELECT lines_json FROM journal_entries WHERE reference_type = ? AND reference_id = ?'
+    ).get('invoice', invoiceDraft.invoice.id) as { lines_json: string };
+    const journalLines = JSON.parse(postedJournal.lines_json) as Array<{
+      accountCode: string;
+      debitRial: number;
+      creditRial: number;
+    }>;
+    expect(journalLines.find((line) => line.accountCode === '5200')?.debitRial).toBe(1_800_000);
+    expect(journalLines.find((line) => line.accountCode === '1200')?.creditRial).toBe(1_800_000);
+    expect(
+      journalLines.reduce((sum, line) => sum + line.debitRial, 0)
+    ).toBe(journalLines.reduce((sum, line) => sum + line.creditRial, 0));
+
     prod = mem
       .prepare('SELECT stock_qty, reserved_qty FROM products WHERE id = ?')
       .get('prd_1') as { stock_qty: number; reserved_qty: number };
