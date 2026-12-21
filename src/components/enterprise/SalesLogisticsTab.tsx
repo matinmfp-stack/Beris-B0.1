@@ -85,9 +85,9 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
 
   const [partyId, setPartyId] = useState('');
   const [warehouseId, setWarehouseId] = useState('');
-  const [productId, setProductId] = useState('');
-  const [qty, setQty] = useState('1');
-  const [priceRial, setPriceRial] = useState('');
+  const [orderLines, setOrderLines] = useState<Array<{ productId: string; qty: string; unitPriceRial: string }>>([
+    { productId: '', qty: '1', unitPriceRial: '' },
+  ]);
 
   // Dispatch modal-free inline controls
   const [dispatchQtyBySo, setDispatchQtyBySo] = useState<Record<string, string>>({});
@@ -100,13 +100,39 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
   const handleCreateOrder = async () => {
     const resolvedParty = partyId || workspace.parties[0]?.id;
     const resolvedWh = warehouseId || warehouses[0]?.id;
-    const prod = workspace.products.find((p) => p.id === productId) ?? workspace.products[0];
-    if (!resolvedParty || !resolvedWh || !prod) {
+    if (!resolvedParty || !resolvedWh || workspace.products.length === 0) {
       onError(t('ابتدا مشتری، انبار و حداقل یک کالا تعریف کنید.', 'Define a customer, warehouse, and product first.'));
       return;
     }
-    const orderQty = Math.max(1, Math.trunc(Number(qty) || 1));
-    const unitPriceRial = priceRial ? Math.max(0, Math.trunc(Number(priceRial))) : prod.unitPriceRial;
+
+    const normalizedLines = orderLines.map((line) => {
+      const product = workspace.products.find((item) => item.id === line.productId);
+      const quantity = Number(line.qty);
+      const rawPrice = line.unitPriceRial.trim() === '' ? product?.unitPriceRial : Number(line.unitPriceRial);
+      return {
+        product,
+        productId: line.productId,
+        qty: quantity,
+        unitPriceRial: rawPrice,
+      };
+    });
+    if (
+      normalizedLines.some((line) =>
+        !line.product ||
+        !Number.isSafeInteger(line.qty) ||
+        line.qty <= 0 ||
+        !Number.isSafeInteger(line.unitPriceRial) ||
+        Number(line.unitPriceRial) < 0
+      )
+    ) {
+      onError(t('کالا، تعداد و قیمت هر ردیف را بررسی کنید.', 'Check the product, quantity, and price on every line.'));
+      return;
+    }
+    const productIds = normalizedLines.map((line) => line.productId);
+    if (new Set(productIds).size !== productIds.length) {
+      onError(t('هر کالا را فقط یک بار اضافه کنید و تعداد را در همان ردیف وارد کنید.', 'Add each product once and enter its quantity on that line.'));
+      return;
+    }
 
     try {
       await mutateApiJson({
@@ -117,12 +143,15 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
         body: {
           partyId: resolvedParty,
           warehouseId: resolvedWh,
-          lines: [{ productId: prod.id, qty: orderQty, unitPriceRial }],
+          lines: normalizedLines.map((line) => ({
+            productId: line.productId,
+            qty: line.qty,
+            unitPriceRial: Number(line.unitPriceRial),
+          })),
         },
       });
-      setQty('1');
-      setPriceRial('');
-      await onSuccess(t('سفارش فروش پیش‌نویس ثبت شد (موجودی تغییر نکرد) ✓', 'Draft sales order created (stock unchanged) ✓'));
+      setOrderLines([{ productId: '', qty: '1', unitPriceRial: '' }]);
+      await onSuccess(t('سفارش فروش پیش‌نویس ثبت شد؛ موجودی هنوز تغییر نکرده است ✓', 'Draft sales order created; stock remains unchanged ✓'));
     } catch (err) {
       onError(err instanceof Error ? err.message : t('خطا در ثبت سفارش فروش.', 'Failed to create sales order.'));
     }
@@ -135,56 +164,89 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
           <h3 className="text-sm font-bold text-[var(--text-primary)]">
             {t('ثبت سفارش فروش جدید (SO)', 'New Sales Order (SO)')}
           </h3>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <select
               value={partyId}
               onChange={(e) => setPartyId(e.target.value)}
               className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              aria-label={t('مشتری سفارش', 'Order customer')}
             >
+              <option value="">{t('انتخاب مشتری', 'Select customer')}</option>
               {workspace.parties.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
             <select
               value={warehouseId}
               onChange={(e) => setWarehouseId(e.target.value)}
               className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+              aria-label={t('انبار سفارش', 'Order warehouse')}
             >
+              <option value="">{t('انتخاب انبار', 'Select warehouse')}</option>
               {warehouses.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                </option>
+                <option key={w.id} value={w.id}>{w.name}</option>
               ))}
             </select>
-            <select
-              value={productId}
-              onChange={(e) => setProductId(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
-            >
-              {workspace.products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-            <input
-              type="number"
-              min={1}
-              value={qty}
-              onChange={(e) => setQty(e.target.value)}
-              placeholder={t('تعداد', 'Qty')}
-              className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
-            />
-            <input
-              type="number"
-              min={0}
-              value={priceRial}
-              onChange={(e) => setPriceRial(e.target.value)}
-              placeholder={t('قیمت واحد (ریال)', 'Unit price (Rial)')}
-              className="min-h-[40px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
-            />
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                {t('اقلام سفارش', 'Order lines')}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOrderLines((prev) => [...prev, { productId: '', qty: '1', unitPriceRial: '' }])}
+                className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-xs font-semibold cursor-pointer"
+              >
+                {t('+ افزودن کالا', '+ Add product')}
+              </button>
+            </div>
+            {orderLines.map((line, index) => (
+              <div key={index} className="grid grid-cols-1 sm:grid-cols-[minmax(0,2fr)_minmax(72px,0.7fr)_minmax(110px,1fr)_auto] gap-2">
+                <select
+                  value={line.productId}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, productId: e.target.value } : item))}
+                  className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs"
+                  aria-label={t(`کالای ردیف ${index + 1}`, `Product line ${index + 1}`)}
+                >
+                  <option value="">{t('انتخاب کالا', 'Select product')}</option>
+                  {workspace.products.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name}</option>
+                  ))}
+                </select>
+                <input
+                  type="number"
+                  min={1}
+                  step={1}
+                  value={line.qty}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, qty: e.target.value } : item))}
+                  placeholder={t('تعداد', 'Qty')}
+                  aria-label={t(`تعداد ردیف ${index + 1}`, `Quantity line ${index + 1}`)}
+                  className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={line.unitPriceRial}
+                  onChange={(e) => setOrderLines((prev) => prev.map((item, i) => i === index ? { ...item, unitPriceRial: e.target.value } : item))}
+                  placeholder={t('قیمت واحد؛ خالی = قیمت کالا', 'Unit price; blank = product price')}
+                  aria-label={t(`قیمت ردیف ${index + 1}`, `Unit price line ${index + 1}`)}
+                  className="min-h-[38px] min-w-0 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-3 text-xs tabular-nums"
+                />
+                <button
+                  type="button"
+                  disabled={orderLines.length === 1}
+                  onClick={() => setOrderLines((prev) => prev.filter((_, i) => i !== index))}
+                  className="min-h-[38px] px-3 rounded-xl border border-[var(--border-hairline)] text-[var(--text-secondary)] disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label={t(`حذف ردیف ${index + 1}`, `Remove line ${index + 1}`)}
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+          </div>
+          <div className="flex justify-end">
             <button
               type="button"
               onClick={() => void handleCreateOrder()}
@@ -211,54 +273,55 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
           ) : (
             <div className="divide-y divide-[var(--border-hairline)] text-xs">
               {data?.orders.map((so) => {
-                const firstLine = so.lines[0];
-                const remaining = firstLine ? Math.max(0, firstLine.qty - (firstLine.deliveredQty ?? 0)) : 0;
+                const remainingLines = so.lines
+                  .map((line) => ({
+                    ...line,
+                    remainingQty: Math.max(0, line.qty - (line.deliveredQty ?? 0)),
+                    inputKey: `${so.id}:${line.productId}`,
+                  }))
+                  .filter((line) => line.remainingQty > 0);
                 const statusLabel = SO_STATUS_LABELS[so.status]
                   ? isEn
                     ? SO_STATUS_LABELS[so.status][1]
                     : SO_STATUS_LABELS[so.status][0]
                   : so.status;
                 return (
-                  <div key={so.id} className="py-2.5 space-y-2">
+                  <div key={so.id} className="py-2.5 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-bold">{so.number}</span>
                         <span className="text-[var(--text-secondary)]">
                           {' · '}{so.partyName} · {formatToman(so.totalAmountRial)}
                         </span>
-                        <div className="text-[11px] text-[var(--text-secondary)] tabular-nums">
+                        <div className="text-[11px] text-[var(--text-secondary)]">
                           {statusLabel}
                           {so.invoiceNumber && (
                             <span className="text-[var(--status-success)]">
                               {' · '}{t('فاکتور', 'Invoice')} {so.invoiceNumber}
                             </span>
                           )}
-                          {firstLine && (
-                            <>
-                              {' · '}{firstLine.productName}: {fmtNum(firstLine.deliveredQty ?? 0)}/{fmtNum(firstLine.qty)}
-                            </>
-                          )}
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-2">
                         {so.status === 'draft' && (
                           <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await mutateApiJson({
-                                url: `/api/enterprise/sales-orders/${so.id}/reserve`,
-                                method: 'POST',
-                                token: authToken,
-                                body: {},
-                              });
-                              await onSuccess(t(`موجودی سفارش ${so.number} رزرو شد ✓`, `Reserved stock for ${so.number} ✓`));
-                            } catch (err) {
-                              onError(err instanceof Error ? err.message : t('رزرو ناموفق بود.', 'Reserve failed.'));
-                            }
-                          }}
-                          className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
-                        >
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await mutateApiJson({
+                                  url: `/api/enterprise/sales-orders/${so.id}/reserve`,
+                                  method: 'POST',
+                                  token: authToken,
+                                  idempotencyKey: createIdempotencyKey(),
+                                  body: {},
+                                });
+                                await onSuccess(t(`موجودی سفارش ${so.number} رزرو شد ✓`, `Reserved stock for ${so.number} ✓`));
+                              } catch (err) {
+                                onError(err instanceof Error ? err.message : t('رزرو ناموفق بود.', 'Reserve failed.'));
+                              }
+                            }}
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold cursor-pointer"
+                          >
                             {t('رزرو موجودی', 'Reserve')}
                           </button>
                         )}
@@ -292,58 +355,83 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                       </div>
                     </div>
 
+                    <div className="space-y-1 rounded-xl bg-[var(--bg-canvas)]/70 px-3 py-2">
+                      {so.lines.map((line) => (
+                        <div key={line.productId} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-[var(--text-secondary)]">{line.productName}</span>
+                          <span className="font-medium tabular-nums">
+                            {fmtNum(line.deliveredQty ?? 0)} / {fmtNum(line.qty)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
                     {data.permissions.canDispatch &&
-                      firstLine &&
-                      remaining > 0 &&
+                      remainingLines.length > 0 &&
                       so.status !== 'cancelled' &&
                       so.status !== 'delivered' && (
-                        <div className="flex flex-wrap items-center gap-2 pt-1">
-                          <input
-                            type="number"
-                            min={1}
-                            max={remaining}
-                            value={dispatchQtyBySo[so.id] ?? String(remaining)}
-                            onChange={(e) => setDispatchQtyBySo((prev) => ({ ...prev, [so.id]: e.target.value }))}
-                            className="min-h-[32px] w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs tabular-nums"
-                            aria-label={t('مقدار ارسال', 'Dispatch qty')}
-                          />
+                        <div className="space-y-2 pt-1">
                           <input
                             type="text"
                             value={driverBySo[so.id] ?? ''}
                             onChange={(e) => setDriverBySo((prev) => ({ ...prev, [so.id]: e.target.value }))}
                             placeholder={t('نام راننده/پیک', 'Driver name')}
-                            className="min-h-[32px] flex-1 min-w-[120px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
+                            className="min-h-[32px] w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs"
                           />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              const sendQty = Math.max(1, Math.min(remaining, Math.trunc(Number(dispatchQtyBySo[so.id] ?? remaining))));
-                              try {
-                                await mutateApiJson({
-                                  url: '/api/enterprise/deliveries',
-                                  method: 'POST',
-                                  token: authToken,
-                                  idempotencyKey: createIdempotencyKey(),
-                                  body: {
-                                    salesOrderId: so.id,
-                                    driverName: driverBySo[so.id] ?? '',
-                                    lines: [{ productId: firstLine.productId, qty: sendQty }],
-                                  },
-                                });
-                                setDispatchQtyBySo((prev) => {
-                                  const next = { ...prev };
-                                  delete next[so.id];
-                                  return next;
-                                });
-                                await onSuccess(t(`حواله ارسال ${fmtNum(sendQty)} عدد ثبت شد ✓`, `Dispatched ${sendQty} units ✓`));
-                              } catch (err) {
-                                onError(err instanceof Error ? err.message : t('خطا در ارسال حواله.', 'Dispatch failed.'));
-                              }
-                            }}
-                            className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
-                          >
-                            {t('ارسال حواله', 'Dispatch')}
-                          </button>
+                          {remainingLines.map((line) => (
+                            <div key={line.productId} className="flex flex-wrap items-center gap-2">
+                              <span className="min-w-[110px] flex-1 text-[11px] text-[var(--text-secondary)]">
+                                {line.productName} · {t('مانده', 'Remaining')} {fmtNum(line.remainingQty)}
+                              </span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={line.remainingQty}
+                                value={dispatchQtyBySo[line.inputKey] ?? String(line.remainingQty)}
+                                onChange={(e) => setDispatchQtyBySo((prev) => ({ ...prev, [line.inputKey]: e.target.value }))}
+                                className="min-h-[32px] w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] px-2 text-xs tabular-nums"
+                                aria-label={t(`مقدار ارسال ${line.productName}`, `Dispatch quantity ${line.productName}`)}
+                              />
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const sendQty = Math.max(
+                                    1,
+                                    Math.min(line.remainingQty, Math.trunc(Number(dispatchQtyBySo[line.inputKey] ?? line.remainingQty)))
+                                  );
+                                  try {
+                                    await mutateApiJson({
+                                      url: '/api/enterprise/deliveries',
+                                      method: 'POST',
+                                      token: authToken,
+                                      idempotencyKey: createIdempotencyKey(),
+                                      body: {
+                                        salesOrderId: so.id,
+                                        driverName: driverBySo[so.id] ?? '',
+                                        lines: [{ productId: line.productId, qty: sendQty }],
+                                      },
+                                    });
+                                    setDispatchQtyBySo((prev) => {
+                                      const next = { ...prev };
+                                      delete next[line.inputKey];
+                                      return next;
+                                    });
+                                    await onSuccess(
+                                      t(
+                                        `حواله ارسال ${fmtNum(sendQty)} عدد از «${line.productName}» ثبت شد ✓`,
+                                        `Dispatched ${sendQty} units of ${line.productName} ✓`
+                                      )
+                                    );
+                                  } catch (err) {
+                                    onError(err instanceof Error ? err.message : t('خطا در ارسال حواله.', 'Dispatch failed.'));
+                                  }
+                                }}
+                                className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary)] text-white text-xs font-semibold cursor-pointer"
+                              >
+                                {t('ارسال این کالا', 'Dispatch this item')}
+                              </button>
+                            </div>
+                          ))}
                         </div>
                       )}
                   </div>
