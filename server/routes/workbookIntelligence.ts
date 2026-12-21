@@ -1,0 +1,140 @@
+import type { Express } from 'express';
+import { appendAuditLog, db } from '../db.ts';
+import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
+import { createRateLimiter } from '../middleware/security.ts';
+import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';
+
+function createWorkbookAnalysisLimiter() {
+  return createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 4,
+    message: 'تعداد تحلیل فایل‌های Excel بیش از حد مجاز است. کمی بعد دوباره امتحان کنید.',
+    db,
+    bucketPrefix: 'ai_workbook',
+  });
+}
+
+export function registerWorkbookIntelligenceRoutes(app: Express): void {
+  const limiter = createWorkbookAnalysisLimiter();
+
+  app.post(
+    '/api/ai/workbooks/analyze',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    limiter,
+    async (req: AuthenticatedRequest, res) => {
+      const session = req.session!;
+      const { workbookDataUrl, sourceName, confirmExternalAnalysis } = req.body ?? {};
+      if (confirmExternalAnalysis !== true) {
+        res.status(400).json({ error: 'برای ارسال نمونه‌های ماسک‌شده ساختار فایل به سرویس هوش مصنوعی، تأیید صریح لازم است.' });
+        return;
+      }
+      if (typeof workbookDataUrl !== 'string' || workbookDataUrl.length > 13_000_000) {
+        res.status(413).json({ error: 'فایل Excel معتبر نیست یا از سقف حجم مجاز بیشتر است.' });
+        return;
+      }
+      if (typeof sourceName !== 'string' || !/\.xlsx$/i.test(sourceName.trim())) {
+        res.status(400).json({ error: 'فعلاً فقط فایل Excel با فرمت XLSX قابل تحلیل است.' });
+        return;
+      }
+      const match = workbookDataUrl.match(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'ساختار فایل ارسالی معتبر نیست؛ فایل XLSX را دوباره انتخاب کنید.' });
+        return;
+      }
+
+      try {
+        const buffer = Buffer.from(match[1], 'base64');
+        if (buffer.length < 100 || buffer.length > 9 * 1024 * 1024) {
+          res.status(413).json({ error: 'حجم فایل XLSX باید کمتر از ۹ مگابایت باشد.' });
+          return;
+        }
+        if (buffer.readUInt32LE(0) !== 0x04034b50) {
+          res.status(400).json({ error: 'فایل انتخاب‌شده یک Workbook استاندارد XLSX نیست.' });
+          return;
+        }
+
+        const cleanName = sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180);
+        const analyzed = await analyzeWorkbookWithAi(buffer, cleanName);
+        const prior = db.prepare(
+          "SELECT id, analysis_json, provider_name, model_id, created_at_iso " +
+          "FROM ai_workbook_analyses " +
+          "WHERE business_id = ? AND created_by_user_id = ? AND source_sha256 = ? LIMIT 1"
+        ).get(session.businessId, session.userId, analyzed.evidence.sha256) as
+          | { id: string; analysis_json: string; provider_name: string; model_id: string; created_at_iso: string }
+          | undefined;
+
+        const analysisId = prior?.id ?? ('wba_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
+        const createdAtIso = prior?.created_at_iso ?? new Date().toISOString();
+        const result = {
+          analysisId,
+          sourceName: cleanName,
+          createdAtIso,
+          evidence: analyzed.evidence,
+          interpretation: analyzed.interpretation,
+          providerName: analyzed.providerName,
+          modelId: analyzed.modelId,
+        };
+        if (!prior) {
+          db.prepare(
+            "INSERT INTO ai_workbook_analyses (" +
+            "id, business_id, created_by_user_id, source_name, source_sha256, " +
+            "evidence_json, interpretation_json, provider_name, model_id, created_at_iso" +
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+          ).run(
+            analysisId, session.businessId, session.userId, cleanName, analyzed.evidence.sha256,
+            JSON.stringify(analyzed.evidence), JSON.stringify(analyzed.interpretation),
+            analyzed.providerName, analyzed.modelId, createdAtIso
+          );
+        }
+
+        appendAuditLog({
+          businessId: session.businessId,
+          userId: session.userId,
+          userName: session.name,
+          userRole: session.role,
+          action: 'تحلیل ساختار Workbook با هوش مصنوعی',
+          targetType: 'ai_workbook_analysis',
+          targetId: analysisId,
+          summary: 'ساختار ' + cleanName + ' تحلیل شد؛ ' +
+            analyzed.evidence.sheetCount + ' شیت و ' + analyzed.evidence.estimatedDataRows +
+            ' ردیف شناسایی شد. فایل اصلی ذخیره نشد.',
+        });
+        res.status(prior ? 200 : 201).json({ ...result, duplicateAnalysis: Boolean(prior) });
+      } catch (error) {
+        res.status(400).json({
+          error: error instanceof Error ? error.message : 'تحلیل Workbook ناموفق بود.',
+        });
+      }
+    }
+  );
+
+  app.get(
+    '/api/ai/workbooks',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    (req: AuthenticatedRequest, res) => {
+      const session = req.session!;
+      const rows = db.prepare(
+        "SELECT id, source_name, source_sha256, evidence_json, interpretation_json, " +
+        "provider_name, model_id, created_at_iso FROM ai_workbook_analyses " +
+        "WHERE business_id = ? AND created_by_user_id = ? ORDER BY created_at_iso DESC LIMIT 20"
+      ).all(session.businessId, session.userId) as Array<{
+        id: string; source_name: string; source_sha256: string; evidence_json: string;
+        interpretation_json: string; provider_name: string; model_id: string; created_at_iso: string;
+      }>;
+      res.json({
+        documents: rows.map((row) => ({
+          analysisId: row.id,
+          sourceName: row.source_name,
+          sourceSha256: row.source_sha256,
+          evidence: JSON.parse(row.evidence_json),
+          interpretation: JSON.parse(row.interpretation_json),
+          providerName: row.provider_name,
+          modelId: row.model_id,
+          createdAtIso: row.created_at_iso,
+        })),
+      });
+    }
+  );
+}
