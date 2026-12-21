@@ -71,18 +71,18 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     return isWarehouseAllowedFailClosed('explicit_only', policy?.allowedWarehouseIds ?? [], warehouseId);
   };
 
-  const orders = (
+  const visibleOrderRows = (
     db
       .prepare('SELECT * FROM sales_orders WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
       .all(actor.businessId) as Array<Record<string, unknown>>
-  )
-    .filter((r) => {
-      const pid = String(r.party_id);
-      const wid = String(r.warehouse_id);
-      if (assignedPartyIds !== null && !assignedPartyIds.has(pid)) return false;
-      return allowWarehouse(wid);
-    })
-    .map((r) => ({
+  ).filter((r) => {
+    const pid = String(r.party_id);
+    const wid = String(r.warehouse_id);
+    if (assignedPartyIds !== null && !assignedPartyIds.has(pid)) return false;
+    return allowWarehouse(wid);
+  });
+  const visibleOrderIds = new Set(visibleOrderRows.map((row) => String(row.id)));
+  const orders = visibleOrderRows.map((r) => ({
       id: String(r.id),
       number: String(r.number),
       partyId: String(r.party_id),
@@ -100,6 +100,10 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     db
       .prepare('SELECT * FROM inventory_reservations WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
       .all(actor.businessId) as Array<Record<string, unknown>>
+  ).filter((r) =>
+    assignedPartyIds !== null
+      ? visibleOrderIds.has(String(r.sales_order_id))
+      : allowWarehouse(String(r.warehouse_id))
   ).map((r) => ({
     id: String(r.id),
     salesOrderId: String(r.sales_order_id),
@@ -114,7 +118,13 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     db
       .prepare('SELECT * FROM delivery_orders WHERE business_id = ? ORDER BY created_at_iso DESC LIMIT 100')
       .all(actor.businessId) as Array<Record<string, unknown>>
-  ).map((r) => ({
+  ).filter((r) => {
+    if (assignedPartyIds !== null) {
+      return assignedPartyIds.has(String(r.party_id)) &&
+        (!r.sales_order_id || visibleOrderIds.has(String(r.sales_order_id)));
+    }
+    return allowWarehouse(String(r.warehouse_id));
+  }).map((r) => ({
     id: String(r.id),
     number: String(r.number),
     salesOrderId: r.sales_order_id ? String(r.sales_order_id) : null,
@@ -161,7 +171,7 @@ export function createSalesOrderTx(
   }
 ) {
   const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'accountant' && roleId !== 'sales') {
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales') {
     throw new HttpServiceError(403, 'مجوز ثبت سفارش فروش را ندارید.');
   }
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
@@ -265,7 +275,7 @@ export function reserveSalesOrderInventoryTx(
   salesOrderId: string
 ) {
   const roleId = getEffectiveRole(db, actor);
-  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales' && roleId !== 'warehouse' && roleId !== 'accountant') {
+  if (actor.role !== 'owner' && roleId !== 'admin' && roleId !== 'sales' && roleId !== 'warehouse') {
     throw new HttpServiceError(403, 'مجوز رزرو موجودی سفارش فروش را ندارید.');
   }
 

@@ -21,6 +21,7 @@ import {
   resolveEffectiveUserAuthorities,
   revokePermissionDelegationTx,
 } from '../../../server/services/organizationService.ts';
+import { filterWorkPodsForActor } from '../../../server/services/workspaceScopeService.ts';
 import {
   canViewAiMission,
   canViewTask,
@@ -279,6 +280,27 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
       enabledModules: [],
     });
     expect(resolveAuthorizedWorkspaces(ownerCtx)).toHaveLength(22);
+  });
+
+  it('scopes Work Pods by membership or direct participation, not accountant status', () => {
+    const pod = {
+      id: 'pod_private',
+      nameFa: 'گروه خصوصی',
+      memberUserIds: ['u_wh'],
+      allowedKinds: [],
+      autoDraftForTargetRole: false,
+      pinnedNotes: [],
+      items: [
+        { id: 'handoff_1', createdByUserId: 'u_wh', assignedToUserId: 'u_sales' },
+        { id: 'handoff_2', createdByUserId: 'u_wh', assignedToUserId: null },
+      ],
+    };
+    expect(filterWorkPodsForActor([pod], 'u_acc', false)).toHaveLength(0);
+    const directlyInvolved = filterWorkPodsForActor([pod], 'u_sales', false);
+    expect(directlyInvolved).toHaveLength(1);
+    expect(directlyInvolved[0].items.map((item) => item.id)).toEqual(['handoff_1']);
+    expect(filterWorkPodsForActor([pod], 'u_wh', false)[0].items).toHaveLength(2);
+    expect(filterWorkPodsForActor([pod], 'u_acc', true)).toHaveLength(1);
   });
 
   it('fails closed for AI missions with explicit warehouse scopes', () => {

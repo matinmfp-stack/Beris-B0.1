@@ -200,6 +200,8 @@ export const ROLE_PERMISSION_TEMPLATES: Record<RoleId, readonly GranularPermissi
     'finance.expense.manage',
     'finance.reports.read',
     'finance.period.lock',
+    'procurement.request.create',
+    'procurement.request.approve',
     // Read-only context needed to verify financial source docs
     'sales.customer.read',
     'procurement.supplier.read',
