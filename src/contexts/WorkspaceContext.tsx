@@ -1,4 +1,4 @@
-import { createContext, type ReactNode, useCallback, useContext, useMemo, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { EffectivePermissionContext } from '../engine/authorization.ts';
 import type { RoleId } from '../engine/osContracts.ts';
 import type { EnabledModule, UserAccount, Warehouse } from '../engine/types.ts';
@@ -25,6 +25,7 @@ export interface WorkspaceUiPreferences {
   accentTheme: AccentThemeId;
   hiddenNavGroups: string[];
   navGroupOrder: string[];
+  preferredWorkspaceId?: string;
 }
 
 const DEFAULT_EXPANDED_GROUPS: Record<string, boolean> = {
@@ -125,6 +126,10 @@ function loadPreferences(businessId: string, userId: string, roleId: string): Wo
         Array.isArray(parsed.navGroupOrder) && parsed.navGroupOrder.length > 0
           ? parsed.navGroupOrder.map(String)
           : DEFAULT_NAV_GROUP_ORDER,
+      preferredWorkspaceId:
+        typeof parsed.preferredWorkspaceId === 'string' && parsed.preferredWorkspaceId.trim()
+          ? parsed.preferredWorkspaceId.trim()
+          : undefined,
     };
   } catch {
     return makeDefaultPrefs();
@@ -253,6 +258,12 @@ export function WorkspaceProvider({
     loadPreferences(activeOrganization.id, activeUser.id, activeRoleId)
   );
 
+  // The provider can stay mounted while the user changes role or organization.
+  // Reload each scope so one role never inherits another role's interface state.
+  useEffect(() => {
+    setUiPrefs(loadPreferences(activeOrganization.id, activeUser.id, activeRoleId));
+  }, [activeOrganization.id, activeUser.id, activeRoleId]);
+
   const updatePrefs = useCallback(
     (updater: (prev: WorkspaceUiPreferences) => WorkspaceUiPreferences) => {
       setUiPrefs((prev) => {
@@ -366,14 +377,13 @@ export function WorkspaceProvider({
     [authContext, activeRoleId]
   );
 
-  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<WorkspaceId | null>(null);
-
   const activeWorkspaceId = useMemo<WorkspaceId | null>(() => {
-    if (selectedWorkspaceId && authorizedWorkspaces.some((w) => w.id === selectedWorkspaceId)) {
-      return selectedWorkspaceId;
+    const preferred = uiPrefs.preferredWorkspaceId as WorkspaceId | undefined;
+    if (preferred && authorizedWorkspaces.some((w) => w.id === preferred)) {
+      return preferred;
     }
     return pickDefaultWorkspaceId(authorizedWorkspaces, activeRoleId);
-  }, [selectedWorkspaceId, authorizedWorkspaces, activeRoleId]);
+  }, [uiPrefs.preferredWorkspaceId, authorizedWorkspaces, activeRoleId]);
 
   const activeWorkspaceDef = useMemo<WorkspaceDefinition | null>(
     () => authorizedWorkspaces.find((w) => w.id === activeWorkspaceId) ?? null,
@@ -386,10 +396,10 @@ export function WorkspaceProvider({
       if (!authorizedWorkspaces.some((w) => w.id === workspaceId)) {
         return false;
       }
-      setSelectedWorkspaceId(workspaceId);
+      updatePrefs((prev) => ({ ...prev, preferredWorkspaceId: workspaceId }));
       return true;
     },
-    [authorizedWorkspaces]
+    [authorizedWorkspaces, updatePrefs]
   );
 
   const value = useMemo<WorkspaceContextValue>(

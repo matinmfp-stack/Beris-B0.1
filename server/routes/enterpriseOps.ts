@@ -165,12 +165,13 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     requireAuth,
     requirePermission('system.permissions.manage'),
     (req: AuthenticatedRequest, res) => {
-    try {
-      res.status(201).json(createPermissionDelegationTx(db, actorFrom(req), req.body ?? {}));
-    } catch (err) {
-      handleErr(res, err, 'خطا در ثبت تفویض اختیار.');
+      try {
+        res.status(201).json(createPermissionDelegationTx(db, actorFrom(req), req.body ?? {}));
+      } catch (err) {
+        handleErr(res, err, 'خطا در ثبت تفویض اختیار.');
+      }
     }
-  });
+  );
 
   app.post(
     '/api/enterprise/org/delegations/:id/revoke',
