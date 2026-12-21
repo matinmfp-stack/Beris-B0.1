@@ -270,7 +270,13 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
     }
   });
 
-  app.post('/api/enterprise/procurement/grns', requireAuth, requirePermission('inventory.receipt.confirm'), (req: AuthenticatedRequest, res) => {
+  app.post(
+    '/api/enterprise/procurement/grns',
+    requireAuth,
+    requirePermission('inventory.receipt.confirm', {
+      getTarget: (req) => ({ warehouseId: String(req.body?.warehouseId ?? '') || null }),
+    }),
+    (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -293,7 +299,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/procurement/inspections/:id/resolve',
     requireAuth,
-    requirePermission('inventory.quality.resolve'),
+    requirePermission('inventory.quality.resolve', {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM quality_inspections WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(
@@ -386,7 +399,13 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.get(
     '/api/enterprise/sales-logistics',
     requireAuth,
-    requireAnyPermission(['sales.customer.read', 'inventory.movement.create']), (req: AuthenticatedRequest, res) => {
+    requireAnyPermission(['sales.customer.read', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const ctx = resolveEffectiveAuthContext(db, actorFrom(req));
+        return { warehouseId: ctx.scopes.allowedWarehouseIds[0] ?? null };
+      },
+    }),
+    (req: AuthenticatedRequest, res) => {
     try {
       res.json(getSalesLogisticsOverview(db, actorFrom(req)));
     } catch (err) {
@@ -417,7 +436,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/sales-orders/:id/reserve',
     requireAuth,
-    requireAnyPermission(['sales.order.manage', 'inventory.movement.create']),
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(reserveSalesOrderInventoryTx(db, actorFrom(req), String(req.params.id)));
@@ -430,7 +456,15 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/deliveries',
     requireAuth,
-    requireAnyPermission(['sales.order.manage', 'inventory.movement.create']), (req: AuthenticatedRequest, res) => {
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.body?.salesOrderId ?? ''), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
+    (req: AuthenticatedRequest, res) => {
     const s = req.session!;
     const idemKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
     try {
@@ -453,7 +487,14 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
   app.post(
     '/api/enterprise/deliveries/:id/status',
     requireAuth,
-    requireAnyPermission(['sales.order.manage', 'inventory.movement.create']),
+    requireAnyPermission(['sales.order.manage', 'inventory.movement.create'], {
+      getTarget: (req) => {
+        const row = db.prepare(
+          'SELECT warehouse_id FROM delivery_orders WHERE id = ? AND business_id = ?'
+        ).get(String(req.params.id), req.session!.businessId) as { warehouse_id: string } | undefined;
+        return { warehouseId: row?.warehouse_id ?? null };
+      },
+    }),
     (req: AuthenticatedRequest, res) => {
       try {
         res.json(

@@ -147,3 +147,66 @@ export function requirePermission(
     next();
   };
 }
+
+/**
+ * Allows a request when any one declared permission is valid for the target scope.
+ * Used for shared workflows where Sales and Warehouse have separate valid capabilities.
+ */
+export function requireAnyPermission(
+  permissions: readonly GranularPermission[],
+  options?: {
+    database?: DatabaseSync;
+    getTarget?: (req: AuthenticatedRequest) => ScopeCheckTarget;
+    auditDenied?: boolean;
+  }
+) {
+  if (permissions.length === 0) {
+    throw new Error('requireAnyPermission needs at least one permission.');
+  }
+
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
+    const session = req.session;
+    if (!session) {
+      res.status(401).json({ error: 'نشست کاربری معتبر نیست. لطفاً وارد شوید.' });
+      return;
+    }
+
+    const database = options?.database ?? defaultDb;
+    const ctx = resolveEffectiveAuthContext(database, {
+      userId: session.userId,
+      businessId: session.businessId,
+      role: session.role,
+    });
+    const target = options?.getTarget ? options.getTarget(req) : {};
+    const decisions = permissions.map((permission) => ({
+      permission,
+      decision: evaluateGranularPermission(ctx, permission, target),
+    }));
+
+    if (!decisions.some((item) => item.decision.allowed)) {
+      const reason = decisions
+        .map((item) => item.decision.reasonFa)
+        .find(Boolean) ?? 'مجوز انجام این عملیات را ندارید.';
+      if (options?.auditDenied !== false) {
+        try {
+          insertAuditLogRow(database, {
+            businessId: session.businessId,
+            userId: session.userId,
+            userName: session.name,
+            userRole: session.role,
+            action: 'رد دسترسی سرور (Authorization Denied)',
+            targetType: 'security',
+            targetId: permissions.join(','),
+            summary: `تلاش ناموفق برای ${req.method} ${req.path} — ${reason}`,
+          });
+        } catch {
+          // Audit logging must never crash request handling.
+        }
+      }
+      res.status(403).json({ error: reason });
+      return;
+    }
+
+    next();
+  };
+}

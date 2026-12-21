@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import express from 'express';
 import http from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { buildEffectivePermissionContext } from '../../engine/authorization.ts';
+import { buildEffectivePermissionContext, evaluateGranularPermission } from '../../engine/authorization.ts';
 import { evaluateSegregationOfDuties } from '../../engine/segregationOfDuties.ts';
 import {
   WORKSPACE_REGISTRY,
@@ -301,6 +301,33 @@ describe('BERIS 3.0 — Workstream B: 22 Workspaces, Work Center & AI Isolation'
     expect(directlyInvolved[0].items.map((item) => item.id)).toEqual(['handoff_1']);
     expect(filterWorkPodsForActor([pod], 'u_wh', false)[0].items).toHaveLength(2);
     expect(filterWorkPodsForActor([pod], 'u_acc', true)).toHaveLength(1);
+  });
+
+  it('grants the buyer explicit scoped permissions for receipt, quality and matching actions', () => {
+    const buyerCtx = buildEffectivePermissionContext({
+      userId: 'u_b',
+      businessId: 'biz_1',
+      baseUserRole: 'buyer',
+      effectiveRoleId: 'buyer',
+      policy: {
+        userId: 'u_b',
+        fullName: 'خریدار',
+        role: 'buyer',
+        active: true,
+        shift: { daysOfWeek: [0, 1, 2, 3, 4, 5, 6], startTime: '00:00', endTime: '23:59', timezone: 'Asia/Tehran' },
+        approvalLimitRial: 5_000_000,
+        allowedWarehouseIds: ['wh_1'],
+        allowedCustomerGroupIds: [],
+        canOverrideAfterHours: false,
+        canAccessPayroll: false,
+      },
+      enabledModules: [],
+    });
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', { warehouseId: 'wh_1' }).allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.quality.resolve', { warehouseId: 'wh_1' }).allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'procurement.three_way_match.manage').allowed).toBe(true);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', { warehouseId: 'wh_other' }).allowed).toBe(false);
+    expect(evaluateGranularPermission(buyerCtx, 'inventory.receipt.confirm', {}).allowed).toBe(false);
   });
 
   it('fails closed for AI missions with explicit warehouse scopes', () => {
