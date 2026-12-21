@@ -68,7 +68,7 @@ function fixtureWorkbook(): Buffer {
     '</sheetData></worksheet>';
   const to = '<worksheet><sheetData>' +
     '<row r="1"><c r="A1" t="s"><v>12</v></c><c r="B1" t="s"><v>13</v></c><c r="C1" t="s"><v>14</v></c><c r="D1" t="s"><v>15</v></c></row>' +
-    '<row r="2"><c r="A2" t="s"><v>12</v></c><c r="B2" t="s"><v>16</v></c><c r="C2" t="s"><v>17</v></c><c r="D2"><f>"PO"!A2</f><v>PO-001</v></c></row>' +
+    '<row r="2"><c r="A2" t="s"><v>12</v></c><c r="B2" t="s"><v>16</v></c><c r="C2" t="s"><v>17</v></c><c r="D2"><f>'PO'!A2</f><v>PO-001</v></c></row>' +
     '</sheetData></worksheet>';
   return zip([
     { name: 'xl/workbook.xml', text: workbook },

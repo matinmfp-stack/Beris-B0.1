@@ -1,4 +1,5 @@
 import type { Express } from 'express';
+import { createHash } from 'node:crypto';
 import { appendAuditLog, db } from '../db.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { createRateLimiter } from '../middleware/security.ts';
@@ -55,17 +56,34 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
         }
 
         const cleanName = sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180);
-        const analyzed = await analyzeWorkbookWithAi(buffer, cleanName);
+        const sourceHash = createHash('sha256').update(buffer).digest('hex');
         const prior = db.prepare(
-          "SELECT id, analysis_json, provider_name, model_id, created_at_iso " +
-          "FROM ai_workbook_analyses " +
-          "WHERE business_id = ? AND created_by_user_id = ? AND source_sha256 = ? LIMIT 1"
-        ).get(session.businessId, session.userId, analyzed.evidence.sha256) as
-          | { id: string; analysis_json: string; provider_name: string; model_id: string; created_at_iso: string }
+          "SELECT id, source_name, evidence_json, interpretation_json, provider_name, model_id, created_at_iso " +
+          "FROM ai_workbook_analyses WHERE business_id = ? AND created_by_user_id = ? AND source_sha256 = ? LIMIT 1"
+        ).get(session.businessId, session.userId, sourceHash) as
+          | {
+              id: string; source_name: string; evidence_json: string; interpretation_json: string;
+              provider_name: string; model_id: string; created_at_iso: string;
+            }
           | undefined;
 
-        const analysisId = prior?.id ?? ('wba_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8));
-        const createdAtIso = prior?.created_at_iso ?? new Date().toISOString();
+        if (prior) {
+          res.status(200).json({
+            analysisId: prior.id,
+            sourceName: prior.source_name,
+            createdAtIso: prior.created_at_iso,
+            evidence: JSON.parse(prior.evidence_json),
+            interpretation: JSON.parse(prior.interpretation_json),
+            providerName: prior.provider_name,
+            modelId: prior.model_id,
+            duplicateAnalysis: true,
+          });
+          return;
+        }
+
+        const analyzed = await analyzeWorkbookWithAi(buffer, cleanName);
+        const analysisId = 'wba_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        const createdAtIso = new Date().toISOString();
         const result = {
           analysisId,
           sourceName: cleanName,
@@ -75,20 +93,18 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
           providerName: analyzed.providerName,
           modelId: analyzed.modelId,
         };
-        if (!prior) {
-          db.prepare(
-            "INSERT INTO ai_workbook_analyses (" +
-            "id, business_id, created_by_user_id, source_name, source_sha256, " +
-            "evidence_json, interpretation_json, provider_name, model_id, created_at_iso" +
-            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-          ).run(
-            analysisId, session.businessId, session.userId, cleanName, analyzed.evidence.sha256,
-            JSON.stringify(analyzed.evidence), JSON.stringify(analyzed.interpretation),
-            analyzed.providerName, analyzed.modelId, createdAtIso
-          );
-        }
+        db.prepare(
+          "INSERT OR IGNORE INTO ai_workbook_analyses (" +
+          "id, business_id, created_by_user_id, source_name, source_sha256, " +
+          "evidence_json, interpretation_json, provider_name, model_id, created_at_iso" +
+          ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        ).run(
+          analysisId, session.businessId, session.userId, cleanName, sourceHash,
+          JSON.stringify(analyzed.evidence), JSON.stringify(analyzed.interpretation),
+          analyzed.providerName, analyzed.modelId, createdAtIso
+        );
 
-        appendAuditLog({
+                appendAuditLog({
           businessId: session.businessId,
           userId: session.userId,
           userName: session.name,

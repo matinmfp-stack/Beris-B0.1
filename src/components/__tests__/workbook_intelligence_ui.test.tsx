@@ -108,7 +108,7 @@ describe('Workbook intelligence modal', () => {
 
     expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();
     expect(screen.getByText('دفتر خرید')).toBeTruthy();
-    expect(screen.getByText('فرمول ناسازگار')).toBeTruthy();
+    expect(screen.getByText(/فرمول ناسازگار/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

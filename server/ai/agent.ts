@@ -328,6 +328,7 @@ function executeDeterministicTool(
 
   switch (toolName) {
     case 'search_parties': {
+      if (!hasPermission('sales.customer.read', 'procurement.supplier.read', 'finance.reports.read')) return denied();
       const q = String(args.query ?? '').trim();
       const balances = computePartyBalances(
         snapshot.parties,
@@ -374,7 +375,7 @@ function executeDeterministicTool(
           stockQty: p.stockQty,
           reorderPoint: p.reorderPoint ?? p.minStockThreshold,
           unitPriceToman: Math.round(p.unitPriceRial / 10),
-          costPriceToman: Math.round(p.costPriceRial / 10),
+          costPriceToman: hasPermission('inventory.cost.read') ? Math.round(p.costPriceRial / 10) : null,
         })),
         expiringBatchesNext60Days: expiring.map((e) => ({
           lotNumber: e.batch.lotNumber,
@@ -422,6 +423,7 @@ function executeDeterministicTool(
     }
 
     case 'query_invoices': {
+      if (!hasPermission('sales.customer.read', 'procurement.supplier.read', 'finance.journal.read', 'finance.reports.read')) return denied();
       const statusFilter = String(args.status ?? '').trim();
       const partyQuery = String(args.partyQuery ?? '').trim();
       const filtered = snapshot.invoices.filter((inv) => {
@@ -446,6 +448,7 @@ function executeDeterministicTool(
     }
 
     case 'detect_anomalies': {
+      if (!hasPermission('finance.reports.read')) return denied();
       const anomalies = scanBusinessAnomalies(snapshot, today);
       return {
         count: anomalies.length,
@@ -460,6 +463,9 @@ function executeDeterministicTool(
     }
 
     case 'prepare_document_draft': {
+      const requestedType = args.invoiceType === 'purchase' ? 'purchase' : 'sale';
+      if (requestedType === 'sale' && !hasPermission('sales.invoice.create', 'sales.quote.create')) return denied();
+      if (requestedType === 'purchase' && !hasPermission('procurement.purchase_order.create', 'procurement.purchase_order.approve')) return denied();
       const partyQuery = String(args.partyName ?? '').trim();
       const matchedParty = snapshot.parties.find((p) => persianMatch(p.name, partyQuery));
       if (!matchedParty) {
@@ -864,6 +870,9 @@ export async function runBusinessAgent(params: {
           if (tool.name === 'simulate_check_bounce') return permissions.includes('finance.check.read') || permissions.includes('finance.reports.read');
           if (tool.name === 'analyze_supplier_prices') return permissions.includes('procurement.supplier.read') || permissions.includes('finance.reports.read');
           if (tool.name === 'search_products_and_stock') return permissions.includes('inventory.item.read');
+          if (tool.name === 'search_parties') return permissions.includes('sales.customer.read') || permissions.includes('procurement.supplier.read') || permissions.includes('finance.reports.read');
+          if (tool.name === 'query_invoices') return permissions.includes('sales.customer.read') || permissions.includes('procurement.supplier.read') || permissions.includes('finance.journal.read') || permissions.includes('finance.reports.read');
+          if (tool.name === 'detect_anomalies') return permissions.includes('finance.reports.read');
           return true;
         }) as Parameters<typeof client.interactions.create>[0]['tools'],
         store: false,

@@ -35,6 +35,7 @@ export interface WorkbookSheetEvidence {
   formulaWithoutCachedValueCount: number;
   unsupportedFormulaCount: number;
   unsupportedFormulaExamples: string[];
+  formulaExamples: string[];
   formulaSheetDependencies: string[];
   warnings: string[];
 }
@@ -102,7 +103,7 @@ const MAX_ROWS_PER_SHEET = 125_000;
 const MAX_TOTAL_ROWS = 150_000;
 const MAX_POPULATED_CELLS = 1_500_000;
 const MAX_COLUMNS = 100;
-const MAX_AI_EVIDENCE_CHARS = 36_000;
+const MAX_AI_EVIDENCE_CHARS = 90_000;
 
 function xmlDecode(value: string): string {
   return value
@@ -240,7 +241,9 @@ function parseRelationshipTargets(xml: string): Map<string, string> {
 function parseCellBody(body: string, type: string, strings: string[]): { value: string; formula: string; isError: boolean } {
   const formulaMatch = body.match(/<f\b[^>]*>([\s\S]*?)<\/f>/);
   const hasEmptyFormula = /<f\b[^>]*\/>/.test(body);
-  const formula = formulaMatch ? xmlDecode(formulaMatch[1]).slice(0, 600) : hasEmptyFormula ? '[formula]' : '';
+  const formula = formulaMatch
+    ? xmlDecode(formulaMatch[1]).replace(/"(?:""|[^"])*"/g, '"[literal]"').slice(0, 600)
+    : hasEmptyFormula ? '[formula]' : '';
   const valueNode = body.match(/<v\b[^>]*>([\s\S]*?)<\/v>/)?.[1];
   let value = valueNode === undefined ? '' : xmlDecode(valueNode);
   if (type === 's' && value !== '') {
@@ -389,6 +392,7 @@ function buildSheetEvidence(name: string, visibility: WorkbookSheetEvidence['vis
     sampleRows: [...samples.values()].sort((a, b) => a.rowNumber - b.rowNumber),
     formulaCount, formulaWithoutCachedValueCount, unsupportedFormulaCount,
     unsupportedFormulaExamples: unsupportedExamples,
+    formulaExamples: formulaSamples.slice(0, 8),
     formulaSheetDependencies: extractFormulaSheetDependencies(dependencySamples),
     warnings: [...warnings],
   };
@@ -527,6 +531,7 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
       formulaCount: sheet.formulaCount, formulaWithoutCachedValueCount: sheet.formulaWithoutCachedValueCount,
       unsupportedFormulaCount: sheet.unsupportedFormulaCount,
       unsupportedFormulaExamples: sheet.unsupportedFormulaExamples.slice(0, 5),
+      formulaExamples: sheet.formulaExamples.slice(0, 8),
       formulaSheetDependencies: sheet.formulaSheetDependencies, warnings: sheet.warnings,
     })),
   };
@@ -534,7 +539,9 @@ export async function analyzeWorkbookWithAi(buffer: Buffer, fileName: string): P
   if (evidenceText.length > MAX_AI_EVIDENCE_CHARS) {
     compactEvidence.sheets = compactEvidence.sheets.map((sheet) => ({
       ...sheet, sampleRows: sheet.sampleRows.slice(0, 3),
-      columns: sheet.columns.slice(0, 60).map((column) => ({ ...column, examples: column.examples.slice(0, 1) })),
+      columns: sheet.columns.slice(0, 40).map((column) => ({ ...column, examples: column.examples.slice(0, 1) })),
+      formulaExamples: sheet.formulaExamples.slice(0, 4),
+      headers: sheet.headers.slice(0, 50),
     }));
     evidenceText = JSON.stringify(compactEvidence);
   }
