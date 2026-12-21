@@ -76,7 +76,12 @@ import {
   QuickActionModal,
   type QuickModalKind,
 } from './components/ModalsAndPanels.tsx';
-import type { AdvisorSuggestedAction } from './components/AiAdvisorDrawer.tsx';
+import type {
+  AdvisorConversationTurn,
+  AdvisorPersonalMemory,
+  AdvisorSuggestedAction,
+  PersistedAdvisorConversation,
+} from './components/AiAdvisorDrawer.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
@@ -135,6 +140,9 @@ const ImportWizardModal = lazy(() =>
 );
 const HistoricalDocumentIntakeModal = lazy(() =>
   import('./components/HistoricalDocumentIntakeModal.tsx').then((m) => ({ default: m.HistoricalDocumentIntakeModal }))
+);
+const WorkbookIntelligenceModal = lazy(() =>
+  import('./components/WorkbookIntelligenceModal.tsx').then((m) => ({ default: m.WorkbookIntelligenceModal }))
 );
 const InvoicesListView = lazy(() =>
   import('./components/InvoicesAndInventoryView.tsx').then((m) => ({ default: m.InvoicesListView }))
@@ -302,6 +310,7 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
+  const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
   const [productModalState, setProductModalState] = useState<{ open: boolean; product: Product | null }>({
     open: false,
     product: null,
@@ -970,7 +979,44 @@ export default function App() {
     }
   };
 
-  const handleAskAdvisor = async (question: string) => {
+  const handleLoadLatestAdvisorConversation = async (): Promise<PersistedAdvisorConversation | null> => {
+    if (!token) return null;
+    const res = await fetch('/api/ai/advisor/conversation/latest', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ conversation: PersistedAdvisorConversation | null }>(
+      res,
+      'بازیابی گفتگوی قبلی ناموفق بود'
+    );
+    return data.conversation;
+  };
+
+  const handleLoadPersonalMemories = async (): Promise<AdvisorPersonalMemory[]> => {
+    if (!token) return [];
+    const res = await fetch('/api/ai/advisor/memories', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ memories: AdvisorPersonalMemory[] }>(
+      res,
+      'بارگذاری حافظه شخصی ناموفق بود'
+    );
+    return data.memories ?? [];
+  };
+
+  const handleDeletePersonalMemory = async (memoryId: string): Promise<void> => {
+    if (!token) throw new Error('لطفاً ابتدا وارد شوید.');
+    const res = await fetch(`/api/ai/advisor/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await safeReadJson<{ deleted: boolean }>(res, 'حذف حافظه ناموفق بود');
+  };
+
+  const handleAskAdvisor = async (
+    question: string,
+    history: AdvisorConversationTurn[] = [],
+    request: { conversationId?: string; requestId: string } = { requestId: `req_${Date.now()}` }
+  ) => {
     if (!token) {
       throw new Error('لطفاً ابتدا وارد شوید.');
     }
@@ -980,9 +1026,20 @@ export default function App() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ question, providerMode: aiProviderMode }),
+      body: JSON.stringify({
+        question,
+        history: history.slice(-8),
+        conversationId: request.conversationId,
+        requestId: request.requestId,
+        uiContext: {
+          activeWorkspace: activePillar,
+          activeSubTab: activeSubTarget,
+        },
+        providerMode: aiProviderMode,
+      }),
     });
     const data = await safeReadJson<{
+      conversationId: string;
       answer: {
         providerName: string;
         reply: string;
@@ -993,7 +1050,7 @@ export default function App() {
     if (data.aiStatus) {
       setAiStatus(data.aiStatus);
     }
-    return data.answer;
+    return { ...data.answer, conversationId: data.conversationId };
   };
 
   const startBrowserSpeechFallback = () => {
@@ -2734,14 +2791,16 @@ export default function App() {
               workspace={workspace}
               onClose={() => setAdvisorOpen(false)}
               onAskAdvisor={handleAskAdvisor}
+              onLoadLatestConversation={handleLoadLatestAdvisorConversation}
+              onLoadPersonalMemories={handleLoadPersonalMemories}
+              onDeletePersonalMemory={handleDeletePersonalMemory}
               onRunCommand={handleRunCommand}
-              onNavigate={(legacy) => {
-                if (legacy === 'checks') navigateTo('finance', 'checks');
-                else if (legacy === 'parties') navigateTo('business', 'parties');
-                else if (legacy === 'inventory') navigateTo('business', 'inventory');
-                else if (legacy === 'review') navigateTo('business', 'review');
-                else if (legacy === 'reports') navigateTo('analytics', 'reports');
-                else if (legacy === 'accountant') navigateTo('finance', 'accountant');
+              onNavigate={(targetSection, targetSubTab) => {
+                if (targetSection === 'business') navigateTo('business', targetSubTab ?? 'sales');
+                else if (targetSection === 'finance') navigateTo('finance', targetSubTab ?? 'checks');
+                else if (targetSection === 'analytics') navigateTo('analytics', targetSubTab ?? 'overview');
+                else if (targetSection === 'assistant') navigateTo('assistant');
+                else if (targetSection === 'settings') navigateTo('settings', targetSubTab);
                 else navigateTo('home');
               }}
               onOpenQuickAction={(type) => {
@@ -2982,6 +3041,14 @@ export default function App() {
                     }
                   : undefined
               }
+              onOpenWorkbookIntelligence={
+                currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                  ? () => {
+                      setImportWizardOpen(false);
+                      setWorkbookIntelligenceOpen(true);
+                    }
+                  : undefined
+              }
               onImportRows={async (kind, rows, sourceName) => {
                 if (isOffline) {
                   throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
@@ -3052,6 +3119,14 @@ export default function App() {
               }}
               onError={(message) => showToast(message)}
               onQueueInvoiceReview={handlePhotoUploadDirect}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <WorkbookIntelligenceModal
+              open={workbookIntelligenceOpen}
+              token={token}
+              isOffline={isOffline}
+              onClose={() => setWorkbookIntelligenceOpen(false)}
             />
           </Suspense>
 

@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -43,7 +43,7 @@ import {
   runAiTaskWithFallback,
   transcribeAudioCommand,
 } from './server/ai/provider.ts';
-import { buildBusinessAdvisorContext } from './server/ai/advisorContext.ts';
+import { runBusinessAgent } from './server/ai/agent.ts';
 import {
   type AuthenticatedRequest,
   assertProductionAuthConfig,
@@ -89,6 +89,7 @@ import { registerWorkCenterRoutes } from './server/routes/workCenter.ts';
 import { registerExperienceOsRoutes } from './server/routes/experienceOs.ts';
 import { registerEnterpriseOpsRoutes } from './server/routes/enterpriseOps.ts';
 import { registerSearchRoutes } from './server/routes/search.ts';
+import { registerWorkbookIntelligenceRoutes } from './server/routes/workbookIntelligence.ts';
 import {
   confirmDraftInvoiceTx,
   createInvoiceTx,
@@ -96,6 +97,18 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from './server/services/invoiceLifecycleService.ts';
+import {
+  listAiUserMemories,
+  deleteAiUserMemory,
+} from './server/services/aiUserMemoryService.ts';
+import {
+  appendAiAssistantMessage,
+  createAiAssistantConversation,
+  isAiAssistantConversationOwned,
+  loadAiAssistantHistory,
+  loadAiAssistantResponseForRequest,
+  loadLatestAiAssistantConversation,
+} from './server/services/aiConversationService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
 import {
@@ -125,7 +138,8 @@ const aiRateLimiter = createRateLimiter({
 });
 
 const app = express();
-app.use(express.json({ limit: '10mb' }));
+// XLSX base64 uploads need room for the original file plus base64 expansion.
+app.use(express.json({ limit: '16mb' }));
 app.use(attachRequestContext);
 
 // Silence direct /favicon.ico requests with 204
@@ -2354,11 +2368,55 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
   }
 });
 
+// AI conversation APIs are strictly scoped to the authenticated business and user.
+app.get('/api/ai/advisor/conversation/latest', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const conversation = loadLatestAiAssistantConversation(db, { businessId: s.businessId, userId: s.userId }, 50);
+  res.json({ conversation });
+});
+
+app.post('/api/ai/advisor/conversation', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const conversationId = createAiAssistantConversation(db, owner);
+  res.status(201).json({ conversationId });
+});
+
+// Personal assistant memory is visible and removable only by its owner within this business.
+app.get('/api/ai/advisor/memories', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  res.json({
+    memories: listAiUserMemories(db, { businessId: s.businessId, userId: s.userId }, 50),
+    maxMemories: 100,
+  });
+});
+
+app.delete('/api/ai/advisor/memories/:id', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const memoryId = String(req.params.id ?? '').slice(0, 100);
+  const deleted = deleteAiUserMemory(db, { businessId: s.businessId, userId: s.userId }, memoryId);
+  if (!deleted) {
+    res.status(404).json({ error: 'این حافظه در حساب فعلی پیدا نشد.' });
+    return;
+  }
+  appendAuditLog({
+    businessId: s.businessId,
+    userId: s.userId,
+    userName: s.name ?? 'کاربر',
+    userRole: s.role,
+    action: 'حذف حافظه شخصی دستیار',
+    targetType: 'ai_user_memory',
+    targetId: memoryId,
+    summary: 'یک مورد از حافظه شخصی دستیار حذف شد.',
+  });
+  res.json({ deleted: true });
+});
+
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
 app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { question, providerMode } = req.body ?? {};
-  if (!question || String(question).trim().length < 2) {
+  if (typeof question !== 'string' || question.trim().length < 2) {
     res.status(400).json({ error: 'سؤال یا درخواست خود را بنویسید.' });
     return;
   }
@@ -2368,7 +2426,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
     snapshot = getUserScopedWorkspaceSnapshot(
       db,
       { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-      { includeWorkTasks: false }
+      { includeWorkTasks: true }
     );
   } catch (err) {
     if (err instanceof HttpServiceError) {
@@ -2379,17 +2437,110 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
     return;
   }
 
-  try {
-    const advisorContext = buildBusinessAdvisorContext(snapshot);
-    const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: answer, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
-      provider.askBusinessAdvisor(String(question), advisorContext)
-    );
+  const owner = { businessId: s.businessId, userId: s.userId };
+  const suppliedConversationId = typeof req.body?.conversationId === 'string'
+    ? req.body.conversationId.trim().slice(0, 100)
+    : '';
+  const conversationId = suppliedConversationId || createAiAssistantConversation(db, owner);
+  if (suppliedConversationId && !isAiAssistantConversationOwned(db, owner, conversationId)) {
+    res.status(404).json({ error: 'گفتگوی دستیار در حساب فعلی پیدا نشد.' });
+    return;
+  }
 
-    res.json({ answer, aiStatus });
+  const requestId = typeof req.body?.requestId === 'string' && req.body.requestId.trim()
+    ? req.body.requestId.trim().slice(0, 100)
+    : randomUUID();
+  const savedResponse = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+  if (savedResponse) {
+    res.json({
+      conversationId,
+      answer: {
+        providerName: savedResponse.providerName,
+        reply: savedResponse.content,
+        suggestedActions: savedResponse.suggestedActions,
+      },
+      toolsUsed: [],
+      replayed: true,
+    });
+    return;
+  }
+
+  const history = loadAiAssistantHistory(db, owner, conversationId, 8);
+  const savedUserMessage = appendAiAssistantMessage(db, {
+    ...owner,
+    conversationId,
+    role: 'user',
+    requestId,
+    content: question.slice(0, 1200),
+  });
+  if (!savedUserMessage) {
+    res.status(409).json({ error: 'این پیام قبلاً دریافت شده و هنوز پاسخ آن آماده نشده است.' });
+    return;
+  }
+
+  try {
+    const rawUi = req.body?.uiContext && typeof req.body.uiContext === 'object'
+      ? req.body.uiContext as Record<string, unknown>
+      : {};
+    const result = await runBusinessAgent({
+      question: question.slice(0, 1200),
+      history,
+      snapshot,
+      session: { userId: s.userId, role: s.role, name: s.name },
+      providerMode: providerMode === 'local' ? 'local' : 'gemini',
+      uiContext: {
+        activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
+        activeSubTab: typeof rawUi.activeSubTab === 'string' ? rawUi.activeSubTab.slice(0, 60) : undefined,
+        selectedEntityType: typeof rawUi.selectedEntityType === 'string' ? rawUi.selectedEntityType.slice(0, 40) : undefined,
+        selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
+      },
+    });
+    const assistantSaved = appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: result.reply,
+      providerName: result.providerName,
+      suggestedActions: result.suggestedActions,
+    });
+    if (!assistantSaved) {
+      const replay = loadAiAssistantResponseForRequest(db, owner, conversationId, requestId);
+      if (replay) {
+        res.json({
+          conversationId,
+          answer: { providerName: replay.providerName, reply: replay.content, suggestedActions: replay.suggestedActions },
+          toolsUsed: result.toolsUsed,
+          replayed: true,
+        });
+        return;
+      }
+      throw new Error('پاسخ دستیار ذخیره نشد؛ لطفاً دوباره تلاش کنید.');
+    }
+
+    res.json({
+      conversationId,
+      answer: {
+        providerName: result.providerName,
+        reply: result.reply,
+        suggestedActions: result.suggestedActions,
+      },
+      aiStatus: result.aiStatus,
+      toolsUsed: result.toolsUsed,
+      memorySaved: result.memorySaved,
+    });
   } catch (err) {
+    appendAiAssistantMessage(db, {
+      ...owner,
+      conversationId,
+      role: 'assistant',
+      requestId,
+      content: 'این پیام دریافت شد، اما پاسخ کامل نشد. می‌توانید درخواست را دوباره ارسال کنید.',
+      providerName: 'Beris System',
+    });
     res.status(500).json({
-      error: err instanceof Error ? err.message : 'خطا در دریافت تحلیل دستیار.',
+      error: err instanceof Error ? err.message : 'خطا در اجرای عامل هوشمند.',
+      conversationId,
     });
   }
 });
@@ -2557,6 +2708,7 @@ registerAiCommandCenterRoutes(app);
 registerExperienceOsRoutes(app);
 registerEnterpriseOpsRoutes(app);
 registerSearchRoutes(app);
+registerWorkbookIntelligenceRoutes(app);
 app.use(apiNotFoundHandler);
 
 async function startServer() {

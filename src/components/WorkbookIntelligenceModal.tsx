@@ -1,0 +1,464 @@
+import { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  FileSpreadsheet,
+  LoaderCircle,
+  LockKeyhole,
+  Sparkles,
+  Upload,
+} from 'lucide-react';
+import { toPersianDigits } from '../engine/persian.ts';
+import { useI18n } from '../i18n/index.tsx';
+import { GlassCard, GlassSheet } from './os/GlassPrimitives.tsx';
+
+interface WorkbookColumnEvidence {
+  column: string;
+  header: string;
+  valueKinds: Record<string, number>;
+  formulaCount: number;
+  formulaWithoutCachedValueCount: number;
+  examples: string[];
+}
+interface WorkbookRegionEvidence {
+  id: string;
+  startColumn: string;
+  endColumn: string;
+  headerRowNumber: number | null;
+  estimatedDataRows: number;
+  headers: Array<{ column: string; label: string }>;
+  columns: WorkbookColumnEvidence[];
+  sampleRows: Array<{ rowNumber: number; values: Array<{ column: string; header: string; value: string; isFormula: boolean; cachedValueOnly: boolean }> }>;
+  formulaCount: number;
+  formulaWithoutCachedValueCount: number;
+  warnings: string[];
+}
+interface WorkbookSheetEvidence {
+  name: string;
+  visibility: 'visible' | 'hidden' | 'very_hidden';
+  estimatedDataRows: number;
+  maxColumnCount: number;
+  headerRowNumber: number | null;
+  headers: Array<{ column: string; label: string }>;
+  columns: WorkbookColumnEvidence[];
+  regions: WorkbookRegionEvidence[];
+  formulaCount: number;
+  formulaWithoutCachedValueCount: number;
+  unsupportedFormulaCount: number;
+  formulaSheetDependencies: string[];
+  warnings: string[];
+}
+interface WorkbookInterpretation {
+  summaryFa: string;
+  workbookPurpose: string;
+  businessDomains: string[];
+  workflows: Array<{ name: string; description: string; sourceSheets: string[]; confidence: number }>;
+  sheets: Array<{
+    sheetName: string;
+    businessRole: string;
+    rowMeaning: string;
+    description: string;
+    confidence: number;
+    columns: Array<{ column: string; canonicalField: string; explanation: string; confidence: number }>;
+    relationships: string[];
+    regions: Array<{
+      regionId: string;
+      businessRole: string;
+      rowMeaning: string;
+      description: string;
+      confidence: number;
+      columns: Array<{ column: string; canonicalField: string; explanation: string; confidence: number }>;
+      relationships: string[];
+    }>;
+  }>;
+  dataRisks: Array<{ severity: 'high' | 'medium' | 'low'; sheetName: string; issue: string; evidence: string; recommendedCheck: string }>;
+  recommendedNextSteps: string[];
+  warnings: string[];
+}
+interface WorkbookAnalysisResult {
+  analysisId: string;
+  sourceName: string;
+  createdAtIso: string;
+  evidence: {
+    fileSizeBytes: number;
+    workbookDateSystem: '1900' | '1904' | 'unknown';
+    sheetCount: number;
+    estimatedDataRows: number;
+    formulaCount: number;
+    unsupportedFormulaCount: number;
+    sheets: WorkbookSheetEvidence[];
+    warnings: string[];
+  };
+  interpretation: WorkbookInterpretation;
+  providerName: string;
+  modelId: string;
+}
+interface Props {
+  open: boolean;
+  token: string | null;
+  isOffline: boolean;
+  onClose: () => void;
+}
+
+const MAX_FILE_BYTES = 9 * 1024 * 1024;
+const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+function readAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = String(reader.result ?? '');
+      if (!result.startsWith('data:') || !result.includes(';base64,')) {
+        reject(new Error('خواندن فایل Excel ناموفق بود.'));
+        return;
+      }
+      resolve(result);
+    };
+    reader.onerror = () => reject(new Error('مرورگر نتوانست فایل Excel را بخواند.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function formatCount(value: number): string {
+  return toPersianDigits(value.toLocaleString('en-US'));
+}
+
+export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: Props) {
+  const { t } = useI18n();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [consent, setConsent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<WorkbookAnalysisResult | null>(null);
+
+  const chooseFile = (selected: File | undefined) => {
+    if (!selected) return;
+    setError('');
+    setResult(null);
+    setConsent(false);
+    if (!/\.xlsx$/i.test(selected.name)) {
+      setFile(null);
+      setError(t('فعلاً فقط فایل Excel با پسوند XLSX پشتیبانی می‌شود؛ فایل XLS قدیمی را ابتدا به XLSX تبدیل کنید.', 'Only XLSX workbooks are supported. Convert legacy XLS files to XLSX first.'));
+      return;
+    }
+    if (selected.size > MAX_FILE_BYTES) {
+      setFile(null);
+      setError(t('حجم فایل باید حداکثر ۹ مگابایت باشد.', 'The workbook must be 9 MB or smaller.'));
+      return;
+    }
+    setFile(selected);
+  };
+
+  const analyze = async () => {
+    if (!file || !token || isOffline || !consent || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const workbookDataUrl = await readAsDataUrl(file);
+      if (!workbookDataUrl.startsWith('data:' + XLSX_MIME + ';base64,') &&
+          !workbookDataUrl.startsWith('data:application/octet-stream;base64,')) {
+        throw new Error('نوع فایل Excel معتبر نیست. فایل را دوباره از برنامه Excel خروجی بگیرید.');
+      }
+      const response = await fetch('/api/ai/workbooks/analyze', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          workbookDataUrl: workbookDataUrl.replace(/^data:application\/octet-stream;base64,/, 'data:' + XLSX_MIME + ';base64,'),
+          sourceName: file.name,
+          confirmExternalAnalysis: true,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'تحلیل فایل Excel ناموفق بود.');
+      setResult(payload as WorkbookAnalysisResult);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'خطای نامشخص در تحلیل Workbook.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = () => {
+    setFile(null);
+    setConsent(false);
+    setResult(null);
+    setError('');
+    if (inputRef.current) inputRef.current.value = '';
+  };
+
+  const interpretation = result?.interpretation;
+  const evidence = result?.evidence;
+
+  return (
+    <GlassSheet
+      open={open}
+      title={t('هوش مصنوعی و فهم فایل Excel', 'AI Workbook Intelligence')}
+      subtitle={t('به‌جای یک import ساده، ساختار و منطق فایل را کشف می‌کنیم.', 'Discover the workbook structure and logic before migrating any data.')}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+      maxWidthClass="max-w-[1100px]"
+    >
+      <div className="space-y-4 max-h-[72vh] overflow-y-auto pr-1">
+        {!result ? (
+          <>
+            <GlassCard className="p-4 space-y-3">
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[var(--brand-primary-soft)] flex items-center justify-center shrink-0">
+                  <FileSpreadsheet className="w-5 h-5 text-[var(--brand-primary)]" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-bold">{t('فایل سیستم فعلی‌ات را انتخاب کن', 'Choose your current workbook')}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-6">
+                    {t('بریس شیت‌ها، عنوان ستون‌ها، نمونه‌های محدود، نوع داده‌ها، فرمول‌ها و ارتباط احتمالی بین بخش‌ها را بررسی می‌کند. هیچ اطلاعاتی وارد انبار یا حسابداری نمی‌شود.', 'Beris inspects sheets, headers, limited samples, data types, formulas, and likely relationships. Nothing is imported into inventory or accounting.')}
+                  </p>
+                </div>
+              </div>
+              <input
+                ref={inputRef}
+                type="file"
+                accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                className="hidden"
+                aria-label={t('انتخاب فایل Excel', 'Choose Excel workbook')}
+                onChange={(event) => chooseFile(event.target.files?.[0])}
+              />
+              <button
+                type="button"
+                onClick={() => inputRef.current?.click()}
+                disabled={busy || isOffline}
+                className="min-h-[44px] w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-muted)] px-4 text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                <Upload className="w-4 h-4" />
+                {file ? file.name : t('انتخاب فایل XLSX', 'Choose XLSX file')}
+              </button>
+              {file && (
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+                  <span>{formatCount(Math.ceil(file.size / 1024))} KB</span>
+                  <button type="button" onClick={reset} className="text-[var(--brand-primary)] font-semibold">
+                    {t('حذف فایل', 'Remove file')}
+                  </button>
+                </div>
+              )}
+            </GlassCard>
+
+            <GlassCard className="p-4 space-y-3">
+              <div className="flex items-center gap-2">
+                <LockKeyhole className="w-4 h-4 text-[var(--brand-primary)]" />
+                <h3 className="text-sm font-bold">{t('حریم خصوصی و ارسال به Gemini', 'Privacy and Gemini processing')}</h3>
+              </div>
+              <p className="text-xs text-[var(--text-secondary)] leading-6">
+                {t('فایل اصلی در بریس ذخیره نمی‌شود. فقط ساختار شیت‌ها، عنوان ستون‌ها، فرمول‌ها و چند نمونه‌ی محدود برای تفسیر به Gemini ارسال می‌شود. نام‌های مشتری و تأمین‌کننده در ستون‌های شناسایی‌شده و شماره تماس، ایمیل، شبا و شناسه‌ها تا حد امکان پیش از ارسال ماسک می‌شوند. با این حال، قبل از تأیید مطمئن شو فایل حاوی رمز، کلید دسترسی یا داده‌ای نیست که اجازه ارسال آن را نداری.', 'The original workbook is not stored in Beris. Only sheet structure, headers, formulas, and limited samples are sent to Gemini. Detected customer/supplier names and phone, email, IBAN, and ID values are masked locally where recognized. Before proceeding, make sure the workbook contains no passwords, access keys, or data you are not authorized to send.')}
+              </p>
+              <label className="flex items-start gap-2.5 text-xs leading-6 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consent}
+                  onChange={(event) => setConsent(event.target.checked)}
+                  disabled={busy || isOffline}
+                  className="mt-1 accent-[var(--brand-primary)]"
+                />
+                <span>{t('تأیید می‌کنم نمونه‌های محدود و ماسک‌شده برای تحلیل ساختار فایل به Gemini ارسال شوند.', 'I approve sending limited, locally masked workbook samples to Gemini for structural analysis.')}</span>
+              </label>
+            </GlassCard>
+            {isOffline && (
+              <p className="text-xs text-[var(--status-warning)]">{t('برای تحلیل هوشمند فایل Excel باید آنلاین باشید.', 'Workbook AI analysis requires an online connection.')}</p>
+            )}
+            {!token && <p className="text-xs text-[var(--status-warning)]">{t('ابتدا وارد حساب کاربری شوید.', 'Sign in first.')}</p>}
+            {error && <p role="alert" className="text-xs text-[var(--status-danger)] bg-[var(--status-danger)]/10 rounded-xl p-3">{error}</p>}
+            <button
+              type="button"
+              onClick={() => void analyze()}
+              disabled={!file || !token || isOffline || !consent || busy}
+              className="min-h-[46px] w-full rounded-xl bg-[var(--brand-primary)] text-white text-sm font-bold flex items-center justify-center gap-2 disabled:opacity-45"
+            >
+              {busy ? <LoaderCircle className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {busy ? t('در حال کشف ساختار و تحلیل هوشمند…', 'Analyzing workbook structure…') : t('تحلیل هوشمند فایل', 'Analyze workbook')}
+            </button>
+          </>
+        ) : (
+          <>
+            <GlassCard className="p-4 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[10px] text-[var(--text-secondary)]">{t('تحلیل انجام شد', 'Analysis complete')}</p>
+                  <h3 className="font-bold text-base mt-1 truncate">{result.sourceName}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-6">{interpretation?.summaryFa}</p>
+                </div>
+                <CheckCircle2 className="w-6 h-6 text-[var(--status-success)] shrink-0" />
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  [t('شیت‌ها', 'Sheets'), evidence?.sheetCount ?? 0],
+                  [t('ردیف‌ها', 'Rows'), evidence?.estimatedDataRows ?? 0],
+                  [t('فرمول‌ها', 'Formulas'), evidence?.formulaCount ?? 0],
+                  [t('فرمول‌های ناسازگار', 'Unsupported'), evidence?.unsupportedFormulaCount ?? 0],
+                ].map(([label, value]) => (
+                  <div key={String(label)} className="rounded-xl bg-[var(--bg-canvas)] p-3">
+                    <p className="text-[10px] text-[var(--text-secondary)]">{label}</p>
+                    <p className="text-lg font-bold tabular-nums mt-1">{formatCount(Number(value))}</p>
+                  </div>
+                ))}
+              </div>
+              {interpretation?.businessDomains?.length ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {interpretation.businessDomains.map((domain) => (
+                    <span key={domain} className="px-2.5 py-1 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[10px] font-semibold">{domain}</span>
+                  ))}
+                </div>
+              ) : null}
+              <p className="text-[10px] text-[var(--text-secondary)]">{result.providerName} · {t('هیچ ردیفی وارد بریس نشده است.', 'No rows were imported.')}</p>
+            </GlassCard>
+
+            {interpretation?.workflows?.length ? (
+              <GlassCard className="p-4 space-y-3">
+                <h3 className="text-sm font-bold">{t('فرایندهای شناسایی‌شده', 'Detected workflows')}</h3>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {interpretation.workflows.map((workflow, index) => (
+                    <div key={workflow.name + index} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold">{workflow.name}</p>
+                        <span className="text-[10px] text-[var(--text-secondary)]">{formatCount(Math.round(workflow.confidence * 100))}٪</span>
+                      </div>
+                      <p className="text-xs text-[var(--text-secondary)] leading-5">{workflow.description}</p>
+                      <p className="text-[10px] text-[var(--text-tertiary)]">{workflow.sourceSheets.join(' · ')}</p>
+                    </div>
+                  ))}
+                </div>
+              </GlassCard>
+            ) : null}
+
+            <div className="space-y-2">
+              <h3 className="text-sm font-bold px-1">{t('نقشه شیت‌ها و معنی داده‌ها', 'Sheet map and data meaning')}</h3>
+              {(evidence?.sheets ?? []).map((sheet) => {
+                const meaning = interpretation?.sheets.find((item) => item.sheetName === sheet.name);
+                return (
+                  <GlassCard key={sheet.name} className="p-3 space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold">{sheet.name}</p>
+                        <p className="text-xs text-[var(--brand-primary)] mt-0.5">{meaning?.businessRole ?? t('نقش نامشخص', 'Unknown role')}</p>
+                      </div>
+                      <div className="text-left shrink-0">
+                        <p className="text-xs font-bold tabular-nums">{formatCount(sheet.estimatedDataRows)}</p>
+                        <p className="text-[9px] text-[var(--text-secondary)]">{t('ردیف داده', 'data rows')}</p>
+                      </div>
+                    </div>
+                    {meaning?.rowMeaning && <p className="text-xs leading-5 text-[var(--text-secondary)]">{meaning.rowMeaning}</p>}
+                    {meaning?.description && <p className="text-xs leading-5">{meaning.description}</p>}
+                    {sheet.regions?.length ? (
+                      <div className="space-y-2">
+                        {sheet.regions.map((region) => {
+                          const regionMeaning = meaning?.regions?.find((item) => item.regionId === region.id);
+                          return (
+                            <div key={region.id} className="rounded-xl border border-[var(--border-hairline)] p-3 space-y-2">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-xs font-bold">
+                                  {t('ناحیه', 'Region')} {region.startColumn}:{region.endColumn}
+                                  {regionMeaning?.businessRole ? ' · ' + regionMeaning.businessRole : ''}
+                                </p>
+                                <span className="text-[10px] text-[var(--text-secondary)] tabular-nums">
+                                  {formatCount(region.estimatedDataRows)} {t('ردیف', 'rows')}
+                                </span>
+                              </div>
+                              {regionMeaning?.rowMeaning && <p className="text-[11px] leading-5 text-[var(--text-secondary)]">{regionMeaning.rowMeaning}</p>}
+                              {regionMeaning?.description && <p className="text-[11px] leading-5">{regionMeaning.description}</p>}
+                              {regionMeaning?.columns?.length ? (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                                  {regionMeaning.columns.slice(0, 12).map((column) => (
+                                    <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">
+                                      <p className="text-[10px] font-bold">{column.column} · {column.canonicalField}</p>
+                                      <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <p className="text-[10px] text-[var(--text-secondary)]">{t('برای این ناحیه نگاشت مطمئنی پیدا نشد.', 'No reliable mapping was found for this region.')}</p>
+                              )}
+                              {region.sampleRows.slice(0, 1).map((row) => (
+                                <p key={row.rowNumber} className="text-[9px] leading-5 text-[var(--text-tertiary)]">
+                                  {t('نمونه ماسک‌شده', 'Masked sample')} · {row.values.slice(0, 5).map((cell) => cell.column + ': ' + cell.value).join(' · ')}
+                                </p>
+                              ))}
+                              {region.warnings.map((warning, index) => (
+                                <p key={index} className="text-[10px] text-[var(--status-warning)]">{warning}</p>
+                              ))}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : meaning?.columns?.length ? (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {meaning.columns.slice(0, 12).map((column) => (
+                          <div key={column.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2">
+                            <p className="text-[10px] font-bold">{column.column} · {column.canonicalField}</p>
+                            <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">{column.explanation}</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-[10px] text-[var(--text-secondary)]">{t('نگاشت معنایی قابل اتکایی برای این شیت تشخیص داده نشد.', 'No reliable semantic mapping was detected for this sheet.')}</p>
+                    )}
+                    {sheet.formulaCount > 0 && (
+                      <p className="text-[10px] text-[var(--text-secondary)]">
+                        {t('فرمول', 'Formulas')}: {formatCount(sheet.formulaCount)}
+                        {sheet.unsupportedFormulaCount > 0 ? ' · ' + t('نیازمند بازسازی', 'requires rebuilding') + ': ' + formatCount(sheet.unsupportedFormulaCount) : ''}
+                      </p>
+                    )}
+                    {meaning?.relationships?.length ? <p className="text-[10px] text-[var(--text-secondary)]">{t('ارتباط‌ها', 'Relationships')}: {meaning.relationships.join(' · ')}</p> : null}
+                  </GlassCard>
+                );
+              })}
+            </div>
+
+            {interpretation?.dataRisks?.length ? (
+              <GlassCard className="p-4 space-y-3">
+                <h3 className="text-sm font-bold flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 text-[var(--status-warning)]" />
+                  {t('ریسک‌ها و موارد نیازمند بررسی', 'Risks and items to verify')}
+                </h3>
+                {interpretation.dataRisks.map((risk, index) => (
+                  <div key={risk.sheetName + risk.issue + index} className="border-b border-[var(--border-hairline)] last:border-0 pb-2 last:pb-0 space-y-1">
+                    <p className="text-xs font-bold">{risk.sheetName ? risk.sheetName + ' · ' : ''}{risk.issue}</p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">{risk.evidence}</p>
+                    <p className="text-[11px] text-[var(--brand-primary)]">{risk.recommendedCheck}</p>
+                  </div>
+                ))}
+              </GlassCard>
+            ) : null}
+
+            {interpretation?.recommendedNextSteps?.length ? (
+              <GlassCard className="p-4 space-y-2">
+                <h3 className="text-sm font-bold">{t('قدم‌های پیشنهادی برای تبدیل به بریس', 'Suggested migration steps')}</h3>
+                <ol className="list-decimal pr-5 space-y-1.5">
+                  {interpretation.recommendedNextSteps.map((step, index) => <li key={index} className="text-xs leading-5">{step}</li>)}
+                </ol>
+              </GlassCard>
+            ) : null}
+
+            {interpretation?.warnings?.length ? (
+              <GlassCard className="p-4 space-y-2">
+                <h3 className="text-xs font-bold text-[var(--status-warning)]">{t('هشدارهای تحلیل', 'Analysis warnings')}</h3>
+                {interpretation.warnings.slice(0, 20).map((warning, index) => (
+                  <p key={index} className="text-[10px] text-[var(--text-secondary)] leading-5">• {warning}</p>
+                ))}
+              </GlassCard>
+            ) : null}
+
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={reset} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold">
+                {t('تحلیل فایل دیگر', 'Analyze another workbook')}
+              </button>
+              <button type="button" onClick={onClose} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold">
+                {t('بستن گزارش', 'Close report')}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </GlassSheet>
+  );
+}
