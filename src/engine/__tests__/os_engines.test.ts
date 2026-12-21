@@ -400,6 +400,9 @@ describe('Security guards and idempotent database migrations', () => {
       '014_enterprise_os_integrity_core',
       '015_enterprise_os_full_operations',
       '016_universal_import_staging_and_provenance',
+      '017_per_user_notification_receipts',
+      '018_sales_order_invoice_link',
+      '019_ai_historical_document_intakes',
     ]);
 
     const second = runMigrations(db);
@@ -431,6 +434,20 @@ describe('Security guards and idempotent database migrations', () => {
     expect(tables).toContain('payroll_runs');
     expect(tables).toContain('data_import_batches');
     expect(tables).toContain('data_import_rows');
+    expect(tables).toContain('work_notification_reads');
+    expect(tables).toContain('ai_historical_document_intakes');
+    const invoiceColumns = (
+      db.prepare('PRAGMA table_info(invoices)').all() as Array<{ name: string }>
+    ).map((column) => column.name);
+    expect(invoiceColumns).toContain('sales_order_id');
+    const deliveryColumns = (
+      db.prepare('PRAGMA table_info(delivery_orders)').all() as Array<{ name: string }>
+    ).map((column) => column.name);
+    expect(deliveryColumns).toContain('customer_return_id');
+    const invoiceIndexes = (
+      db.prepare('PRAGMA index_list(invoices)').all() as Array<{ name: string; unique: number }>
+    );
+    expect(invoiceIndexes.some((index) => index.name === 'idx_invoices_unique_sales_order' && index.unique === 1)).toBe(true);
     db.close();
   });
 });

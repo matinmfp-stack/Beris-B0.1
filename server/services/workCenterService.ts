@@ -329,11 +329,21 @@ export function upsertNotificationTx(
     dedupeKey: string;
   }
 ): { id: string; created: boolean } {
+  const rawDedupeKey = params.dedupeKey.slice(0, 180);
+  const recipientPrefix = params.userId ? `user:${params.userId}:` : 'broadcast:';
+  const scopedDedupeKey = `${recipientPrefix}${rawDedupeKey.slice(0, Math.max(1, 180 - recipientPrefix.length))}`;
   const existing = db
     .prepare('SELECT id FROM work_notifications WHERE business_id = ? AND dedupe_key = ?')
-    .get(params.businessId, params.dedupeKey) as { id: string } | undefined;
+    .get(params.businessId, scopedDedupeKey) as { id: string } | undefined;
   if (existing) {
     return { id: existing.id, created: false };
+  }
+  // Preserve idempotency for notifications created before recipient-scoped keys existed.
+  const legacyExisting = db
+    .prepare('SELECT id FROM work_notifications WHERE business_id = ? AND dedupe_key = ? AND user_id IS ?')
+    .get(params.businessId, rawDedupeKey, params.userId ?? null) as { id: string } | undefined;
+  if (legacyExisting) {
+    return { id: legacyExisting.id, created: false };
   }
   const id = `ntf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   const nowIso = new Date().toISOString();
@@ -352,7 +362,7 @@ export function upsertNotificationTx(
     params.body.slice(0, 500),
     params.entityType ?? null,
     params.entityId ?? null,
-    params.dedupeKey.slice(0, 180),
+    scopedDedupeKey,
     nowIso
   );
   return { id, created: true };
@@ -1874,11 +1884,18 @@ export function decideAiMissionTx(
 export function listNotifications(db: DatabaseSync, actor: LifecycleActor): WorkNotification[] {
   const rows = db
     .prepare(
-      `SELECT * FROM work_notifications
-       WHERE business_id = ? AND (user_id IS NULL OR user_id = ?)
-       ORDER BY created_at_iso DESC LIMIT 120`
+      `SELECT n.*,
+              CASE WHEN n.user_id IS NULL THEN COALESCE(r.is_read, 0) ELSE n.is_read END AS effective_is_read,
+              CASE WHEN n.user_id IS NULL THEN r.read_at_iso ELSE n.read_at_iso END AS effective_read_at_iso
+       FROM work_notifications AS n
+       LEFT JOIN work_notification_reads AS r
+         ON r.notification_id = n.id
+        AND r.business_id = n.business_id
+        AND r.user_id = ?
+       WHERE n.business_id = ? AND (n.user_id IS NULL OR n.user_id = ?)
+       ORDER BY n.created_at_iso DESC LIMIT 120`
     )
-    .all(actor.businessId, actor.userId) as Array<Record<string, unknown>>;
+    .all(actor.userId, actor.businessId, actor.userId) as Array<Record<string, unknown>>;
   return rows.map((r) => ({
     id: String(r.id),
     businessId: String(r.business_id),
@@ -1890,32 +1907,76 @@ export function listNotifications(db: DatabaseSync, actor: LifecycleActor): Work
     entityType: r.entity_type ? String(r.entity_type) : undefined,
     entityId: r.entity_id ? String(r.entity_id) : undefined,
     dedupeKey: String(r.dedupe_key),
-    isRead: Number(r.is_read) === 1,
+    isRead: Number(r.effective_is_read) === 1,
     createdAtIso: String(r.created_at_iso),
-    readAtIso: r.read_at_iso ? String(r.read_at_iso) : undefined,
+    readAtIso: r.effective_read_at_iso ? String(r.effective_read_at_iso) : undefined,
   }));
 }
 
 export function markNotificationReadTx(db: DatabaseSync, actor: LifecycleActor, notificationId: string): void {
+  const notification = db
+    .prepare('SELECT user_id FROM work_notifications WHERE id = ? AND business_id = ?')
+    .get(notificationId, actor.businessId) as { user_id: string | null } | undefined;
+  if (!notification || (notification.user_id !== null && notification.user_id !== actor.userId)) {
+    throw new HttpServiceError(404, 'اعلان یافت نشد.');
+  }
+
+  const nowIso = new Date().toISOString();
+  if (notification.user_id === null) {
+    db.prepare(
+      `INSERT INTO work_notification_reads (
+         notification_id, business_id, user_id, is_read, read_at_iso, created_at_iso
+       ) VALUES (?, ?, ?, 1, ?, ?)
+       ON CONFLICT(notification_id, user_id)
+       DO UPDATE SET is_read = 1, read_at_iso = excluded.read_at_iso`
+    ).run(notificationId, actor.businessId, actor.userId, nowIso, nowIso);
+    return;
+  }
+
   const res = db
     .prepare(
       `UPDATE work_notifications SET is_read = 1, read_at_iso = ?
-       WHERE id = ? AND business_id = ? AND (user_id IS NULL OR user_id = ?)`
+       WHERE id = ? AND business_id = ? AND user_id = ?`
     )
-    .run(new Date().toISOString(), notificationId, actor.businessId, actor.userId);
+    .run(nowIso, notificationId, actor.businessId, actor.userId);
   if (Number(res.changes) === 0) {
     throw new HttpServiceError(404, 'اعلان یافت نشد.');
   }
 }
 
 export function markAllNotificationsReadTx(db: DatabaseSync, actor: LifecycleActor): number {
-  const res = db
+  const nowIso = new Date().toISOString();
+  const targeted = db
     .prepare(
       `UPDATE work_notifications SET is_read = 1, read_at_iso = ?
-       WHERE business_id = ? AND (user_id IS NULL OR user_id = ?) AND is_read = 0`
+       WHERE business_id = ? AND user_id = ? AND is_read = 0`
     )
-    .run(new Date().toISOString(), actor.businessId, actor.userId);
-  return Number(res.changes ?? 0);
+    .run(nowIso, actor.businessId, actor.userId);
+
+  const broadcasts = db
+    .prepare('SELECT id FROM work_notifications WHERE business_id = ? AND user_id IS NULL')
+    .all(actor.businessId) as Array<{ id: string }>;
+  const saveReceipt = db.prepare(
+    `INSERT INTO work_notification_reads (
+       notification_id, business_id, user_id, is_read, read_at_iso, created_at_iso
+     ) VALUES (?, ?, ?, 1, ?, ?)
+     ON CONFLICT(notification_id, user_id)
+     DO UPDATE SET is_read = 1, read_at_iso = excluded.read_at_iso
+     WHERE work_notification_reads.is_read = 0`
+  );
+  let broadcastUpdated = 0;
+  for (const notification of broadcasts) {
+    const result = saveReceipt.run(
+      notification.id,
+      actor.businessId,
+      actor.userId,
+      nowIso,
+      nowIso
+    );
+    broadcastUpdated += Number(result.changes ?? 0);
+  }
+
+  return Number(targeted.changes ?? 0) + broadcastUpdated;
 }
 
 export function listWorkActivity(db: DatabaseSync, actor: LifecycleActor, limit = 80): WorkActivityEvent[] {

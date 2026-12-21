@@ -1326,6 +1326,68 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 17,
+    name: '017_per_user_notification_receipts',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS work_notification_reads (
+          notification_id TEXT NOT NULL,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          is_read INTEGER NOT NULL DEFAULT 0,
+          read_at_iso TEXT,
+          created_at_iso TEXT NOT NULL,
+          PRIMARY KEY(notification_id, user_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_notification_reads_business_user
+          ON work_notification_reads(business_id, user_id, is_read, read_at_iso);
+        -- Previous broadcast read state was shared and cannot be attributed safely.
+        UPDATE work_notifications
+          SET is_read = 0, read_at_iso = NULL
+          WHERE user_id IS NULL;
+      `);
+    },
+  },
+  {
+    id: 18,
+    name: '018_sales_order_invoice_link',
+    run: (db) => {
+      addColumnIfMissing(db, 'invoices', 'sales_order_id', 'TEXT');
+      addColumnIfMissing(db, 'delivery_orders', 'customer_return_id', 'TEXT');
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_unique_sales_order
+          ON invoices(business_id, sales_order_id)
+          WHERE sales_order_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_delivery_sales_order_status
+          ON delivery_orders(business_id, sales_order_id, status);
+      `);
+    },
+  },
+  {
+    id: 19,
+    name: '019_ai_historical_document_intakes',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_historical_document_intakes (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL,
+          source_mime_type TEXT NOT NULL,
+          source_sha256 TEXT NOT NULL,
+          document_kind TEXT NOT NULL,
+          overall_confidence REAL NOT NULL DEFAULT 0,
+          analysis_json TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_business_created
+          ON ai_historical_document_intakes(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_user_created
+          ON ai_historical_document_intakes(business_id, created_by_user_id, created_at_iso DESC);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {

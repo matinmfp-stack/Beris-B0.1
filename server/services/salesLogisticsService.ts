@@ -4,8 +4,67 @@ import { todayIsoDate } from '../../src/engine/jalali.ts';
 import { formatToman } from '../../src/engine/money.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
-import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
+import {
+  consumeDispatchedInventoryTx,
+  HttpServiceError,
+  type LifecycleActor,
+} from './invoiceLifecycleService.ts';
+import { createQuarantineReturnTx } from './supportDocsService.ts';
 import { runInTransaction } from './transaction.ts';
+
+function getDefaultWarehouseId(db: DatabaseSync, businessId: string): string {
+  const row = db
+    .prepare('SELECT id FROM warehouses WHERE business_id = ? ORDER BY is_default DESC, created_at ASC LIMIT 1')
+    .get(businessId) as { id: string } | undefined;
+  return row?.id ?? 'wh_default';
+}
+
+function getWarehouseOnHandQtyTx(
+  db: DatabaseSync,
+  businessId: string,
+  productId: string,
+  warehouseId: string
+): number {
+  const product = db
+    .prepare('SELECT track_batches FROM products WHERE id = ? AND business_id = ?')
+    .get(productId, businessId) as { track_batches: number } | undefined;
+  if (!product) throw new HttpServiceError(404, 'کالای انبار یافت نشد.');
+
+  if (Number(product.track_batches) === 1) {
+    const row = db.prepare(
+      `SELECT COALESCE(SUM(qty_on_hand), 0) AS qty
+       FROM product_batches
+       WHERE business_id = ? AND product_id = ? AND warehouse_id = ?
+         AND recall_status = 'active' AND expiry_date_iso >= ?`
+    ).get(businessId, productId, warehouseId, todayIsoDate()) as { qty: number };
+    return Math.max(0, Number(row.qty) || 0);
+  }
+
+  const defaultWarehouseId = getDefaultWarehouseId(db, businessId);
+  const row = db.prepare(
+    `SELECT COALESCE(SUM(remaining_qty), 0) AS qty
+     FROM stock_valuation_layers
+     WHERE business_id = ? AND product_id = ?
+       AND (warehouse_id = ? OR (warehouse_id IS NULL AND ? = ?))`
+  ).get(businessId, productId, warehouseId, warehouseId, defaultWarehouseId) as { qty: number };
+  return Math.max(0, Number(row.qty) || 0);
+}
+
+function getActiveWarehouseReservationsTx(
+  db: DatabaseSync,
+  businessId: string,
+  productId: string,
+  warehouseId: string,
+  excludeSalesOrderId?: string
+): number {
+  const row = db.prepare(
+    `SELECT COALESCE(SUM(MAX(0, reserved_qty - released_qty)), 0) AS qty
+     FROM inventory_reservations
+     WHERE business_id = ? AND product_id = ? AND warehouse_id = ? AND status = 'active'
+       AND (? IS NULL OR sales_order_id <> ?)`
+  ).get(businessId, productId, warehouseId, excludeSalesOrderId ?? null, excludeSalesOrderId ?? null) as { qty: number };
+  return Math.max(0, Number(row.qty) || 0);
+}
 
 export interface SalesOrderLine {
   productId: string;
@@ -82,8 +141,27 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     return allowWarehouse(wid);
   });
   const visibleOrderIds = new Set(visibleOrderRows.map((row) => String(row.id)));
-  const orders = visibleOrderRows.map((r) => ({
-      id: String(r.id),
+  const linkedInvoices = db
+    .prepare('SELECT id, number, sales_order_id FROM invoices WHERE business_id = ? AND sales_order_id IS NOT NULL')
+    .all(actor.businessId) as Array<{ id: string; number: string; sales_order_id: string }>;
+  const invoiceByOrderId = new Map(linkedInvoices.map((invoice) => [invoice.sales_order_id, invoice]));
+  const deliveryRowsForVisibleOrders = visibleOrderIds.size > 0
+    ? (db
+        .prepare('SELECT sales_order_id, status FROM delivery_orders WHERE business_id = ? AND sales_order_id IS NOT NULL')
+        .all(actor.businessId) as Array<{ sales_order_id: string; status: string }>)
+    : [];
+  const deliveriesByOrderId = new Map<string, string[]>();
+  for (const delivery of deliveryRowsForVisibleOrders) {
+    const current = deliveriesByOrderId.get(delivery.sales_order_id) ?? [];
+    current.push(delivery.status);
+    deliveriesByOrderId.set(delivery.sales_order_id, current);
+  }
+  const orders = visibleOrderRows.map((r) => {
+    const orderId = String(r.id);
+    const deliveryStatuses = deliveriesByOrderId.get(orderId) ?? [];
+    const linkedInvoice = invoiceByOrderId.get(orderId);
+    return {
+      id: orderId,
       number: String(r.number),
       partyId: String(r.party_id),
       partyName: String(r.party_name),
@@ -94,7 +172,14 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
       expectedDeliveryIso: r.expected_delivery_iso ? String(r.expected_delivery_iso) : null,
       notes: String(r.notes ?? ''),
       createdAtIso: String(r.created_at_iso),
-    }));
+      invoiceId: linkedInvoice?.id ?? null,
+      invoiceNumber: linkedInvoice?.number ?? null,
+      invoiceReady:
+        String(r.status) === 'delivered' &&
+        deliveryStatuses.length > 0 &&
+        deliveryStatuses.every((status) => status === 'delivered'),
+    };
+  });
 
   const reservations = (
     db
@@ -141,6 +226,7 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     deliveredAtIso: r.delivered_at_iso ? String(r.delivered_at_iso) : null,
     proofOfDeliveryNote: String(r.proof_of_delivery_note ?? ''),
     failureReason: String(r.failure_reason ?? ''),
+    customerReturnId: r.customer_return_id ? String(r.customer_return_id) : null,
     createdAtIso: String(r.created_at_iso),
   }));
 
@@ -151,6 +237,7 @@ export function getSalesLogisticsOverview(db: DatabaseSync, actor: LifecycleActo
     permissions: {
       canCreateOrder: actor.role === 'owner' || roleId === 'admin' || roleId === 'accountant' || roleId === 'sales',
       canDispatch: actor.role === 'owner' || roleId === 'admin' || roleId === 'warehouse' || roleId === 'sales',
+      canReturnDelivery: actor.role === 'owner' || roleId === 'admin' || roleId === 'sales',
     },
   };
 }
@@ -176,6 +263,10 @@ export function createSalesOrderTx(
   }
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای سفارش فروش الزامی است.');
+  }
+  const requestedProductIds = params.lines.map((line) => String(line.productId ?? '').trim());
+  if (requestedProductIds.some((id) => !id) || new Set(requestedProductIds).size !== requestedProductIds.length) {
+    throw new HttpServiceError(400, 'هر کالا باید فقط یک ردیف در سفارش داشته باشد؛ تعداد را در همان ردیف جمع کنید.');
   }
 
   return runInTransaction(db, () => {
@@ -295,16 +386,18 @@ export function reserveSalesOrderInventoryTx(
 
     for (const l of lines) {
       const prod = db
-        .prepare('SELECT id, name, stock_qty, reserved_qty FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as
-        | { id: string; name: string; stock_qty: number; reserved_qty: number }
-        | undefined;
+        .prepare('SELECT id, name FROM products WHERE id = ? AND business_id = ?')
+        .get(l.productId, actor.businessId) as { id: string; name: string } | undefined;
       if (!prod) throw new HttpServiceError(404, 'کالا یافت نشد.');
-      const available = Number(prod.stock_qty) - Number(prod.reserved_qty ?? 0);
+      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const reservedInWarehouse = getActiveWarehouseReservationsTx(
+        db, actor.businessId, l.productId, so.warehouse_id
+      );
+      const available = Math.max(0, warehouseOnHand - reservedInWarehouse);
       if (l.qty > available) {
         throw new HttpServiceError(
-          400,
-          `موجودی آزاد «${prod.name}» (${available}) برای رزرو ${l.qty} عدد کافی نیست.`
+          409,
+          `موجودی آزاد کالای «${prod.name}» در انبار انتخاب‌شده (${available}) برای رزرو ${l.qty} عدد کافی نیست.`
         );
       }
 
@@ -364,6 +457,10 @@ export function dispatchDeliveryOrderTx(
   if (!Array.isArray(params.lines) || params.lines.length === 0) {
     throw new HttpServiceError(400, 'حداقل یک قلم کالا برای ارسال الزامی است.');
   }
+  const requestedProductIds = params.lines.map((line) => String(line.productId ?? '').trim());
+  if (requestedProductIds.some((id) => !id) || new Set(requestedProductIds).size !== requestedProductIds.length) {
+    throw new HttpServiceError(400, 'هر کالا باید فقط یک بار در هر حواله درج شود.');
+  }
 
   return runInTransaction(db, () => {
     const so = db
@@ -388,11 +485,24 @@ export function dispatchDeliveryOrderTx(
     const nowIso = new Date().toISOString();
     const deliveryId = genId('dlv');
     const number = nextDocNumber(db, 'delivery_orders', 'DLV', actor.businessId);
-    const dispatchedLines: Array<{ productId: string; productName: string; qty: number }> = [];
+    type DispatchLine = {
+      productId: string;
+      productName: string;
+      qty: number;
+      unitPriceRial: number;
+      costAllocations: ReturnType<typeof consumeDispatchedInventoryTx>['costAllocations'];
+      batchAllocations: ReturnType<typeof consumeDispatchedInventoryTx>['batchAllocations'];
+      cogsTotalRial: number;
+      unitCostRial: number;
+      valuationMethod: ReturnType<typeof consumeDispatchedInventoryTx>['valuationMethod'];
+    };
+    const dispatchedLines: DispatchLine[] = [];
 
     for (const l of params.lines) {
-      const qty = Math.trunc(Number(l.qty));
-      if (qty <= 0) continue;
+      const qty = Number(l.qty);
+      if (!Number.isSafeInteger(qty) || qty <= 0) {
+        throw new HttpServiceError(400, 'تعداد ارسالی باید عدد صحیح مثبت باشد.');
+      }
       const soLine = soLines.find((sl) => sl.productId === l.productId);
       if (!soLine) throw new HttpServiceError(400, 'کالای ارسالی در سفارش فروش وجود ندارد.');
       const remaining = soLine.qty - (soLine.deliveredQty ?? 0);
@@ -401,13 +511,30 @@ export function dispatchDeliveryOrderTx(
       }
 
       const prod = db
-        .prepare('SELECT stock_qty, reserved_qty, cost_price_rial FROM products WHERE id = ? AND business_id = ?')
-        .get(l.productId, actor.businessId) as { stock_qty: number; reserved_qty: number; cost_price_rial: number };
-      if (qty > prod.stock_qty) {
-        throw new HttpServiceError(400, `موجودی فیزیکی «${soLine.productName}» کافی نیست.`);
+        .prepare('SELECT stock_qty FROM products WHERE id = ? AND business_id = ?')
+        .get(l.productId, actor.businessId) as { stock_qty: number } | undefined;
+      if (!prod) throw new HttpServiceError(404, 'کالای سفارش در کسب‌وکار یافت نشد.');
+      const warehouseOnHand = getWarehouseOnHandQtyTx(db, actor.businessId, l.productId, so.warehouse_id);
+      const otherReservations = getActiveWarehouseReservationsTx(
+        db, actor.businessId, l.productId, so.warehouse_id, so.id
+      );
+      const availableForThisOrder = Math.max(0, warehouseOnHand - otherReservations);
+      if (qty > availableForThisOrder || qty > Number(prod.stock_qty)) {
+        throw new HttpServiceError(
+          409,
+          `موجودی آزاد کالا در انبار سفارش کافی نیست؛ موجودی قابل تخصیص ${availableForThisOrder} عدد است.`
+        );
       }
 
-      // Release matching active reservation if present
+      // Capture FEFO batches and exact COGS layers when physical stock leaves the warehouse.
+      const inventoryCost = consumeDispatchedInventoryTx(db, actor, {
+        productId: l.productId,
+        qty,
+        warehouseId: so.warehouse_id,
+        deliveryId,
+        issueDateIso: todayIsoDate(),
+      });
+
       const resRow = db
         .prepare(
           `SELECT id, reserved_qty, released_qty FROM inventory_reservations
@@ -418,7 +545,7 @@ export function dispatchDeliveryOrderTx(
         | undefined;
       let releaseAmt = 0;
       if (resRow) {
-        const openRes = resRow.reserved_qty - resRow.released_qty;
+        const openRes = Math.max(0, resRow.reserved_qty - resRow.released_qty);
         releaseAmt = Math.min(openRes, qty);
         const nextReleased = resRow.released_qty + releaseAmt;
         const nextResStatus = nextReleased >= resRow.reserved_qty ? 'released' : 'active';
@@ -427,41 +554,57 @@ export function dispatchDeliveryOrderTx(
         ).run(nextReleased, nextResStatus, nowIso, resRow.id);
       }
 
-      db.prepare(
+      const stockUpdate = db.prepare(
         `UPDATE products
          SET stock_qty = stock_qty - ?,
-             reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?)
-         WHERE id = ? AND business_id = ?`
-      ).run(qty, releaseAmt, l.productId, actor.businessId);
+             reserved_qty = MAX(0, COALESCE(reserved_qty, 0) - ?),
+             cost_price_rial = ?
+         WHERE id = ? AND business_id = ? AND stock_qty >= ?`
+      ).run(qty, releaseAmt, inventoryCost.nextCostPriceRial, l.productId, actor.businessId, qty);
+      if (Number(stockUpdate.changes ?? 0) !== 1) {
+        throw new HttpServiceError(409, 'موجودی کالا همزمان تغییر کرده است؛ حواله را دوباره بررسی کنید.');
+      }
 
-      db.prepare(
-        `INSERT INTO inventory_movements (
-          id, business_id, product_id, warehouse_id, batch_id, movement_type,
-          qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
-        ) VALUES (?, ?, ?, ?, NULL, 'delivery_dispatch', ?, ?, 'delivery_order', ?, ?, ?, ?)`
-      ).run(
-        genId('mov'),
-        actor.businessId,
-        l.productId,
-        so.warehouse_id,
-        -qty,
-        prod.cost_price_rial,
-        deliveryId,
-        `ارسال حواله ${number} برای ${so.number}`,
-        actor.userId,
-        nowIso
-      );
+      const movementRows = inventoryCost.batchAllocations.length > 0
+        ? inventoryCost.batchAllocations
+        : [{ batchId: undefined, qty }];
+      for (const batch of movementRows) {
+        db.prepare(
+          `INSERT INTO inventory_movements (
+            id, business_id, product_id, warehouse_id, batch_id, movement_type,
+            qty_delta, unit_cost_rial, reference_type, reference_id, notes, created_by, created_at
+          ) VALUES (?, ?, ?, ?, ?, 'delivery_dispatch', ?, ?, 'delivery_order', ?, ?, ?, ?)`
+        ).run(
+          genId('mov'),
+          actor.businessId,
+          l.productId,
+          so.warehouse_id,
+          batch.batchId ?? null,
+          -batch.qty,
+          inventoryCost.unitCostRial,
+          deliveryId,
+          `ارسال حواله ${number} برای ${so.number}`,
+          actor.userId,
+          nowIso
+        );
+      }
 
       soLine.deliveredQty = (soLine.deliveredQty ?? 0) + qty;
-      dispatchedLines.push({ productId: l.productId, productName: soLine.productName, qty });
+      dispatchedLines.push({
+        productId: l.productId,
+        productName: soLine.productName,
+        qty,
+        unitPriceRial: soLine.unitPriceRial,
+        ...inventoryCost,
+      });
     }
 
     if (dispatchedLines.length === 0) {
       throw new HttpServiceError(400, 'هیچ قلمی برای ارسال مشخص نشده است.');
     }
 
-    const allDelivered = soLines.every((sl) => (sl.deliveredQty ?? 0) >= sl.qty);
-    const nextSoStatus = allDelivered ? 'delivered' : 'partially_delivered';
+    const allDispatched = soLines.every((line) => (line.deliveredQty ?? 0) >= line.qty);
+    const nextSoStatus = allDispatched ? 'in_transit' : 'partially_delivered';
 
     db.prepare(
       `UPDATE sales_orders SET status = ?, lines_json = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?`
@@ -500,7 +643,7 @@ export function dispatchDeliveryOrderTx(
       action: 'ارسال حواله تحویل (Dispatch)',
       targetType: 'delivery_order',
       targetId: deliveryId,
-      summary: `حواله ${number} برای سفارش ${so.number} ارسال شد (${allDelivered ? 'تحویل کامل' : 'تحویل جزئی'})`,
+      summary: `حواله ${number} برای سفارش ${so.number} ارسال شد (${allDispatched ? 'ارسال کامل' : 'ارسال جزئی'})`,
     });
 
     return { id: deliveryId, number, status: 'in_transit', salesOrderStatus: nextSoStatus, lines: dispatchedLines };
@@ -524,13 +667,96 @@ export function updateDeliveryStatusTx(
 
   return runInTransaction(db, () => {
     const dlv = db
-      .prepare('SELECT id, number, status FROM delivery_orders WHERE id = ? AND business_id = ?')
-      .get(params.deliveryId, actor.businessId) as { id: string; number: string; status: string } | undefined;
+      .prepare(
+        'SELECT id, number, status, party_id, warehouse_id, sales_order_id, lines_json, customer_return_id FROM delivery_orders WHERE id = ? AND business_id = ?'
+      )
+      .get(params.deliveryId, actor.businessId) as
+      | {
+          id: string;
+          number: string;
+          status: string;
+          party_id: string;
+          warehouse_id: string;
+          sales_order_id: string | null;
+          lines_json: string;
+          customer_return_id: string | null;
+        }
+      | undefined;
     if (!dlv) throw new HttpServiceError(404, 'حواله تحویل یافت نشد.');
 
     const nowIso = new Date().toISOString();
     const podNote = String(params.proofOfDeliveryNote ?? '').trim();
     const failureReason = String(params.failureReason ?? '').trim();
+
+    if (params.status === 'failed' && dlv.status !== 'in_transit') {
+      throw new HttpServiceError(409, 'فقط حواله در حال ارسال را می‌توان ناموفق ثبت کرد.');
+    }
+    if (params.status === 'delivered' && dlv.status !== 'in_transit') {
+      throw new HttpServiceError(409, 'فقط حواله در حال ارسال را می‌توان تحویل‌شده ثبت کرد.');
+    }
+    if (params.status === 'returned') {
+      if (dlv.status !== 'failed' || dlv.customer_return_id) {
+        throw new HttpServiceError(409, 'برای ثبت بازگشت، حواله باید ناموفق شده و هنوز مرجوعی انبار نداشته باشد.');
+      }
+      if (failureReason.length < 3) {
+        throw new HttpServiceError(400, 'برای ثبت بازگشت کالا به انبار، دلیل یا شرح رسید الزامی است.');
+      }
+      const deliveryLines = safeParse<Array<{ productId: string; qty: number; unitPriceRial?: number }>>(dlv.lines_json, []);
+      if (deliveryLines.length === 0) throw new HttpServiceError(409, 'اقلام حواله برای ثبت مرجوعی معتبر نیستند.');
+      const returned = createQuarantineReturnTx(db, actor, {
+        partyId: dlv.party_id,
+        warehouseId: dlv.warehouse_id,
+        reason: failureReason,
+        lines: deliveryLines.map((line) => ({
+          productId: line.productId,
+          qty: line.qty,
+          unitPriceRial: line.unitPriceRial,
+        })),
+      });
+
+      if (dlv.sales_order_id) {
+        const order = db.prepare(
+          'SELECT id, lines_json FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(dlv.sales_order_id, actor.businessId) as { id: string; lines_json: string } | undefined;
+        if (!order) throw new HttpServiceError(409, 'سفارش مرتبط با حواله یافت نشد.');
+        const orderLines = safeParse<SalesOrderLine[]>(order.lines_json, []);
+        for (const deliveryLine of deliveryLines) {
+          const orderLine = orderLines.find((line) => line.productId === deliveryLine.productId);
+          if (!orderLine || (orderLine.deliveredQty ?? 0) < deliveryLine.qty) {
+            throw new HttpServiceError(409, 'مقدار مرجوعی از مقدار ارسال‌شده در سفارش بیشتر است.');
+          }
+          orderLine.deliveredQty = (orderLine.deliveredQty ?? 0) - deliveryLine.qty;
+        }
+        const hasDispatchedQty = orderLines.some((line) => (line.deliveredQty ?? 0) > 0);
+        db.prepare(
+          'UPDATE sales_orders SET status = ?, lines_json = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?'
+        ).run(
+          hasDispatchedQty ? 'partially_delivered' : 'draft',
+          JSON.stringify(orderLines),
+          nowIso,
+          order.id,
+          actor.businessId
+        );
+      }
+
+      db.prepare(
+        `UPDATE delivery_orders
+         SET status = 'returned', customer_return_id = ?, failure_reason = ?, delivered_at_iso = NULL, updated_at_iso = ?
+         WHERE id = ? AND business_id = ? AND status = 'failed' AND customer_return_id IS NULL`
+      ).run(returned.id, failureReason, nowIso, dlv.id, actor.businessId);
+      insertAuditLogRow(db, {
+        businessId: actor.businessId,
+        userId: actor.userId,
+        userName: actor.name,
+        userRole: actor.role,
+        action: 'بازگشت حواله به قرنطینه کنترل کیفیت',
+        targetType: 'delivery_order',
+        targetId: dlv.id,
+        summary: `حواله ${dlv.number} به مرجوعی ${returned.number} متصل و وارد قرنطینه شد`,
+      });
+      return { ok: true, id: dlv.id, status: 'returned', customerReturnId: returned.id };
+    }
+
     if (params.status === 'failed' && failureReason.length < 2) {
       throw new HttpServiceError(400, 'برای ثبت عدم تحویل، ذکر دلیل الزامی است.');
     }
@@ -538,7 +764,7 @@ export function updateDeliveryStatusTx(
     db.prepare(
       `UPDATE delivery_orders
        SET status = ?, delivered_at_iso = ?, proof_of_delivery_note = ?, failure_reason = ?, updated_at_iso = ?
-       WHERE id = ? AND business_id = ?`
+       WHERE id = ? AND business_id = ? AND status = 'in_transit'`
     ).run(
       params.status,
       params.status === 'delivered' ? nowIso : null,
@@ -548,6 +774,17 @@ export function updateDeliveryStatusTx(
       dlv.id,
       actor.businessId
     );
+
+    if (params.status === 'delivered' && dlv.sales_order_id) {
+      const deliveryStatuses = db
+        .prepare('SELECT status FROM delivery_orders WHERE business_id = ? AND sales_order_id = ?')
+        .all(actor.businessId, dlv.sales_order_id) as Array<{ status: string }>;
+      if (deliveryStatuses.length > 0 && deliveryStatuses.every((item) => item.status === 'delivered')) {
+        db.prepare(
+          "UPDATE sales_orders SET status = 'delivered', updated_at_iso = ? WHERE id = ? AND business_id = ?"
+        ).run(nowIso, dlv.sales_order_id, actor.businessId);
+      }
+    }
 
     insertAuditLogRow(db, {
       businessId: actor.businessId,
@@ -563,3 +800,4 @@ export function updateDeliveryStatusTx(
     return { ok: true, id: dlv.id, status: params.status };
   });
 }
+

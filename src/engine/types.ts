@@ -341,6 +341,7 @@ export interface InvoiceRecord extends ComputedInvoice {
   type: InvoiceType;
   docKind?: DocKind;
   convertedFromId?: string;
+  salesOrderId?: string;
   warehouseId?: string;
   batchAllocations?: BatchAllocationRecord[];
   costAllocations?: CostAllocationRecord[];
