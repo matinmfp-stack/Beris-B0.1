@@ -2353,7 +2353,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
     snapshot = getUserScopedWorkspaceSnapshot(
       db,
       { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role },
-      { includeWorkTasks: false }
+      { includeWorkTasks: true }
     );
   } catch (err) {
     if (err instanceof HttpServiceError) {
