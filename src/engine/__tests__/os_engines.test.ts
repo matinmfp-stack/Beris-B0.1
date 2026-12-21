@@ -399,6 +399,7 @@ describe('Security guards and idempotent database migrations', () => {
       '013_experience_os_onboarding_and_closing',
       '014_enterprise_os_integrity_core',
       '015_enterprise_os_full_operations',
+      '016_universal_import_staging_and_provenance',
     ]);
 
     const second = runMigrations(db);
@@ -428,6 +429,8 @@ describe('Security guards and idempotent database migrations', () => {
     expect(tables).toContain('work_pods');
     expect(tables).toContain('pod_handoff_items');
     expect(tables).toContain('payroll_runs');
+    expect(tables).toContain('data_import_batches');
+    expect(tables).toContain('data_import_rows');
     db.close();
   });
 });
