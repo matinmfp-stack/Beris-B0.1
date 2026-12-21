@@ -43,6 +43,7 @@ interface HistoricalDocumentItem {
   sourceName: string;
   createdAtIso: string;
   analysis: HistoricalDocumentAnalysis;
+  previewDataUrl?: string;
   fileDataUrl?: string;
   staged?: StagedImportResult;
 }
@@ -253,6 +254,9 @@ export function HistoricalDocumentIntakeModal({
         };
         const item: HistoricalDocumentItem = {
           ...result,
+          // Keep the original only in this component's live memory for side-by-side verification.
+          // The server persists the extraction JSON and source hash, never the uploaded bytes.
+          previewDataUrl: fileDataUrl,
           fileDataUrl:
             result.analysis.documentKind === 'sales_invoice' || result.analysis.documentKind === 'purchase_invoice'
               ? fileDataUrl
@@ -501,8 +505,36 @@ export function HistoricalDocumentIntakeModal({
               </div>
             </div>
 
-            <GlassCard as="section" className="space-y-2">
+            <GlassCard as="section" className="space-y-3">
               <div className="flex items-center justify-between gap-2">
+                <h3 className="text-xs font-bold">{t('اصل مدرک', 'Original document')}</h3>
+                <span className="text-[10px] text-[var(--text-secondary)]">
+                  {selected.previewDataUrl
+                    ? t('فقط در حافظه همین جلسه', 'Session-only preview')
+                    : t('فایل اصلی در تاریخچه نگهداری نمی‌شود', 'Original file is not stored in history')}
+                </span>
+              </div>
+              {selected.previewDataUrl?.startsWith('data:application/pdf;base64,') ? (
+                <iframe
+                  title={t('پیش‌نمایش سند PDF', 'PDF source preview')}
+                  src={selected.previewDataUrl}
+                  className="w-full h-[320px] rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)]"
+                />
+              ) : selected.previewDataUrl?.startsWith('data:image/') ? (
+                <div className="max-h-[320px] overflow-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-2">
+                  <img
+                    src={selected.previewDataUrl}
+                    alt={selected.sourceName}
+                    className="max-w-full h-auto mx-auto object-contain"
+                  />
+                </div>
+              ) : (
+                <p className="rounded-xl bg-[var(--bg-canvas)] p-3 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+                  {t('برای جلوگیری از نگهداری فایل خام، در تاریخچه فقط نتیجه استخراج و اثر انگشت فایل ذخیره می‌شود. برای مقایسه تصویری، فایل را دوباره بارگذاری کنید.', 'For privacy, history stores only the extracted result and file fingerprint. Re-upload the file to compare against the source image.')}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3">
+
                 <h3 className="text-sm font-bold">{selected.analysis.title || selected.sourceName}</h3>
                 <span className="text-[10px] text-[var(--text-secondary)]">{selected.analysis.currency === 'mixed' ? 'واحد پول ترکیبی' : selected.analysis.currency === 'toman' ? 'تومان' : selected.analysis.currency === 'rial' ? 'ریال' : 'واحد پول نامشخص'}</span>
               </div>
