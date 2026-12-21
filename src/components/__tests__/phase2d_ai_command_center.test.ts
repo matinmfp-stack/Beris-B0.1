@@ -47,6 +47,17 @@ function getFixtureActors() {
 }
 
 describe('Phase 2D — Intent Understanding & Persian/Jalali Dates', () => {
+  it('preserves the active UI workspace and subtab as context metadata', () => {
+    const { owner } = getFixtureActors();
+    const { ctx } = resolveBusinessContext(db, owner, {
+      activeWorkspace: 'business_space',
+      activeSubTab: 'purchases',
+    });
+
+    expect(ctx.uiContext.activeWorkspace).toBe('business_space');
+    expect(ctx.uiContext.activeSubTab).toBe('purchases');
+  });
+
   it('resolves Persian relative dates deterministically', () => {
     const base = '2026-12-19';
     expect(resolvePersianDateExpression('امروز', base).dueDateIso).toBe('2026-12-19');

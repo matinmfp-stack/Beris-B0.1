@@ -552,7 +552,8 @@ export function AssistantWorkspaceView({
         <AiCommandCenterPanel
           token={token}
           aiProviderMode={aiProviderMode}
-          activeWorkspace="ai_workforce"
+          activeWorkspace={activeWorkspace}
+          activeSubTab={activeSubTab}
           userRole={workspace.activeUserPolicy?.role ?? 'salesperson'}
           onRefreshWorkspace={onRefreshWorkspace}
           onNavigate={onNavigate}
