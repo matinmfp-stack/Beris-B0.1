@@ -439,7 +439,11 @@ export function getOnboardingImportBatchTx(
     updatedAtIso: batch.updated_at_iso,
     committedAtIso: batch.committed_at_iso,
     previewRows: rows.map((row) => {
-      const normalized = row.normalized_json ? JSON.parse(row.normalized_json) as Record<string, unknown> : {};
+      const parsedNormalized = row.normalized_json ? JSON.parse(row.normalized_json) as unknown : null;
+      const normalized =
+        parsedNormalized && typeof parsedNormalized === 'object' && !Array.isArray(parsedNormalized)
+          ? parsedNormalized as Record<string, unknown>
+          : {};
       return {
         rowIndex: row.row_index,
         name: String(normalized.name ?? ''),
