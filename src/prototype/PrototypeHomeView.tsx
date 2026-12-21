@@ -18,7 +18,7 @@ import {
 } from './format.ts';
 import { ROLE_DEFINITIONS } from './mockData.ts';
 import { computeLiveKpis, getUnpaidInvoices, type PrototypeAction } from './state.ts';
-import type { PrototypeState, QuickCreateKind } from './types.ts';
+import type { PrototypeRoleId, PrototypeState, QuickCreateKind } from './types.ts';
 
 const QUICK_ICONS: Record<QuickCreateKind, typeof Plus> = {
   sale: FilePlus2,
@@ -34,9 +34,11 @@ const QUICK_ICONS: Record<QuickCreateKind, typeof Plus> = {
 export function PrototypeHomeView({
   state,
   dispatch,
+  simpleMode = false,
 }: {
   state: PrototypeState;
   dispatch: (action: PrototypeAction) => void;
+  simpleMode?: boolean;
 }) {
   const roleDef = ROLE_DEFINITIONS[state.activeRole];
   const branchMatch = (branchId: string) =>
@@ -45,16 +47,28 @@ export function PrototypeHomeView({
   const kpis = computeLiveKpis(state);
   const unpaidInvoices = getUnpaidInvoices(state);
   const pendingApprovals = state.approvals.filter(
-    (a) => a.status === 'pending' && branchMatch(a.branchId)
+    (a) => a.status === 'pending' && branchMatch(a.branchId) &&
+      (state.activeRole === 'owner' || a.approverRoles.includes(state.activeRole))
   );
   const urgentTasks = state.tasks.filter(
-    (t) => t.status !== 'done' && branchMatch(t.branchId)
+    (t) => t.status !== 'done' && branchMatch(t.branchId) &&
+      (state.activeRole === 'owner' || t.ownerRole === state.activeRole)
   ).slice(0, 4);
 
   const visibleAlerts = state.alerts.filter((a) =>
     a.targetRoles.includes(state.activeRole)
   );
-  const activities = state.activities.filter((a) => branchMatch(a.branchId)).slice(0, 5);
+  const activities = state.activities
+    .filter((a) => branchMatch(a.branchId) && (state.activeRole === 'owner' || a.actor === roleDef.personName))
+    .slice(0, 5);
+  const visibleKpiIds: Record<PrototypeRoleId, string[]> = {
+    owner: ['cash', 'receivables', 'low_stock', 'pending_approvals'],
+    accountant: ['cash', 'receivables', 'pending_approvals'],
+    warehouse: ['low_stock'],
+    sales: ['cash', 'receivables'],
+    procurement: ['low_stock', 'pending_approvals'],
+  };
+  const roleKpis = kpis.filter((kpi) => visibleKpiIds[state.activeRole].includes(kpi.id));
 
   const overdueTotal = unpaidInvoices
     .filter((i) => i.status === 'overdue')
@@ -102,8 +116,8 @@ export function PrototypeHomeView({
       </section>
 
       {/* A. Business Pulse KPIs (clickable → Source Trace in Contextual Panel) */}
-      <section aria-label="نبض کسب‌وکار" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        {kpis.map((kpi) => (
+      <section aria-label="نبض کسب‌وکار" className={`grid grid-cols-1 sm:grid-cols-2 ${simpleMode ? 'xl:grid-cols-2' : 'xl:grid-cols-4'} gap-4`}>
+        {roleKpis.map((kpi) => (
           <button
             key={kpi.id}
             type="button"
@@ -262,7 +276,7 @@ export function PrototypeHomeView({
       </div>
 
       {/* C. Beris Intelligence Cards (NO fake AI confidence %) */}
-      <section className="space-y-4">
+      {!simpleMode && <section className="space-y-4">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 className="text-lg font-bold text-[var(--text-primary)]">هوش بریس</h2>
@@ -343,8 +357,10 @@ export function PrototypeHomeView({
         </div>
       </section>
 
+      </section>}
+
       {/* D. Business Activity Feed */}
-      <section className="space-y-3">
+      {!simpleMode && <section className="space-y-3">
         <h2 className="text-lg font-bold text-[var(--text-primary)]">فعالیت‌های اخیر کسب‌وکار</h2>
         <div className="rounded-[20px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] divide-y divide-[var(--border-hairline)] overflow-hidden">
           {activities.map((act) => (
@@ -372,7 +388,7 @@ export function PrototypeHomeView({
             </button>
           ))}
         </div>
-      </section>
+      </section>}
     </div>
   );
 }

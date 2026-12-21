@@ -29,6 +29,7 @@ import { PrototypeCommandBar } from './PrototypeCommandBar.tsx';
 import { PrototypeContextPanel } from './PrototypeContextPanel.tsx';
 import { PrototypeHomeView } from './PrototypeHomeView.tsx';
 import { PrototypeQuickCreate } from './PrototypeQuickCreate.tsx';
+import { PrototypeDock } from './PrototypeDock.tsx';
 import {
   PrototypeAdminView,
   PrototypeAiWorkforceView,
@@ -49,14 +50,15 @@ const SIDEBAR_ITEMS: Array<{
   label: string;
   icon: typeof Home;
   primary?: boolean;
+  roles?: PrototypeRoleId[];
 }> = [
   { id: 'home', label: 'خانه', icon: Home, primary: true },
   { id: 'work_center', label: 'مرکز کار', icon: Inbox, primary: true },
   { id: 'workspace', label: 'فضای کار شخصی', icon: LayoutDashboard, primary: true },
-  { id: 'business_space', label: 'فضای کسب‌وکار', icon: Briefcase },
-  { id: 'intelligence', label: 'هوشمندی', icon: LineChart },
-  { id: 'ai_workforce', label: 'نیروی کار هوشمند', icon: Cpu },
-  { id: 'system_admin', label: 'مدیریت سیستم', icon: Settings },
+  { id: 'business_space', label: 'فضای کسب‌وکار', icon: Briefcase, roles: ['owner', 'accountant', 'warehouse', 'sales', 'procurement'] },
+  { id: 'intelligence', label: 'هوشمندی', icon: LineChart, roles: ['owner', 'accountant', 'procurement'] },
+  { id: 'ai_workforce', label: 'نیروی کار هوشمند', icon: Cpu, roles: ['owner', 'procurement'] },
+  { id: 'system_admin', label: 'مدیریت سیستم', icon: Settings, roles: ['owner'] },
 ];
 
 export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
@@ -64,6 +66,27 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
   const [notifOpen, setNotifOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [simpleModes, setSimpleModes] = useState<Partial<Record<PrototypeRoleId, boolean>>>(() => {
+    const roles: PrototypeRoleId[] = ['owner', 'accountant', 'warehouse', 'sales', 'procurement'];
+    return roles.reduce((acc, role) => {
+      try {
+        acc[role] = window.localStorage.getItem(`beris.prototype.simple.${role}`) === '1';
+      } catch {
+        acc[role] = false;
+      }
+      return acc;
+    }, {} as Partial<Record<PrototypeRoleId, boolean>>);
+  });
+  const simpleMode = Boolean(simpleModes[state.activeRole]);
+  const toggleSimpleMode = () => {
+    const next = !simpleMode;
+    setSimpleModes((current) => ({ ...current, [state.activeRole]: next }));
+    try {
+      window.localStorage.setItem(`beris.prototype.simple.${state.activeRole}`, next ? '1' : '0');
+    } catch {
+      // Keep the prototype usable when browser storage is disabled.
+    }
+  };
 
   const exitToProd =
     onExitPrototype ??
@@ -103,6 +126,11 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
   }, [state.toast]);
 
   const roleDef = ROLE_DEFINITIONS[state.activeRole];
+  const visibleSidebarItems = SIDEBAR_ITEMS.filter(
+    (item) =>
+      (!item.roles || item.roles.includes(state.activeRole)) &&
+      (!simpleMode || ['home', 'work_center', 'workspace', roleDef.shortcuts[0]?.hub].includes(item.id))
+  );
   const unreadCount = state.notifications.filter((n) => !n.read).length;
   const pendingApprovalCount = state.approvals.filter((a) => a.status === 'pending').length;
 
@@ -148,7 +176,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           </div>
 
           <nav className="flex-1 p-3 space-y-1">
-            {SIDEBAR_ITEMS.map((item) => {
+            {visibleSidebarItems.map((item) => {
               const Icon = item.icon;
               const active = state.activeHub === item.id;
               return (
@@ -194,9 +222,9 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
         {/* Main Column */}
         <div className="flex-1 flex flex-col min-w-0">
           {/* Top Bar */}
-          <header className="sticky top-0 z-30 h-16 px-4 sm:px-6 frosted-surface border-b border-[var(--border-hairline)] flex items-center justify-between gap-3">
+          <header className="sticky top-0 z-30 min-h-16 h-auto px-3 sm:px-5 xl:px-8 py-2 frosted-surface border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
             {/* Start zone: Branch Switcher + Command Bar Trigger */}
-            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="flex items-center gap-2.5 min-w-0 flex-1 basis-[min(100%,620px)]">
               <span className="md:hidden text-base font-bold text-[var(--text-primary)] whitespace-nowrap shrink-0">
                 بریس
               </span>
@@ -222,7 +250,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                 type="button"
                 onClick={() => dispatch({ type: 'SET_COMMAND_BAR', open: true })}
                 aria-label="باز کردن جستجو و نوار فرمان"
-                className="flex-1 max-w-md min-h-[40px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/40 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] transition-colors cursor-pointer min-w-0"
+                className="flex-1 min-w-[150px] max-w-none 2xl:max-w-[680px] min-h-[40px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/40 flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] transition-colors cursor-pointer min-w-0"
               >
                 <span className="flex items-center gap-2 truncate">
                   <Search className="w-3.5 h-3.5 shrink-0" />
@@ -233,7 +261,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
             </div>
 
             {/* End zone: working top bar controls */}
-            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+            <div className="flex items-center gap-1 sm:gap-1.5 shrink-0 ms-auto">
               <button
                 type="button"
                 onClick={() => dispatch({ type: 'OPEN_QUICK_CREATE' })}
@@ -344,6 +372,20 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                 )}
               </div>
 
+              <button
+                type="button"
+                onClick={toggleSimpleMode}
+                aria-label={simpleMode ? 'فعال‌کردن حالت حرفه‌ای' : 'فعال‌کردن حالت ساده'}
+                aria-pressed={simpleMode}
+                className={`min-h-[40px] px-2.5 rounded-xl border text-[11px] font-semibold cursor-pointer whitespace-nowrap ${
+                  simpleMode
+                    ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] border-[var(--brand-primary)]/30'
+                    : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] border-[var(--border-hairline)]'
+                }`}
+              >
+                {simpleMode ? 'حالت ساده' : 'حالت حرفه‌ای'}
+              </button>
+
               {/* Theme toggle */}
               <button
                 type="button"
@@ -376,7 +418,15 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                       <div className="font-bold text-[var(--text-primary)]">{roleDef.personName}</div>
                       <div className="text-[var(--text-secondary)]">تغییر سریع نقش نمایشی</div>
                     </div>
-                    {(['owner', 'accountant', 'warehouse', 'sales', 'procurement'] as PrototypeRoleId[]).map((r) => (
+                    {([
+                      { label: 'مدیریت', roles: ['owner'] as PrototypeRoleId[] },
+                      { label: 'مالی و حسابداری', roles: ['accountant'] as PrototypeRoleId[] },
+                      { label: 'فروش و مشتریان', roles: ['sales'] as PrototypeRoleId[] },
+                      { label: 'عملیات و زنجیره تأمین', roles: ['warehouse', 'procurement'] as PrototypeRoleId[] },
+                    ]).map((group) => (
+                      <div key={group.label} className="space-y-1">
+                        <div className="px-3 pt-2 text-[10px] font-semibold text-[var(--text-secondary)]">{group.label}</div>
+                        {group.roles.map((r) => (
                       <button
                         key={r}
                         type="button"
@@ -393,6 +443,8 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
                         <span>{ROLE_LABELS[r]}</span>
                         <span className="text-[11px] opacity-75">{ROLE_DEFINITIONS[r].personName}</span>
                       </button>
+                        ))}
+                      </div>
                     ))}
                   </div>
                 )}
@@ -401,8 +453,8 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
           </header>
 
           {/* Main Content Area */}
-          <main className="flex-1 w-full max-w-[1360px] mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-28 md:pb-10">
-            {state.activeHub === 'home' && <PrototypeHomeView state={state} dispatch={dispatch} />}
+          <main className="flex-1 w-full max-w-[1840px] mx-auto px-4 sm:px-6 lg:px-8 2xl:px-12 py-5 sm:py-6 pb-40 md:pb-36 min-w-0">
+            {state.activeHub === 'home' && <PrototypeHomeView state={state} dispatch={dispatch} simpleMode={simpleMode} />}
             {state.activeHub === 'workspace' && <PrototypeWorkspaceView state={state} dispatch={dispatch} />}
             {state.activeHub === 'work_center' && <PrototypeWorkCenterView state={state} dispatch={dispatch} />}
             {state.activeHub === 'business_space' && <PrototypeBusinessSpaceView state={state} dispatch={dispatch} />}
@@ -499,6 +551,7 @@ export default function PrototypeApp({ onExitPrototype }: PrototypeAppProps) {
       </AnimatePresence>
 
       {/* Overlays (single-layer, no nested modals) */}
+      <PrototypeDock state={state} dispatch={dispatch} sidebarCollapsed={state.sidebarCollapsed} onOpenCommand={() => dispatch({ type: 'SET_COMMAND_BAR', open: true })} />
       <PrototypeCommandBar state={state} dispatch={dispatch} />
       <PrototypeQuickCreate state={state} dispatch={dispatch} />
       <PrototypeContextPanel state={state} dispatch={dispatch} />

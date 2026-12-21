@@ -39,6 +39,7 @@ export type PrototypeAction =
   | { type: 'CLOSE_CONTEXT' }
   | { type: 'TOGGLE_CONTEXT_EXPANDED' }
   | { type: 'CLEAR_TOAST' }
+  | { type: 'SHOW_TOAST'; message: string; tone?: 'success' | 'info' | 'warning' }
   | { type: 'MARK_ALL_NOTIFICATIONS_READ' }
   | {
       type: 'DECIDE_APPROVAL';
@@ -469,6 +470,12 @@ export function prototypeReducer(
 
     case 'CLEAR_TOAST':
       return { ...state, toast: null };
+
+    case 'SHOW_TOAST':
+      return {
+        ...state,
+        toast: { id: `T-${Date.now()}`, message: action.message, tone: action.tone ?? 'info' },
+      };
 
     case 'MARK_ALL_NOTIFICATIONS_READ':
       return {
