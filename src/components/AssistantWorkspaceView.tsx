@@ -16,6 +16,7 @@ import {
 import type { AiMemoryItem } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { HttpJsonError, safeReadJson } from '../lib/http.ts';
+import { RequestScopeGuard } from '../lib/requestScopeGuard.ts';
 import {
   type BrowserSpeechHandle,
   describeVoiceError,
@@ -119,6 +120,7 @@ export function AssistantWorkspaceView({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const speechRef = useRef<BrowserSpeechHandle | null>(null);
+  const requestScopeGuardRef = useRef(new RequestScopeGuard());
 
   // Business Memory composer
   const [memTitle, setMemTitle] = useState('');
@@ -128,7 +130,16 @@ export function AssistantWorkspaceView({
 
 
   useEffect(() => {
+    const scopeToken = requestScopeGuardRef.current.begin();
     let active = true;
+    setBusy(false);
+    setInput('');
+    setRecording(false);
+    setVoiceError(null);
+    setMemTitle('');
+    setMemContent('');
+    setMemScope('business');
+    setMemBusy(false);
     setConversationLoading(true);
     setConversationId(null);
     // Do not leave a previous tenant's transcript visible while the next scope loads.
@@ -182,19 +193,32 @@ export function AssistantWorkspaceView({
         }
       })
       .catch(() => {
-        if (active) setConversationId(null);
+        if (active && requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationId(null);
       })
       .finally(() => {
-        if (active) setConversationLoading(false);
+        if (active && requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationLoading(false);
       });
     return () => {
       active = false;
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) requestScopeGuardRef.current.invalidate();
+      const recorder = recorderRef.current;
+      if (recorder) {
+        recorder.onstop = null;
+        if (recorder.state !== 'inactive') recorder.stop();
+        recorderRef.current = null;
+      }
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+      speechRef.current?.stop();
+      speechRef.current = null;
     };
   }, [token, workspace.business.id, lang]);
 
-  const sendQuestion = async (questionText: string) => {
+  const sendQuestion = async (questionText: string, expectedScopeToken?: number) => {
     const q = questionText.trim();
     if (!q || busy || conversationLoading) return;
+    const scopeToken = expectedScopeToken ?? requestScopeGuardRef.current.capture();
+    if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
 
     const userMsg: AgentMessage = {
       id: `u_${Date.now()}`,
@@ -234,6 +258,7 @@ export function AssistantWorkspaceView({
         preparedDraft?: AgentDraftPreview;
         memorySaved?: unknown;
       }>(res, 'خطای دستیار');
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
 
       setConversationId(data.conversationId);
       const ag = data.answer;
@@ -256,6 +281,7 @@ export function AssistantWorkspaceView({
         await onRefreshWorkspace();
       }
     } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload && onAiStatusChange) {
         onAiStatusChange((err.payload as { aiStatus: AssistantWorkspaceViewProps['aiStatus'] }).aiStatus);
       }
@@ -268,13 +294,14 @@ export function AssistantWorkspaceView({
         },
       ]);
     } finally {
-      setBusy(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setBusy(false);
     }
   };
 
 
   const handleNewConversation = async () => {
     if (busy || conversationLoading) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
     setConversationLoading(true);
     try {
       const response = await fetch('/api/ai/advisor/conversation', {
@@ -282,6 +309,7 @@ export function AssistantWorkspaceView({
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await safeReadJson<{ conversationId: string }>(response, 'ساخت گفتگوی جدید ناموفق بود');
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setConversationId(data.conversationId);
       setMessages([{
         id: 'welcome',
@@ -295,19 +323,21 @@ export function AssistantWorkspaceView({
         ],
       }]);
     } catch (error) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setMessages((previous) => [...previous, {
         id: `conversation_error_${Date.now()}`,
         role: 'assistant',
         text: error instanceof Error ? error.message : t('ساخت گفتگوی جدید ناموفق بود.', 'Could not start a new conversation.'),
       }]);
     } finally {
-      setConversationLoading(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationLoading(false);
     }
   };
 
   const handleAddMemory = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!memTitle.trim() || !memContent.trim() || memBusy) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
     setMemBusy(true);
     try {
       const res = await fetch('/api/ai/memories', {
@@ -322,25 +352,30 @@ export function AssistantWorkspaceView({
           scope: memScope,
         }),
       });
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       if (res.ok) {
         setMemTitle('');
         setMemContent('');
         await onRefreshWorkspace();
       }
     } finally {
-      setMemBusy(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setMemBusy(false);
     }
   };
 
   const handleDeleteMemory = async (id: string) => {
+    const scopeToken = requestScopeGuardRef.current.capture();
     const res = await fetch(`/api/ai/memories/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` },
     });
-    if (res.ok) await onRefreshWorkspace();
+    if (res.ok && requestScopeGuardRef.current.isCurrent(scopeToken)) {
+      await onRefreshWorkspace();
+    }
   };
 
   const handleToggleVoice = async () => {
+    const voiceScopeToken = requestScopeGuardRef.current.capture();
     setVoiceError(null);
     if (recording) {
       if (recorderRef.current) {
@@ -361,6 +396,10 @@ export function AssistantWorkspaceView({
     ) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         streamRef.current = stream;
         const mime = pickSupportedAudioMimeType();
         const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
@@ -374,6 +413,7 @@ export function AssistantWorkspaceView({
           streamRef.current = null;
           recorderRef.current = null;
           const blob = new Blob(chunks, { type: resolvedMime });
+          if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
           if (blob.size < 200) {
             setVoiceError(t('صدایی ضبط نشد؛ لطفاً هنگام صحبت کمی بیشتر صبر کنید.', 'No audio captured; please speak slightly longer.'));
             return;
@@ -386,6 +426,7 @@ export function AssistantWorkspaceView({
               reader.onerror = () => reject(new Error('خطا در خواندن فایل صوتی'));
               reader.readAsDataURL(blob);
             });
+            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
             const res = await fetch('/api/ai/transcribe-command', {
               method: 'POST',
               headers: {
@@ -398,21 +439,23 @@ export function AssistantWorkspaceView({
               transcript?: string;
               aiStatus?: AssistantWorkspaceViewProps['aiStatus'];
             }>(res, 'تبدیل صدا انجام نشد');
+            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
             if (data.aiStatus && onAiStatusChange) {
               onAiStatusChange(data.aiStatus);
             }
             if (data.transcript) {
               setBusy(false);
-              await sendQuestion(data.transcript);
+              await sendQuestion(data.transcript, voiceScopeToken);
               return;
             }
           } catch (err) {
+            if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
             if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload && onAiStatusChange) {
               onAiStatusChange((err.payload as { aiStatus: AssistantWorkspaceViewProps['aiStatus'] }).aiStatus);
             }
             setVoiceError(err instanceof Error ? err.message : t('خطا در تبدیل صوت به متن', 'Voice transcription failed'));
           } finally {
-            setBusy(false);
+            if (requestScopeGuardRef.current.isCurrent(voiceScopeToken)) setBusy(false);
           }
         };
         recorderRef.current = recorder;
@@ -420,6 +463,7 @@ export function AssistantWorkspaceView({
         setRecording(true);
         return;
       } catch (err) {
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
         streamRef.current?.getTracks().forEach((tr) => tr.stop());
         streamRef.current = null;
         const name = err && typeof err === 'object' && 'name' in err ? String((err as { name?: unknown }).name) : '';
@@ -431,20 +475,24 @@ export function AssistantWorkspaceView({
       }
     }
 
+    if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
     setRecording(true);
     const handle = startBrowserSpeechRecognition({
       lang,
       onTranscript: (transcript) => {
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
         setRecording(false);
         speechRef.current = null;
-        sendQuestion(transcript);
+        sendQuestion(transcript, voiceScopeToken);
       },
       onError: (msg) => {
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
         setRecording(false);
         speechRef.current = null;
         setVoiceError(msg);
       },
       onEnd: () => {
+        if (!requestScopeGuardRef.current.isCurrent(voiceScopeToken)) return;
         setRecording(false);
         speechRef.current = null;
       },
@@ -504,7 +552,8 @@ export function AssistantWorkspaceView({
         <AiCommandCenterPanel
           token={token}
           aiProviderMode={aiProviderMode}
-          activeWorkspace="ai_workforce"
+          activeWorkspace={activeWorkspace}
+          activeSubTab={activeSubTab}
           userRole={workspace.activeUserPolicy?.role ?? 'salesperson'}
           onRefreshWorkspace={onRefreshWorkspace}
           onNavigate={onNavigate}

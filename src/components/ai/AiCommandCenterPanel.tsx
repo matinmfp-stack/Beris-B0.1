@@ -106,6 +106,7 @@ interface AiCommandCenterPanelProps {
   token: string;
   aiProviderMode: 'gemini' | 'local';
   activeWorkspace?: string;
+  activeSubTab?: string;
   userRole: string;
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (section: NavSection, subTab?: string) => void;
@@ -143,6 +144,7 @@ export function AiCommandCenterPanel({
   token,
   aiProviderMode,
   activeWorkspace = 'ai_workforce',
+  activeSubTab,
   userRole,
   onRefreshWorkspace,
   onNavigate,
@@ -217,7 +219,7 @@ export function AiCommandCenterPanel({
         token,
         body: {
           commandText,
-          uiContext: { activeWorkspace },
+          uiContext: { activeWorkspace, activeSubTab },
           providerMode: aiProviderMode,
         },
       });
