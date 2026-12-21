@@ -224,8 +224,8 @@ export function AssistantWorkspaceView({
 
       setConversationId(data.conversationId);
       const ag = data.answer;
-      if (ag.aiStatus && onAiStatusChange) {
-        onAiStatusChange(ag.aiStatus);
+      if (data.aiStatus && onAiStatusChange) {
+        onAiStatusChange(data.aiStatus);
       }
       setMessages((prev) => [
         ...prev,
