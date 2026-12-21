@@ -158,7 +158,6 @@ export function ImportWizardModal({
   const [kind, setKind] = useState<ImportEntityKind>(defaultKind);
   const [rawText, setRawText] = useState('');
   const [hasHeader, setHasHeader] = useState(true);
-  const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [sourceName, setSourceName] = useState('manual-entry.csv');
@@ -252,7 +251,7 @@ export function ImportWizardModal({
             isValid: name.length >= 2,
           };
         })
-        .filter((r) => r.name.length > 0 || r.phone.length > 0);
+        ;
     }
 
     return parsedGrid.dataRows
@@ -284,10 +283,11 @@ export function ImportWizardModal({
           isValid: name.length >= 2,
         };
       })
-      .filter((r) => r.name.length > 0);
   }, [kind, parsedGrid.dataRows, partyMapping, productMapping, existingParties, existingProducts]);
 
-  const rowsToSubmit = previewRows.filter((r) => r.isValid && (!skipDuplicates || !r.isDuplicate));
+  // Preserve every parsed source row for server-side validation and provenance.
+  // Client preview is advisory; it never decides which source rows disappear.
+  const rowsToSubmit = previewRows;
   const duplicateCount = previewRows.filter((r) => r.isDuplicate).length;
 
   if (!open) return null;
@@ -519,16 +519,9 @@ export function ImportWizardModal({
               />
               <span>{t('ردیف اول سرستون است', 'First row is header')}</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={skipDuplicates}
-                onChange={(e) => setSkipDuplicates(e.target.checked)}
-              />
-              <span>
-                {t('رد کردن ردیف‌های تکراری', 'Skip duplicates')} ({toPersianDigits(duplicateCount)})
-              </span>
-            </label>
+            <span className="text-[var(--text-secondary)]">
+              {toPersianDigits(duplicateCount)} مورد مشابه در پیش‌نمایش محلی؛ بررسی نهایی تکراری‌ها در سرور انجام می‌شود.
+            </span>
           </div>
 
           {/* Step 2: Column Mapping */}
@@ -697,7 +690,7 @@ export function ImportWizardModal({
                         <span className="text-[var(--status-danger)]">نامعتبر</span>
                       ) : row.isDuplicate ? (
                         <span className="text-[var(--brand-gold)]">
-                          {skipDuplicates ? 'تکراری (رد می‌شود)' : 'تکراری'}
+                          تکراری؛ بررسی نهایی در سرور
                         </span>
                       ) : (
                         <span className="text-[var(--status-success)] inline-flex items-center gap-1">
@@ -717,7 +710,7 @@ export function ImportWizardModal({
 
         <div className="px-5 py-3.5 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3">
           <span className="text-xs text-[var(--text-secondary)] tabular-nums">
-            {toPersianDigits(rowsToSubmit.length)} ردیف برای ورود آماده است
+            {toPersianDigits(rowsToSubmit.length)} ردیف منبع برای اعتبارسنجی سرور آماده است
           </span>
           <div className="flex items-center gap-2">
             <button
