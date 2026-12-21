@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { normalizePersianText, sanitizeUntrustedDocumentText } from '../../src/engine/persian.ts';
+import { normalizePersianText, sanitizeUntrustedDocumentText, toAsciiDigits } from '../../src/engine/persian.ts';
 
 export interface AiUserMemoryOwner {
   businessId: string;
@@ -33,7 +33,10 @@ function normalizeType(value: unknown): AiUserMemoryType {
 }
 
 function hasSensitiveContent(value: string): boolean {
-  return SENSITIVE_PATTERN.test(value) || PERSONAL_IDENTIFIER_PATTERN.test(value);
+  const normalized = toAsciiDigits(value);
+  return SENSITIVE_PATTERN.test(value) ||
+    PERSONAL_IDENTIFIER_PATTERN.test(normalized) ||
+    PERSONAL_IDENTIFIER_PATTERN.test(value);
 }
 
 function mapMemory(row: {
@@ -79,15 +82,19 @@ export function saveAiUserMemory(
   input: { title: unknown; content: unknown; memoryType?: unknown },
   now = new Date().toISOString()
 ): SaveAiUserMemoryResult {
-  const title = sanitizeUntrustedDocumentText(String(input.title ?? '').trim()).slice(0, 80);
-  const content = sanitizeUntrustedDocumentText(String(input.content ?? '').trim()).slice(0, 500);
+  const rawTitle = String(input.title ?? '').trim().slice(0, 80);
+  const rawContent = String(input.content ?? '').trim().slice(0, 500);
   const memoryType = normalizeType(input.memoryType);
 
+  // Inspect raw text before sanitization; a sanitizer may intentionally remove a phone
+  // number or identifier, but that must not turn sensitive input into an accepted memory.
+  if (hasSensitiveContent(rawTitle) || hasSensitiveContent(rawContent)) {
+    return { ok: false, reason: 'sensitive', message: 'اطلاعات محرمانه یا شناسه‌های شخصی در حافظه ذخیره نمی‌شوند.' };
+  }
+  const title = sanitizeUntrustedDocumentText(rawTitle).slice(0, 80);
+  const content = sanitizeUntrustedDocumentText(rawContent).slice(0, 500);
   if (title.length < 2 || content.length < 3) {
     return { ok: false, reason: 'invalid', message: 'عنوان و متن حافظه باید کامل باشد.' };
-  }
-  if (hasSensitiveContent(title) || hasSensitiveContent(content)) {
-    return { ok: false, reason: 'sensitive', message: 'اطلاعات محرمانه یا شناسه‌های شخصی در حافظه ذخیره نمی‌شوند.' };
   }
 
   database.exec('BEGIN IMMEDIATE');
