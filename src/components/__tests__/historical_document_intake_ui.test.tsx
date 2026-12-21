@@ -222,7 +222,7 @@ describe('Historical document intake — upload to reviewed data', () => {
     fireEvent.change(screen.getByLabelText('انتخاب فایل سند قدیمی'), { target: { files: [file] } });
 
     expect(await screen.findByText('دفتر حساب مشتری قدیمی')).toBeTruthy();
-    expect(screen.getByText('-450000')).toBeTruthy();
+    expect(screen.getByText(/-450000 تومان/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود کالاها' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود طرف‌حساب‌ها' })).toBeNull();
     expect(screen.getByRole('button', { name: 'خروجی CSV' })).toBeTruthy();
