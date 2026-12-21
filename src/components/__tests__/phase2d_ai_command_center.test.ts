@@ -220,8 +220,27 @@ describe('Phase 2D — Vertical Slice Execution, Verification, Cancel & Idempote
     });
     expect(second.statusCode).toBe(200);
 
-    // Verify canonical Work Center reflects the task
+    // A different idempotency key must not re-run a mission already marked completed.
+    expect(() =>
+      executeIdempotentMutation(db, {
+        businessId: owner.businessId,
+        idempotencyKey: `test_cmd_exec_new_key_${Date.now()}`,
+        method: 'POST',
+        path: `/api/ai/command/missions/${plan.missionId}/execute`,
+        execute: () => ({
+          statusCode: 200,
+          body: executeAiCommandMission(db, owner, {
+            missionId: plan.missionId!,
+            confirmed: true,
+            editedFields: { priority: 'urgent' },
+          }),
+        }),
+      })
+    ).toThrow(/قبلاً اجرا شده است/);
+
+    // Verify canonical Work Center reflects one completed task, not a second execution.
     const tasks = listWorkTasks(db, owner);
+    expect(tasks.filter((t) => t.id === body.createdEntity?.id)).toHaveLength(1);
     expect(tasks.some((t) => t.id === body.createdEntity?.id && t.priority === 'high')).toBe(true);
   });
 
