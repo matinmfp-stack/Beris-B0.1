@@ -81,8 +81,8 @@ export function GlassSheet({
 
     const focusTarget =
       dialogRef.current?.querySelector<HTMLElement>(
-        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
-      ) ?? dialogRef.current;
+        'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+      ) ?? closeButtonRef.current ?? dialogRef.current;
     focusTarget?.focus();
 
     return () => {
@@ -142,7 +142,6 @@ export function GlassSheet({
             role="dialog"
             aria-modal="true"
             aria-label={title}
-            aria-describedby={subtitle ? undefined : undefined}
             tabIndex={-1}
             onKeyDown={handleDialogKeyDown}
             initial={{ y: 48, opacity: 0 }}
