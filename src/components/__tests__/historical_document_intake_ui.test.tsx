@@ -277,7 +277,7 @@ describe('Historical document intake — upload to reviewed data', () => {
       }
       if (url === '/api/enterprise/treasury/statements/prepare') {
         const request = JSON.parse(String(init?.body));
-        expect(request.kind).toBeUndefined();
+        expect(request.kind).toBe('bank_statements');
         expect(request.rows).toEqual([{
           bankAccountId: 'bank_1',
           txDateIso: '2024-06-10',
