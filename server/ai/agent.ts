@@ -850,7 +850,7 @@ export async function runBusinessAgent(params: {
         ? snapshot.aiMemories.map((m) => '- [' + m.scope + '] ' + m.title + ': ' + m.content).join('\n')
         : 'هیچ قانون اختصاصی ثبت نشده است.';
     const userMemoryBlock = privateMemories.length > 0
-      ? privateMemories.map((m) => '- [' + m.memory_type + '] ' + m.title + ': ' + m.content).join('\n')
+      ? privateMemories.map((m) => '- [' + m.memoryType + '] ' + m.title + ': ' + m.content).join('\n')
       : 'هنوز حافظه شخصی ثبت نشده است.';
     const permissions = (snapshot.authContext?.permissions ?? []) as string[];
     const personalWork = getMyWorkSummary(snapshot.workTasks ?? [], session.userId, todayIsoDate());
@@ -1062,7 +1062,7 @@ export async function runBusinessAgent(params: {
 function runLocalDeterministicAgent(
   question: string,
   snapshot: WorkspaceSnapshot,
-  session: { userId: string; role: UserRole },
+  session: { userId: string; role: UserRole; name?: string },
   state: { preparedDraft?: AgentDraftPreview; memorySaved?: AiMemoryItem; navigationTarget?: AssistantNavigationTarget },
   lang: AppLanguage
 ): BusinessAgentResponse {
