@@ -874,6 +874,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       partyName: safeText(parsed.partyName),
       documentNumber: safeText(parsed.documentNumber, 100),
       documentDateIso,
+      mayBeTruncated,
       records,
       warnings: analysisWarnings,
     };
