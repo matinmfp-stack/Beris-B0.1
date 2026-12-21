@@ -190,8 +190,9 @@ describe('Universal Import Staging — provenance, validation, approval and tena
       ]);
       expect(JSON.parse(rows[0].normalized_json).openingStockQty).toBe(25);
       expect(JSON.parse(rows[1].normalized_json).costPriceRial).toBeNull();
-      expect(result.reviewRows[0].reason).toContain('ثبت موجودی اولیه از مسیر افتتاحیه انبار انجام نشده است.');
-      expect(result.reviewRows[1].reason).toContain('بهای تمام‌شده ارائه نشده و صفر ذخیره شده است.');
+      const reviewRows = result.reviewRows ?? [];
+      expect(reviewRows[0]?.reason).toContain('ثبت موجودی اولیه از مسیر افتتاحیه انبار انجام نشده است.');
+      expect(reviewRows[1]?.reason).toContain('بهای تمام‌شده ارائه نشده و صفر ذخیره شده است.');
     } finally {
       db.close();
     }
