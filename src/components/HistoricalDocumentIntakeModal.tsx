@@ -341,7 +341,7 @@ export function HistoricalDocumentIntakeModal({
     eligibleRecords.length > 0 &&
     eligibleRecords.every((record) =>
       record.recordType === 'bank_transaction' &&
-      /^\\d{4}-\\d{2}-\\d{2}$/.test(record.dateIso) &&
+      /^\d{4}-\d{2}-\d{2}$/.test(record.dateIso) &&
       record.amountRial !== null &&
       Number.isSafeInteger(record.amountRial) &&
       Math.abs(record.amountRial) > 0 &&
