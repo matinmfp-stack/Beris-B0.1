@@ -278,7 +278,7 @@ export default function App() {
     attemptedModel?: string;
     fallbackUsed: boolean;
     reason?: string;
-  }>({ mode: 'online', model: 'gemini-4-hydrogen', fallbackUsed: false });
+  }>({ mode: 'online', model: 'gemini-helium', fallbackUsed: false });
   const [assistantBusy, setAssistantBusy] = useState(false);
   const [advisorOpen, setAdvisorOpen] = useState(false);
   const [draftSheetOpen, setDraftSheetOpen] = useState(false);

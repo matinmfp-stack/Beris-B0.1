@@ -379,12 +379,31 @@ export function simulateAiResponse(
   };
 }
 
+function canRoleAccessPrototypeHub(role: PrototypeRoleId, hub: PrototypeHubId): boolean {
+  if (hub === 'system_admin') return role === 'owner';
+  if (hub === 'ai_workforce') return role === 'owner' || role === 'procurement';
+  if (hub === 'intelligence') return role === 'owner' || role === 'accountant' || role === 'procurement';
+  return true;
+}
+
 export function prototypeReducer(
   state: PrototypeState,
   action: PrototypeAction
 ): PrototypeState {
   switch (action.type) {
     case 'SET_HUB':
+      if (!canRoleAccessPrototypeHub(state.activeRole, action.hub)) {
+        return {
+          ...state,
+          activeHub: 'home',
+          commandBarOpen: false,
+          toast: {
+            id: `T-${Date.now()}`,
+            message: 'این بخش برای نقش فعال در دسترس نیست.',
+            tone: 'warning',
+          },
+        };
+      }
       return {
         ...state,
         activeHub: action.hub,
@@ -399,6 +418,10 @@ export function prototypeReducer(
       return {
         ...state,
         activeRole: action.role,
+        activeHub: canRoleAccessPrototypeHub(action.role, state.activeHub) ? state.activeHub : 'home',
+        commandBarOpen: false,
+        quickCreateOpen: false,
+        aiDrawerOpen: false,
         toast: {
           id: `T-${Date.now()}`,
           message: `نمایش محیط با نقش «${ROLE_LABELS[action.role]}» به‌روزرسانی شد (داده نمایشی).`,

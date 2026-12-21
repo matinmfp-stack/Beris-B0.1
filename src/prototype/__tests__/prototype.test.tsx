@@ -34,6 +34,23 @@ describe('Beris Phase 1C Isolated Prototype', () => {
     }
   });
 
+  it('prevents a role switch or direct navigation from retaining a restricted prototype hub', () => {
+    const initial = createInitialPrototypeState();
+    const adminHub = prototypeReducer(initial, { type: 'SET_HUB', hub: 'system_admin' });
+    expect(adminHub.activeHub).toBe('system_admin');
+
+    const warehouseState = prototypeReducer(adminHub, { type: 'SET_ROLE', role: 'warehouse' });
+    expect(warehouseState.activeRole).toBe('warehouse');
+    expect(warehouseState.activeHub).toBe('home');
+
+    const blockedDirectNavigation = prototypeReducer(warehouseState, {
+      type: 'SET_HUB',
+      hub: 'system_admin',
+    });
+    expect(blockedDirectNavigation.activeHub).toBe('home');
+    expect(blockedDirectNavigation.toast?.tone).toBe('warning');
+  });
+
   it('requires rejection reason when rejecting an approval and supports PO draft without auto-posting', () => {
     const initial = createInitialPrototypeState();
 
