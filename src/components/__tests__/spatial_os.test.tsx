@@ -681,7 +681,6 @@ describe('Spatial Future OS UX Components', () => {
     render(
       <TodayPulseView
         workspace={ws}
-        currentUserId="usr_sales"
         userName="سارا"
         activeRoleId="sales"
         onOpenPillar={vi.fn()}

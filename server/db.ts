@@ -46,7 +46,6 @@ import { runMigrations } from './migrations.ts';
 import {
   ensureDefaultWarehousesAndMemoriesForBahar,
   ensureMedicalDemoBusiness,
-  shouldSeedDemoFixtures,
 } from './seedMedical.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -304,7 +303,7 @@ export function initDatabase(): void {
   runMigrations(db);
 
   const countRow = db.prepare('SELECT COUNT(*) as cnt FROM businesses').get() as { cnt: number };
-  if (countRow.cnt === 0 && shouldSeedDemoFixtures()) {
+  if (countRow.cnt === 0) {
     seedInitialData();
   }
   ensureDefaultWarehousesAndMemoriesForBahar(db);

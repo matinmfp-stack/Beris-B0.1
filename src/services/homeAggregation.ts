@@ -1501,8 +1501,9 @@ export function buildPersonalWorkspaceBundle(params: {
   const { workspace, currentUserId, activeRoleId } = params;
   const asOfIso = params.asOfIso ?? todayIsoDate();
   const policy: UserPolicy | undefined =
-    (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
-    workspace.userPolicies?.find((p) => p.userId === currentUserId);
+    workspace.activeUserPolicy ??
+    workspace.userPolicies?.find((p) => p.userId === currentUserId) ??
+    workspace.userPolicies?.find((p) => p.role === activeRoleId);
   const roleCfg = ROLE_WORKSPACES[activeRoleId];
   const inShift = policy ? isWithinShiftWindow(policy.shift) : true;
   const shiftLabelFa = policy
@@ -1583,7 +1584,6 @@ export function buildPersonalWorkspaceBundle(params: {
   const incomingHandoffs: PersonalWorkspaceBundle['incomingHandoffs'] = [];
 
   for (const wt of workspace.workTasks ?? []) {
-    if (wt.assigneeId !== currentUserId && wt.creatorId !== currentUserId) continue;
     const isCompleted = wt.status === 'completed' || wt.status === 'cancelled';
     const isOverdue = !isCompleted && wt.dueDateIso ? diffDaysIso(wt.dueDateIso, asOfIso) > 0 : false;
     const isWaiting = wt.status === 'waiting' || wt.status === 'blocked';
@@ -1633,7 +1633,7 @@ export function buildPersonalWorkspaceBundle(params: {
     for (const item of pod.items) {
       const isAssignedToMe = item.assignedToUserId === currentUserId;
       const isCreatedByMe = item.createdByUserId === currentUserId;
-      const isRelevant = isAssignedToMe || isCreatedByMe;
+      const isRelevant = isAssignedToMe || isCreatedByMe || activeRoleId === 'admin';
       if (!isRelevant) continue;
 
       const isCompleted = item.stage === 'posted' || item.stage === 'reversed';
@@ -1710,7 +1710,7 @@ export function buildPersonalWorkspaceBundle(params: {
 
   for (const inv of workspace.invoices) {
     if (inv.status !== 'draft') continue;
-    if (inv.createdBy !== currentUserId) {
+    if (inv.createdBy !== currentUserId && activeRoleId !== 'admin' && activeRoleId !== 'accountant') {
       continue;
     }
     tasks.push({

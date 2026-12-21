@@ -26,17 +26,6 @@ export function assertProductionAuthConfig(): void {
   }
 }
 
-/**
- * Demo fixtures are useful in development, but must never authenticate in production.
- * Real businesses are created with demo_unlocked = 0.
- */
-export function isPasswordLoginAllowedForBusiness(params: {
-  isProduction: boolean;
-  demoUnlocked: boolean | number;
-}): boolean {
-  return !(params.isProduction && Number(params.demoUnlocked) === 1);
-}
-
 function getOrCreateFallbackSecret(): string {
   if (persistedFallbackSecret) return persistedFallbackSecret;
   try {

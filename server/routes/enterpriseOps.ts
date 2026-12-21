@@ -6,10 +6,7 @@ import {
   requirePermission,
   resolveEffectiveAuthContext,
 } from '../services/authorizationService.ts';
-import {
-  createSalesOrderInvoiceDraftTx,
-  HttpServiceError,
-} from '../services/invoiceLifecycleService.ts';
+import { HttpServiceError } from '../services/invoiceLifecycleService.ts';
 import {
   assignPositionToUserTx,
   createDepartmentTx,
@@ -439,31 +436,6 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
       handleErr(res, err, 'خطا در ثبت سفارش فروش.');
     }
   });
-
-  app.post(
-    '/api/enterprise/sales-orders/:id/invoice-draft',
-    requireAuth,
-    requirePermission('sales.order.manage'),
-    (req: AuthenticatedRequest, res) => {
-      const session = req.session!;
-      const idempotencyKey = req.header('Idempotency-Key') || req.body?.idempotencyKey;
-      try {
-        const result = executeIdempotentMutation(db, {
-          businessId: session.businessId,
-          idempotencyKey,
-          method: req.method,
-          path: req.path,
-          execute: () => ({
-            statusCode: 201,
-            body: createSalesOrderInvoiceDraftTx(db, actorFrom(req), String(req.params.id)),
-          }),
-        });
-        res.status(result.statusCode).json(result.body);
-      } catch (err) {
-        handleErr(res, err, 'خطا در ایجاد پیش‌نویس فاکتور از سفارش فروش.');
-      }
-    }
-  );
 
   app.post(
     '/api/enterprise/sales-orders/:id/reserve',

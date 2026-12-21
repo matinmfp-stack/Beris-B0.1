@@ -426,7 +426,6 @@ export function computeInventoryCostAllocation(
   options: {
     method: InventoryValuationMethod;
     warehouseId?: string;
-    defaultWarehouseId?: string;
     fallbackUnitCostRial: number;
   }
 ): InventoryCostAllocationResult {
@@ -437,15 +436,11 @@ export function computeInventoryCostAllocation(
 
   const productLayers = layers.filter((l) => l.productId === productId && l.remainingQty > 0);
   const warehouseLayers = options.warehouseId
-    ? productLayers.filter(
-        (layer) =>
-          layer.warehouseId === options.warehouseId ||
-          (!layer.warehouseId && options.defaultWarehouseId === options.warehouseId)
-      )
+    ? productLayers.filter((l) => l.warehouseId === options.warehouseId)
     : [];
-  // Never borrow valuation layers from another warehouse. Legacy NULL layers
-  // are assigned only to the configured default warehouse.
-  const pool = options.warehouseId ? warehouseLayers : productLayers;
+  const whTotalQty = warehouseLayers.reduce((s, l) => s + l.remainingQty, 0);
+  const pool =
+    options.warehouseId && whTotalQty >= qty ? warehouseLayers : productLayers;
 
   const sortedPool = [...pool].sort((a, b) => {
     if (a.acquiredDateIso !== b.acquiredDateIso) {
