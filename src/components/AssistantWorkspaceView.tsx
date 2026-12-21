@@ -130,6 +130,19 @@ export function AssistantWorkspaceView({
   useEffect(() => {
     let active = true;
     setConversationLoading(true);
+    setConversationId(null);
+    // Do not leave a previous tenant's transcript visible while the next scope loads.
+    setMessages([{
+      id: 'welcome',
+      role: 'assistant',
+      text: lang === 'en'
+        ? `Hello! I am your AI Business Agent for ${workspace.business.name}. I inspect only verified data available to your role.`
+        : `سلام! من دستیار هوشمند کسب‌وکار «${workspace.business.name}» هستم. فقط داده‌های معتبر و مجاز نقش شما را بررسی می‌کنم.`,
+      suggestedActions: [
+        { label: t('نمای کلی خانه', 'Home Overview'), targetSection: 'home' },
+        { label: t('گزارش‌های تحلیلی', 'Analytics & Simulator'), targetSection: 'analytics' },
+      ],
+    }]);
     void fetch('/api/ai/advisor/conversation/latest', {
       headers: { Authorization: `Bearer ${token}` },
     })
@@ -177,7 +190,7 @@ export function AssistantWorkspaceView({
     return () => {
       active = false;
     };
-  }, [token, workspace.business.id]);
+  }, [token, workspace.business.id, lang]);
 
   const sendQuestion = async (questionText: string) => {
     const q = questionText.trim();
