@@ -403,6 +403,8 @@ describe('Security guards and idempotent database migrations', () => {
       '017_per_user_notification_receipts',
       '018_sales_order_invoice_link',
       '019_ai_historical_document_intakes',
+      '020_ai_workbook_analyses',
+      '021_ai_user_private_memories',
     ]);
 
     const second = runMigrations(db);
