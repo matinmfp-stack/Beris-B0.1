@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
+  Brain,
   Camera,
   CheckCircle2,
   CreditCard,
@@ -9,6 +10,7 @@ import {
   Plus,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import { computeLiquiditySummary, computePartyBalances, computeProfitAndLoss, getCheckReminderStage } from '../engine/accounting.ts';
@@ -28,6 +30,15 @@ export interface AdvisorSuggestedAction {
 export interface AdvisorConversationTurn {
   role: 'user' | 'assistant';
   text: string;
+}
+
+export interface AdvisorPersonalMemory {
+  id: string;
+  memoryType: 'preference' | 'workflow' | 'role_context';
+  title: string;
+  content: string;
+  createdAtIso: string;
+  updatedAtIso: string;
 }
 
 export interface PersistedAdvisorConversation {
@@ -66,6 +77,8 @@ interface AiAdvisorDrawerProps {
     suggestedActions: AdvisorSuggestedAction[];
   }>;
   onLoadLatestConversation: () => Promise<PersistedAdvisorConversation | null>;
+  onLoadPersonalMemories: () => Promise<AdvisorPersonalMemory[]>;
+  onDeletePersonalMemory: (memoryId: string) => Promise<void>;
   onRunCommand: (commandText: string) => Promise<void>;
   onNavigate: (section: string, subTab?: string) => void;
   onOpenQuickAction: (type: 'sale' | 'purchase' | 'check' | 'expense' | 'party' | 'settlement' | 'product') => void;
@@ -85,6 +98,8 @@ export function AiAdvisorDrawer({
   onClose,
   onAskAdvisor,
   onLoadLatestConversation,
+  onLoadPersonalMemories,
+  onDeletePersonalMemory,
   onRunCommand,
   onNavigate,
   onOpenQuickAction,
@@ -95,11 +110,52 @@ export function AiAdvisorDrawer({
   const [busy, setBusy] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const [memoryPanelOpen, setMemoryPanelOpen] = useState(false);
+  const [personalMemories, setPersonalMemories] = useState<AdvisorPersonalMemory[]>([]);
+  const [loadingMemories, setLoadingMemories] = useState(false);
+  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [deletingMemoryId, setDeletingMemoryId] = useState<string | null>(null);
   const loadConversationRef = useRef(onLoadLatestConversation);
+  const loadMemoriesRef = useRef(onLoadPersonalMemories);
+  const deleteMemoryRef = useRef(onDeletePersonalMemory);
 
   useEffect(() => {
     loadConversationRef.current = onLoadLatestConversation;
-  }, [onLoadLatestConversation]);
+    loadMemoriesRef.current = onLoadPersonalMemories;
+    deleteMemoryRef.current = onDeletePersonalMemory;
+  }, [onLoadLatestConversation, onLoadPersonalMemories, onDeletePersonalMemory]);
+
+  const refreshPersonalMemories = async () => {
+    setLoadingMemories(true);
+    setMemoryError(null);
+    try {
+      const memories = await loadMemoriesRef.current();
+      setPersonalMemories(memories);
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : 'بارگذاری حافظه ناموفق بود.');
+    } finally {
+      setLoadingMemories(false);
+    }
+  };
+
+  const toggleMemoryPanel = () => {
+    const nextOpen = !memoryPanelOpen;
+    setMemoryPanelOpen(nextOpen);
+    if (nextOpen) void refreshPersonalMemories();
+  };
+
+  const removePersonalMemory = async (memoryId: string) => {
+    setDeletingMemoryId(memoryId);
+    setMemoryError(null);
+    try {
+      await deleteMemoryRef.current(memoryId);
+      setPersonalMemories((current) => current.filter((item) => item.id !== memoryId));
+    } catch (error) {
+      setMemoryError(error instanceof Error ? error.message : 'حذف حافظه ناموفق بود.');
+    } finally {
+      setDeletingMemoryId(null);
+    }
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -230,6 +286,16 @@ export function AiAdvisorDrawer({
               <div className="flex items-center gap-1 shrink-0">
                 <button
                   type="button"
+                  onClick={toggleMemoryPanel}
+                  aria-label="حافظه شخصی من"
+                  aria-expanded={memoryPanelOpen}
+                  title="حافظه شخصی من"
+                  className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ${memoryPanelOpen ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]' : 'hover:bg-[var(--bg-surface-muted)]'}`}
+                >
+                  <Brain className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={startNewConversation}
                   disabled={busy || loadingConversation}
                   aria-label="گفتگوی جدید"
@@ -248,6 +314,64 @@ export function AiAdvisorDrawer({
                 </button>
               </div>
             </div>
+
+            {memoryPanelOpen && (
+              <section
+                aria-label="حافظه شخصی من"
+                className="p-4 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/80 space-y-3 max-h-[34vh] overflow-y-auto"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold">حافظه شخصی من</p>
+                    <p className="text-[10px] text-[var(--text-secondary)] mt-0.5">
+                      فقط برای حساب خودت · حداکثر ۱۰۰ مورد
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void refreshPersonalMemories()}
+                    disabled={loadingMemories}
+                    className="text-[10px] px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] hover:bg-[var(--bg-surface)] disabled:opacity-50"
+                  >
+                    تازه‌سازی
+                  </button>
+                </div>
+                {loadingMemories ? (
+                  <p role="status" className="text-xs text-[var(--text-secondary)]">در حال بارگذاری حافظه…</p>
+                ) : memoryError ? (
+                  <p role="alert" className="text-xs text-[var(--status-danger)]">{memoryError}</p>
+                ) : personalMemories.length === 0 ? (
+                  <p className="text-xs leading-5 text-[var(--text-secondary)]">
+                    هنوز موردی ذخیره نشده است. در گفتگو صریحاً بگو «این را به خاطر بسپار».
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {personalMemories.map((memory) => (
+                      <article key={memory.id} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-3 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold break-words">{memory.title}</p>
+                            <p className="text-[9px] text-[var(--text-secondary)]">
+                              {memory.memoryType === 'workflow' ? 'روش کار' : memory.memoryType === 'role_context' ? 'زمینه نقش' : 'ترجیح شخصی'}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`حذف حافظه ${memory.title}`}
+                            onClick={() => void removePersonalMemory(memory.id)}
+                            disabled={deletingMemoryId === memory.id}
+                            className="w-8 h-8 rounded-lg text-[var(--status-danger)] hover:bg-[var(--bg-canvas)] flex items-center justify-center shrink-0 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                        <p className="text-[11px] leading-5 text-[var(--text-secondary)] whitespace-pre-wrap break-words">{memory.content}</p>
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            )}
 
             {/* Live AI Supervisor Snapshot */}
             <div className="p-4 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/70 space-y-2.5">
