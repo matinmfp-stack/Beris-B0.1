@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   CreditCard,
   MessageSquareText,
+  Plus,
   Send,
   Sparkles,
   X,
@@ -28,6 +29,19 @@ export interface AdvisorConversationTurn {
   text: string;
 }
 
+export interface PersistedAdvisorConversation {
+  id: string;
+  title: string;
+  messages: Array<{
+    id: string;
+    role: 'user' | 'assistant';
+    content: string;
+    providerName: string;
+    suggestedActions: AdvisorSuggestedAction[];
+    createdAtIso: string;
+  }>;
+}
+
 export interface AdvisorMessage {
   id: string;
   sender: 'user' | 'assistant';
@@ -40,11 +54,17 @@ interface AiAdvisorDrawerProps {
   open: boolean;
   workspace: WorkspaceSnapshot;
   onClose: () => void;
-  onAskAdvisor: (question: string, history?: AdvisorConversationTurn[]) => Promise<{
+  onAskAdvisor: (
+    question: string,
+    history: AdvisorConversationTurn[],
+    request: { conversationId?: string; requestId: string }
+  ) => Promise<{
+    conversationId: string;
     providerName: string;
     reply: string;
     suggestedActions: AdvisorSuggestedAction[];
   }>;
+  onLoadLatestConversation: () => Promise<PersistedAdvisorConversation | null>;
   onRunCommand: (commandText: string) => Promise<void>;
   onNavigate: (section: string) => void;
   onOpenQuickAction: (type: 'sale' | 'purchase' | 'check' | 'expense' | 'party' | 'settlement' | 'product') => void;
@@ -63,6 +83,7 @@ export function AiAdvisorDrawer({
   workspace,
   onClose,
   onAskAdvisor,
+  onLoadLatestConversation,
   onRunCommand,
   onNavigate,
   onOpenQuickAction,
@@ -71,6 +92,47 @@ export function AiAdvisorDrawer({
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [loadingConversation, setLoadingConversation] = useState(false);
+  const loadConversationRef = useRef(onLoadLatestConversation);
+
+  useEffect(() => {
+    loadConversationRef.current = onLoadLatestConversation;
+  }, [onLoadLatestConversation]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    setLoadingConversation(true);
+    void loadConversationRef.current()
+      .then((conversation) => {
+        if (!active) return;
+        setConversationId(conversation?.id ?? null);
+        setMessages((conversation?.messages ?? []).map((message) => ({
+          id: message.id,
+          sender: message.role,
+          text: message.content,
+          providerName: message.providerName || undefined,
+          suggestedActions: message.suggestedActions,
+        })));
+      })
+      .catch(() => {
+        if (!active) return;
+        setConversationId(null);
+        setMessages([]);
+      })
+      .finally(() => {
+        if (active) setLoadingConversation(false);
+      });
+    return () => { active = false; };
+  }, [open]);
+
+  const startNewConversation = () => {
+    if (busy) return;
+    setConversationId(null);
+    setMessages([]);
+    setInput('');
+  };
 
   const today = todayIsoDate();
   const liquidity = computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today);
@@ -100,7 +162,14 @@ export function AiAdvisorDrawer({
         role: message.sender === 'user' ? 'user' as const : 'assistant' as const,
         text: message.text,
       }));
-      const answer = await onAskAdvisor(text, history);
+      const requestId = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : 'req_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 12);
+      const answer = await onAskAdvisor(text, history, {
+        conversationId: conversationId ?? undefined,
+        requestId,
+      });
+      setConversationId(answer.conversationId);
       setMessages((prev) => [
         ...prev,
         {
@@ -157,14 +226,26 @@ export function AiAdvisorDrawer({
                   </div>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="بستن دستیار"
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={startNewConversation}
+                  disabled={busy || loadingConversation}
+                  aria-label="گفتگوی جدید"
+                  title="گفتگوی جدید"
+                  className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer disabled:opacity-40"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  aria-label="بستن دستیار"
                 className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4" />
-              </button>
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             {/* Live AI Supervisor Snapshot */}
@@ -302,6 +383,9 @@ export function AiAdvisorDrawer({
                 ))
               )}
 
+              {loadingConversation && (
+                <div className="text-xs text-[var(--text-secondary)] px-2">در حال بازیابی گفتگوی قبلی…</div>
+              )}
               {busy && (
                 <div className="text-xs text-[var(--text-secondary)] px-2">دستیار در حال بررسی آمارهای قطعی است...</div>
               )}
