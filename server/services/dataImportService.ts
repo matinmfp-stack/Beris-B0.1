@@ -350,7 +350,23 @@ export function listOnboardingImportBatches(
          LIMIT ?`
       ).all(actor.businessId, actor.userId, safeLimit);
 
-  return rows as Array<Record<string, unknown>>;
+  return (rows as Array<Record<string, unknown>>).map((row) => ({
+    batchId: String(row.id),
+    createdByUserId: String(row.created_by_user_id),
+    sourceName: String(row.source_name ?? ''),
+    sourceFormat: String(row.source_format ?? ''),
+    kind: String(row.entity_kind) as OnboardingImportKind,
+    status: String(row.status),
+    totalRows: Number(row.total_rows),
+    readyRows: Number(row.ready_rows),
+    duplicateRows: Number(row.duplicate_rows),
+    invalidRows: Number(row.invalid_rows),
+    importedRows: Number(row.imported_rows),
+    reviewRequiredRows: Number(row.review_required_rows),
+    createdAtIso: String(row.created_at_iso),
+    updatedAtIso: String(row.updated_at_iso),
+    committedAtIso: row.committed_at_iso ? String(row.committed_at_iso) : null,
+  }));
 }
 
 export function getOnboardingImportBatchTx(
