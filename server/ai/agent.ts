@@ -742,7 +742,7 @@ export async function runBusinessAgent(params: {
   question: string;
   history?: Array<{ role: 'user' | 'assistant'; text: string }>;
   snapshot: WorkspaceSnapshot;
-  session: { userId: string; role: UserRole };
+  session: { userId: string; role: UserRole; name?: string };
   providerMode?: 'gemini' | 'local';
   lang?: AppLanguage;
   uiContext?: { activeWorkspace?: string; activeSubTab?: string; selectedEntityType?: string; selectedEntityId?: string };

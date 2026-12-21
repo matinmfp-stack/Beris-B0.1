@@ -76,7 +76,7 @@ import {
   QuickActionModal,
   type QuickModalKind,
 } from './components/ModalsAndPanels.tsx';
-import type { AdvisorSuggestedAction } from './components/AiAdvisorDrawer.tsx';
+import type { AdvisorConversationTurn, AdvisorSuggestedAction } from './components/AiAdvisorDrawer.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
@@ -970,7 +970,7 @@ export default function App() {
     }
   };
 
-  const handleAskAdvisor = async (question: string) => {
+  const handleAskAdvisor = async (question: string, history: AdvisorConversationTurn[] = []) => {
     if (!token) {
       throw new Error('لطفاً ابتدا وارد شوید.');
     }
@@ -980,7 +980,15 @@ export default function App() {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ question, providerMode: aiProviderMode }),
+      body: JSON.stringify({
+        question,
+        history: history.slice(-8),
+        uiContext: {
+          activeWorkspace: activePillar,
+          activeSubTab: activeSubTarget,
+        },
+        providerMode: aiProviderMode,
+      }),
     });
     const data = await safeReadJson<{
       answer: {

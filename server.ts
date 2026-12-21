@@ -43,7 +43,7 @@ import {
   runAiTaskWithFallback,
   transcribeAudioCommand,
 } from './server/ai/provider.ts';
-import { buildBusinessAdvisorContext } from './server/ai/advisorContext.ts';
+import { runBusinessAgent } from './server/ai/agent.ts';
 import {
   type AuthenticatedRequest,
   createPersistedSessionToken,
@@ -2343,7 +2343,7 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
 app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { question, providerMode } = req.body ?? {};
-  if (!question || String(question).trim().length < 2) {
+  if (typeof question !== 'string' || question.trim().length < 2) {
     res.status(400).json({ error: 'سؤال یا درخواست خود را بنویسید.' });
     return;
   }
@@ -2365,16 +2365,43 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
   }
 
   try {
-    const advisorContext = buildBusinessAdvisorContext(snapshot);
-    const preferred = providerMode === 'local' ? 'local' : 'gemini';
-    const { result: answer, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
-      provider.askBusinessAdvisor(String(question), advisorContext)
-    );
-
-    res.json({ answer, aiStatus });
+    const history = Array.isArray(req.body?.history)
+      ? req.body.history.slice(-8).flatMap((turn: unknown) => {
+          if (!turn || typeof turn !== 'object') return [];
+          const item = turn as Record<string, unknown>;
+          if ((item.role !== 'user' && item.role !== 'assistant') || typeof item.text !== 'string') return [];
+          return [{ role: item.role, text: item.text.slice(0, 400) }];
+        })
+      : [];
+    const rawUi = req.body?.uiContext && typeof req.body.uiContext === 'object'
+      ? req.body.uiContext as Record<string, unknown>
+      : {};
+    const result = await runBusinessAgent({
+      question: question.slice(0, 1200),
+      history,
+      snapshot,
+      session: { userId: s.userId, role: s.role, name: s.name },
+      providerMode: providerMode === 'local' ? 'local' : 'gemini',
+      uiContext: {
+        activeWorkspace: typeof rawUi.activeWorkspace === 'string' ? rawUi.activeWorkspace.slice(0, 60) : undefined,
+        activeSubTab: typeof rawUi.activeSubTab === 'string' ? rawUi.activeSubTab.slice(0, 60) : undefined,
+        selectedEntityType: typeof rawUi.selectedEntityType === 'string' ? rawUi.selectedEntityType.slice(0, 40) : undefined,
+        selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
+      },
+    });
+    res.json({
+      answer: {
+        providerName: result.providerName,
+        reply: result.reply,
+        suggestedActions: result.suggestedActions,
+      },
+      aiStatus: result.aiStatus,
+      toolsUsed: result.toolsUsed,
+      memorySaved: result.memorySaved,
+    });
   } catch (err) {
     res.status(500).json({
-      error: err instanceof Error ? err.message : 'خطا در دریافت تحلیل دستیار.',
+      error: err instanceof Error ? err.message : 'خطا در اجرای عامل هوشمند.',
     });
   }
 });

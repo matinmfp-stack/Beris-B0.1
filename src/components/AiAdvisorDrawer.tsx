@@ -23,6 +23,11 @@ export interface AdvisorSuggestedAction {
   targetSection: string;
 }
 
+export interface AdvisorConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
 export interface AdvisorMessage {
   id: string;
   sender: 'user' | 'assistant';
@@ -35,7 +40,7 @@ interface AiAdvisorDrawerProps {
   open: boolean;
   workspace: WorkspaceSnapshot;
   onClose: () => void;
-  onAskAdvisor: (question: string) => Promise<{
+  onAskAdvisor: (question: string, history?: AdvisorConversationTurn[]) => Promise<{
     providerName: string;
     reply: string;
     suggestedActions: AdvisorSuggestedAction[];
@@ -91,7 +96,11 @@ export function AiAdvisorDrawer({
     setInput('');
     setBusy(true);
     try {
-      const answer = await onAskAdvisor(text);
+      const history = messages.slice(-8).map((message) => ({
+        role: message.sender === 'user' ? 'user' as const : 'assistant' as const,
+        text: message.text,
+      }));
+      const answer = await onAskAdvisor(text, history);
       setMessages((prev) => [
         ...prev,
         {
