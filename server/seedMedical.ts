@@ -24,7 +24,13 @@ import type {
 } from '../src/engine/types.ts';
 import { hashPassword } from './auth.ts';
 
+/** Test and demo fixtures are never written into a production database. */
+export function shouldSeedDemoFixtures(environment: string | undefined = process.env.NODE_ENV): boolean {
+  return environment !== 'production';
+}
+
 export function ensureDefaultWarehousesAndMemoriesForBahar(db: DatabaseSync): void {
+  if (!shouldSeedDemoFixtures()) return;
   const nowIso = new Date().toISOString();
   const today = todayIsoDate();
 
@@ -139,6 +145,7 @@ export function ensureDefaultWarehousesAndMemoriesForBahar(db: DatabaseSync): vo
 }
 
 export function ensureMedicalDemoBusiness(db: DatabaseSync): void {
+  if (!shouldSeedDemoFixtures()) return;
   const existing = db.prepare("SELECT id FROM businesses WHERE id = 'biz_medical'").get();
   if (existing) {
     enrichMedicalMasterData(db);
