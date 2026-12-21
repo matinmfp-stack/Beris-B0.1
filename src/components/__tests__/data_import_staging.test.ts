@@ -74,7 +74,7 @@ function setupImportDb() {
 
 describe('Universal Import Staging — provenance, validation, approval and tenant isolation', () => {
   it('stages parties with raw provenance and separates ready, duplicate and invalid rows', () => {
-    const { db, owner } = setupImportDb();
+    const { db, owner, accountant } = setupImportDb();
     try {
       const staged = stageOnboardingImportTx(db, owner, {
         kind: 'parties',

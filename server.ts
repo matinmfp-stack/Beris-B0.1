@@ -567,7 +567,11 @@ app.get(
     try {
       res.json(getOnboardingImportBatchTx(db, actor, String(req.params.batchId)));
     } catch (err) {
-      handleErr(res, err, 'خطا در بازیابی بسته ورود داده.');
+      if (err instanceof HttpServiceError) {
+        res.status(err.statusCode).json({ error: err.message });
+        return;
+      }
+      res.status(500).json({ error: 'خطا در بازیابی بسته ورود داده.' });
     }
   }
 );

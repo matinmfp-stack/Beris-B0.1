@@ -458,7 +458,9 @@ export function ImportWizardModal({
     const statusLabel = (status: ImportStagePreviewRow['status']) => {
       if (status === 'ready') return 'آماده';
       if (status === 'duplicate') return 'تکراری';
-      return 'نامعتبر';
+      if (status === 'invalid') return 'نامعتبر';
+      if (status === 'imported_review_required') return 'ثبت‌شده، نیازمند بررسی';
+      return 'ثبت‌شده';
     };
     return (
       <div className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4">
