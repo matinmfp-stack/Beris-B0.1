@@ -65,6 +65,7 @@ import type {
   UserAccount,
   UserRole,
 } from './engine/types.ts';
+import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import {
   type AssistantDraftPreview,
@@ -247,6 +248,8 @@ export default function App() {
   const [commandInput, setCommandInput] = useState('');
   const [newMenuOpen, setNewMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [workNotifications, setWorkNotifications] = useState<WorkNotification[]>([]);
+  const [notificationError, setNotificationError] = useState<string | null>(null);
   const [contextualAiOpen, setContextualAiOpen] = useState(false);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
@@ -393,6 +396,94 @@ export default function App() {
     saveWorkspaceCache(snap.business.id, snap);
     return snap;
   }, []);
+
+  const fetchUserNotifications = useCallback(async (authToken: string): Promise<WorkNotification[]> => {
+    const res = await fetch('/api/work-center/notifications', {
+      headers: { Authorization: `Bearer ${authToken}` },
+    });
+    const payload = await safeReadJson<{ notifications: WorkNotification[] }>(
+      res,
+      'خطا در دریافت اعلان‌های شخصی'
+    );
+    return Array.isArray(payload.notifications) ? payload.notifications : [];
+  }, []);
+
+  const refreshUserNotifications = useCallback(async () => {
+    if (!token) {
+      setWorkNotifications([]);
+      setNotificationError(null);
+      return [];
+    }
+    const next = await fetchUserNotifications(token);
+    setWorkNotifications(next);
+    setNotificationError(null);
+    return next;
+  }, [token, fetchUserNotifications]);
+
+  const markUserNotificationRead = useCallback(async (notificationId?: string) => {
+    if (!token) return;
+    const idempotencyKey = createIdempotencyKey();
+    const url = notificationId
+      ? `/api/work-center/notifications/${encodeURIComponent(notificationId)}/read`
+      : '/api/work-center/notifications/read-all';
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({ idempotencyKey }),
+      });
+      await safeReadJson<{ ok: boolean }>(res, 'خطا در به‌روزرسانی وضعیت اعلان');
+      await refreshUserNotifications();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'خطا در به‌روزرسانی اعلان';
+      setNotificationError(message);
+      showToast(message);
+    }
+  }, [token, refreshUserNotifications, showToast]);
+
+  useEffect(() => {
+    if (!token) {
+      setWorkNotifications([]);
+      setNotificationError(null);
+      return;
+    }
+    let active = true;
+    void fetchUserNotifications(token)
+      .then((next) => {
+        if (!active) return;
+        setWorkNotifications(next);
+        setNotificationError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setNotificationError(err instanceof Error ? err.message : 'خطا در دریافت اعلان‌ها');
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, currentUser?.id, fetchUserNotifications]);
+
+  useEffect(() => {
+    if (!notifOpen || !token) return;
+    let active = true;
+    void fetchUserNotifications(token)
+      .then((next) => {
+        if (!active) return;
+        setWorkNotifications(next);
+        setNotificationError(null);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setNotificationError(err instanceof Error ? err.message : 'خطا در دریافت اعلان‌ها');
+      });
+    return () => {
+      active = false;
+    };
+  }, [notifOpen, token, currentUser?.id, fetchUserNotifications]);
 
   const enterDemoSession = useCallback(
     async (businessId = 'biz_bahar', role: UserRole = 'owner') => {
@@ -1168,6 +1259,7 @@ export default function App() {
   const bouncedChecksCount = workspace.checks.filter((c) => c.status === 'bounced').length;
   const approvalBadgeCount =
     draftInvoicesCount + pendingReviewsCount + openApprovalHandoffsCount + bouncedChecksCount;
+  const unreadNotificationCount = workNotifications.filter((notification) => !notification.isRead).length;
 
   const activePillar: OsPillarId =
     section === 'home'
@@ -1332,7 +1424,7 @@ export default function App() {
           workflowBadgeCount={pendingReviewsCount}
           approvalBadgeCount={approvalBadgeCount}
           financeBadgeCount={dueSoonChecksCount}
-          notificationCount={approvalBadgeCount + dueSoonChecksCount + syncConflicts.length}
+          notificationCount={unreadNotificationCount + syncConflicts.length}
           onOpenNotifications={() => setNotifOpen(true)}
           onOpenContextualAi={() => setContextualAiOpen(true)}
           darkMode={darkMode}
@@ -2441,7 +2533,18 @@ export default function App() {
                   <div className="flex items-center justify-between pb-3 border-b border-[var(--border-hairline)]">
                     <div className="flex items-center gap-2 font-bold text-sm">
                       <Bell className="w-4 h-4 text-[var(--brand-primary)]" />
-                      <span>{i18n.t('یادآوری‌ها و کارهای باز', 'Notifications & Open Items')}</span>
+                      <span>{i18n.t('اعلان‌های شخصی', 'Your Notifications')}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {unreadNotificationCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void markUserNotificationRead()}
+                          className="text-[11px] font-medium text-[var(--brand-primary)] hover:underline cursor-pointer whitespace-nowrap"
+                        >
+                          {i18n.t('خواندن همه', 'Mark all read')}
+                        </button>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -2453,7 +2556,44 @@ export default function App() {
                     </button>
                   </div>
 
-                  <div className="space-y-2.5 text-xs">
+                  <div className="space-y-3 text-xs">
+                    {notificationError && (
+                      <p role="alert" className="rounded-xl bg-red-500/10 p-3 text-[var(--status-danger)]">
+                        {notificationError}
+                      </p>
+                    )}
+                    {workNotifications.length === 0 ? (
+                      <p className="rounded-xl bg-[var(--bg-canvas)] p-4 text-[var(--text-secondary)] text-center">
+                        {i18n.t('اعلان مستقیمی برای حساب شما ثبت نشده است.', 'There are no notifications for your account.')}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {workNotifications.map((notification) => (
+                          <button
+                            key={notification.id}
+                            type="button"
+                            disabled={notification.isRead}
+                            onClick={() => void markUserNotificationRead(notification.id)}
+                            className="w-full text-start p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)] disabled:opacity-70 disabled:cursor-default transition-colors"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="font-semibold text-[var(--text-primary)]">{notification.title}</span>
+                              {!notification.isRead && (
+                                <span className="w-2 h-2 rounded-full bg-[var(--brand-primary)] shrink-0 mt-1.5" />
+                              )}
+                            </div>
+                            <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">{notification.body}</p>
+                            <span className="block mt-2 text-[10px] text-[var(--text-tertiary)] tabular-nums">
+                              {new Date(notification.createdAtIso).toLocaleString(i18n.lang === 'fa' ? 'fa-IR' : 'en-US')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] font-semibold text-[var(--text-secondary)]">
+                      {i18n.t('دسترسی سریع به صف‌های کاری', 'Quick access to work queues')}
+                    </div>
                     <button
                       type="button"
                       onClick={() => {
