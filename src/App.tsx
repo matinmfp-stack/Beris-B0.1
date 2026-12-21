@@ -136,6 +136,9 @@ const ImportWizardModal = lazy(() =>
 const HistoricalDocumentIntakeModal = lazy(() =>
   import('./components/HistoricalDocumentIntakeModal.tsx').then((m) => ({ default: m.HistoricalDocumentIntakeModal }))
 );
+const WorkbookIntelligenceModal = lazy(() =>
+  import('./components/WorkbookIntelligenceModal.tsx').then((m) => ({ default: m.WorkbookIntelligenceModal }))
+);
 const InvoicesListView = lazy(() =>
   import('./components/InvoicesAndInventoryView.tsx').then((m) => ({ default: m.InvoicesListView }))
 );
@@ -302,6 +305,7 @@ export default function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
   const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
+  const [workbookIntelligenceOpen, setWorkbookIntelligenceOpen] = useState(false);
   const [productModalState, setProductModalState] = useState<{ open: boolean; product: Product | null }>({
     open: false,
     product: null,
@@ -2990,6 +2994,14 @@ export default function App() {
                     }
                   : undefined
               }
+              onOpenWorkbookIntelligence={
+                currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                  ? () => {
+                      setImportWizardOpen(false);
+                      setWorkbookIntelligenceOpen(true);
+                    }
+                  : undefined
+              }
               onImportRows={async (kind, rows, sourceName) => {
                 if (isOffline) {
                   throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
@@ -3060,6 +3072,14 @@ export default function App() {
               }}
               onError={(message) => showToast(message)}
               onQueueInvoiceReview={handlePhotoUploadDirect}
+            />
+          </Suspense>
+          <Suspense fallback={null}>
+            <WorkbookIntelligenceModal
+              open={workbookIntelligenceOpen}
+              token={token}
+              isOffline={isOffline}
+              onClose={() => setWorkbookIntelligenceOpen(false)}
             />
           </Suspense>
 

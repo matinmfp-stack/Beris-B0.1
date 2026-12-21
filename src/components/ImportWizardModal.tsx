@@ -65,6 +65,7 @@ interface ImportWizardModalProps {
   existingProducts: Product[];
   onClose: () => void;
   onOpenHistoricalDocument?: () => void;
+  onOpenWorkbookIntelligence?: () => void;
   onImportRows: (
     kind: ImportEntityKind,
     rows: Array<Record<string, unknown>>,
@@ -550,7 +551,7 @@ export function ImportWizardModal({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
           {onOpenHistoricalDocument && (
             <button
               type="button"
@@ -559,6 +560,16 @@ export function ImportWizardModal({
             >
               <Sparkles className="w-3.5 h-3.5" />
               خواندن PDF و سند قدیمی با AI
+            </button>
+          )}
+          {onOpenWorkbookIntelligence && (
+            <button
+              type="button"
+              onClick={onOpenWorkbookIntelligence}
+              className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              تحلیل ساختار Excel با AI
             </button>
           )}
           <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
