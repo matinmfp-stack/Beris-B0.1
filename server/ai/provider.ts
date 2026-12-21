@@ -153,7 +153,7 @@ function normalizeExtractedIsoDate(value: unknown): string {
   const candidate = value.trim();
   const match = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(candidate);
   if (!match || Number(match[1]) < 1) return '';
-  const parsed = new Date(\`${candidate}T00:00:00.000Z\`);
+  const parsed = new Date(candidate + 'T00:00:00.000Z');
   if (!Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== candidate) return '';
   return candidate;
 }
