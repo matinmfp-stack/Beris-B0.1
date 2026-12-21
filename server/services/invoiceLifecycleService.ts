@@ -286,6 +286,7 @@ export interface DispatchedInventoryCostResult {
   cogsTotalRial: number;
   unitCostRial: number;
   nextCostPriceRial: number;
+  valuationMethod: InventoryValuationMethod;
 }
 
 /**
@@ -430,6 +431,7 @@ export function consumeDispatchedInventoryTx(
     cogsTotalRial: allocation.cogsTotalRial,
     unitCostRial: allocation.averageUnitCostRial,
     nextCostPriceRial,
+    valuationMethod,
   };
 }
 
@@ -476,6 +478,10 @@ function loadSalesOrderInvoiceSource(
   if (!Array.isArray(orderLines) || orderLines.length === 0) {
     throw new HttpServiceError(409, 'سفارش فروش فاقد اقلام معتبر است.');
   }
+  const orderProductIds = orderLines.map((line) => line.productId);
+  if (new Set(orderProductIds).size !== orderProductIds.length) {
+    throw new HttpServiceError(409, 'سفارش دارای کالای تکراری است؛ صدور فاکتور خودکار ممکن نیست.');
+  }
   if (orderLines.some((line) => !Number.isSafeInteger(line.qty) || line.qty <= 0 || (line.deliveredQty ?? 0) !== line.qty)) {
     throw new HttpServiceError(409, 'مقدار تحویل‌شده با مقدار سفارش یکسان نیست.');
   }
@@ -489,6 +495,7 @@ function loadSalesOrderInvoiceSource(
 
   const deliveryLines: Array<Record<string, unknown>> = [];
   const dispatchedQtyByProduct = new Map<string, number>();
+  const valuationMethods = new Set<string>();
   for (const delivery of deliveries) {
     let lines: Array<Record<string, unknown>>;
     try {
@@ -504,13 +511,31 @@ function loadSalesOrderInvoiceSource(
       const batches = Array.isArray(line.batchAllocations) ? line.batchAllocations as Array<Record<string, unknown>> : [];
       const costQty = costs.reduce((sum, item) => sum + Number(item.qty ?? 0), 0);
       const costValue = costs.reduce((sum, item) => sum + Number(item.totalCostRial ?? 0), 0);
-      if (!productId || !Number.isSafeInteger(qty) || qty <= 0 || costQty !== qty || costValue !== Number(line.cogsTotalRial)) {
-        throw new HttpServiceError(409, 'بهای تمام‌شده حواله ناقص است؛ فاکتور متصل قابل صدور نیست.');
+      const valuationMethod = line.valuationMethod;
+      if (
+        !productId ||
+        !Number.isSafeInteger(qty) ||
+        qty <= 0 ||
+        costQty !== qty ||
+        costValue !== Number(line.cogsTotalRial) ||
+        !Number.isSafeInteger(Number(line.cogsTotalRial)) ||
+        !['fifo', 'weighted_avg'].includes(String(valuationMethod)) ||
+        costs.some((item) =>
+          !Number.isSafeInteger(Number(item.qty)) ||
+          Number(item.qty) <= 0 ||
+          !Number.isSafeInteger(Number(item.totalCostRial)) ||
+          Number(item.totalCostRial) < 0 ||
+          !Number.isSafeInteger(Number(item.unitCostRial)) ||
+          Number(item.unitCostRial) < 0
+        )
+      ) {
+        throw new HttpServiceError(409, 'بهای تمام‌شده یا روش ارزش‌گذاری حواله ناقص است؛ فاکتور متصل قابل صدور نیست.');
       }
       const batchQty = batches.reduce((sum, item) => sum + Number(item.qty ?? 0), 0);
       if (batches.length > 0 && batchQty !== qty) {
         throw new HttpServiceError(409, 'تخصیص لات‌های حواله ناقص است؛ فاکتور متصل قابل صدور نیست.');
       }
+      valuationMethods.add(String(line.valuationMethod));
       dispatchedQtyByProduct.set(productId, (dispatchedQtyByProduct.get(productId) ?? 0) + qty);
       deliveryLines.push(line);
     }
@@ -523,6 +548,9 @@ function loadSalesOrderInvoiceSource(
   }
   if (dispatchedQtyByProduct.size !== orderLines.length) {
     throw new HttpServiceError(409, 'اقلام حواله با اقلام سفارش فروش تطابق ندارند.');
+  }
+  if (valuationMethods.size !== 1) {
+    throw new HttpServiceError(409, 'روش ارزش‌گذاری حواله‌ها یکسان نیست؛ فاکتور متصل قابل صدور نیست.');
   }
 
   return { order, deliveries, orderLines, deliveryLines };
@@ -537,9 +565,20 @@ function buildSalesOrderInvoiceInventoryEffects(
   const costAllocations: CostAllocationRecord[] = [];
   const batchAllocations: BatchAllocationRecord[] = [];
   let cogsTotalRial = 0;
+  if (inv.lines.length !== source.orderLines.length) {
+    throw new HttpServiceError(409, 'تعداد ردیف‌های فاکتور با سفارش فروش مطابقت ندارد.');
+  }
+  const invoiceProductIds = inv.lines.map((line) => line.productId ?? '');
+  if (invoiceProductIds.some((id) => !id) || new Set(invoiceProductIds).size !== invoiceProductIds.length) {
+    throw new HttpServiceError(409, 'فاکتور سفارش دارای کالای تکراری یا ردیف غیرکالایی است.');
+  }
 
   inv.lines.forEach((invoiceLine, lineIndex) => {
     if (!invoiceLine.productId) throw new HttpServiceError(409, 'فاکتور سفارش باید فقط شامل کالاهای همان سفارش باشد.');
+    const orderLine = source.orderLines.find((line) => line.productId === invoiceLine.productId);
+    if (!orderLine || orderLine.qty !== invoiceLine.qty || orderLine.unitPriceRial !== invoiceLine.unitPriceRial) {
+      throw new HttpServiceError(409, 'تعداد یا قیمت فاکتور با سفارش فروش تطابق ندارد.');
+    }
     const matching = source.deliveryLines.filter((line) => String(line.productId) === invoiceLine.productId);
     const deliveredQty = matching.reduce((sum, line) => sum + Number(line.qty ?? 0), 0);
     if (deliveredQty !== invoiceLine.qty) {
@@ -580,7 +619,7 @@ function buildSalesOrderInvoiceInventoryEffects(
     batchAllocations,
     costAllocations,
     cogsTotalRial,
-    valuationMethod: 'fifo', // Used only as a marker; shipment allocations must never be consumed again.
+    valuationMethod: String(source.deliveryLines[0]?.valuationMethod) as InventoryValuationMethod,
   };
 }
 
@@ -1202,6 +1241,52 @@ export function createInvoiceTx(db: DatabaseSync, params: CreateInvoiceTxParams)
     });
 
     return { invoice: record };
+  });
+}
+
+export function createSalesOrderInvoiceDraftTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  salesOrderId: string
+): { invoice: InvoiceRecord } {
+  const source = loadSalesOrderInvoiceSource(db, actor.businessId, salesOrderId);
+  const party = db.prepare(
+    'SELECT assigned_salesperson_id FROM parties WHERE id = ? AND business_id = ?'
+  ).get(source.order.party_id, actor.businessId) as { assigned_salesperson_id: string | null } | undefined;
+  if (!party) throw new HttpServiceError(404, 'مشتری سفارش یافت نشد.');
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  if (policy && !policy.active) throw new HttpServiceError(403, 'حساب کاربری شما غیرفعال است.');
+  const effectiveRole = policy?.role ?? actor.role;
+  if (effectiveRole === 'sales' && party.assigned_salesperson_id !== actor.userId) {
+    throw new HttpServiceError(403, 'این سفارش به مشتری تخصیص‌یافته به شما تعلق ندارد.');
+  }
+
+  const lines: InvoiceLineInput[] = source.orderLines.map((line) => {
+    const product = db.prepare(
+      'SELECT unit FROM products WHERE id = ? AND business_id = ?'
+    ).get(line.productId, actor.businessId) as { unit: string } | undefined;
+    if (!product) throw new HttpServiceError(404, 'کالای سفارش فروش یافت نشد.');
+    return {
+      productId: line.productId,
+      description: line.productName,
+      qty: line.qty,
+      unit: product.unit,
+      unitPriceRial: line.unitPriceRial,
+    };
+  });
+
+  return createInvoiceTx(db, {
+    actor,
+    type: 'sale',
+    docKind: 'invoice',
+    partyId: source.order.party_id,
+    warehouseId: source.order.warehouse_id,
+    issueDateIso: todayIsoDate(),
+    dueDateIso: todayIsoDate(),
+    lines,
+    notes: `پیش‌نویس فاکتور از سفارش فروش ${source.order.number}`,
+    salesOrderId,
+    confirmNow: false,
   });
 }
 
