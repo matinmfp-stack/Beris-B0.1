@@ -16,6 +16,7 @@ import {
 import type { AiMemoryItem } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
 import { HttpJsonError, safeReadJson } from '../lib/http.ts';
+import { RequestScopeGuard } from '../lib/requestScopeGuard.ts';
 import {
   type BrowserSpeechHandle,
   describeVoiceError,
@@ -119,6 +120,7 @@ export function AssistantWorkspaceView({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const speechRef = useRef<BrowserSpeechHandle | null>(null);
+  const requestScopeGuardRef = useRef(new RequestScopeGuard());
 
   // Business Memory composer
   const [memTitle, setMemTitle] = useState('');
@@ -128,7 +130,9 @@ export function AssistantWorkspaceView({
 
 
   useEffect(() => {
+    const scopeToken = requestScopeGuardRef.current.begin();
     let active = true;
+    setBusy(false);
     setConversationLoading(true);
     setConversationId(null);
     // Do not leave a previous tenant's transcript visible while the next scope loads.
@@ -182,19 +186,21 @@ export function AssistantWorkspaceView({
         }
       })
       .catch(() => {
-        if (active) setConversationId(null);
+        if (active && requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationId(null);
       })
       .finally(() => {
-        if (active) setConversationLoading(false);
+        if (active && requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationLoading(false);
       });
     return () => {
       active = false;
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) requestScopeGuardRef.current.invalidate();
     };
   }, [token, workspace.business.id, lang]);
 
   const sendQuestion = async (questionText: string) => {
     const q = questionText.trim();
     if (!q || busy || conversationLoading) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
 
     const userMsg: AgentMessage = {
       id: `u_${Date.now()}`,
@@ -234,6 +240,7 @@ export function AssistantWorkspaceView({
         preparedDraft?: AgentDraftPreview;
         memorySaved?: unknown;
       }>(res, 'خطای دستیار');
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
 
       setConversationId(data.conversationId);
       const ag = data.answer;
@@ -256,6 +263,7 @@ export function AssistantWorkspaceView({
         await onRefreshWorkspace();
       }
     } catch (err) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload && onAiStatusChange) {
         onAiStatusChange((err.payload as { aiStatus: AssistantWorkspaceViewProps['aiStatus'] }).aiStatus);
       }
@@ -268,13 +276,14 @@ export function AssistantWorkspaceView({
         },
       ]);
     } finally {
-      setBusy(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setBusy(false);
     }
   };
 
 
   const handleNewConversation = async () => {
     if (busy || conversationLoading) return;
+    const scopeToken = requestScopeGuardRef.current.capture();
     setConversationLoading(true);
     try {
       const response = await fetch('/api/ai/advisor/conversation', {
@@ -282,6 +291,7 @@ export function AssistantWorkspaceView({
         headers: { Authorization: `Bearer ${token}` },
       });
       const data = await safeReadJson<{ conversationId: string }>(response, 'ساخت گفتگوی جدید ناموفق بود');
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setConversationId(data.conversationId);
       setMessages([{
         id: 'welcome',
@@ -295,13 +305,14 @@ export function AssistantWorkspaceView({
         ],
       }]);
     } catch (error) {
+      if (!requestScopeGuardRef.current.isCurrent(scopeToken)) return;
       setMessages((previous) => [...previous, {
         id: `conversation_error_${Date.now()}`,
         role: 'assistant',
         text: error instanceof Error ? error.message : t('ساخت گفتگوی جدید ناموفق بود.', 'Could not start a new conversation.'),
       }]);
     } finally {
-      setConversationLoading(false);
+      if (requestScopeGuardRef.current.isCurrent(scopeToken)) setConversationLoading(false);
     }
   };
 
