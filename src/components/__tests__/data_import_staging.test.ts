@@ -55,12 +55,6 @@ function setupImportDb() {
             ('bank_import_b', 'biz_import_b', 'حساب بتا', 'bank', 'ملی', '', 0, 1, ?)`
   ).run(now, now);
 
-  db.prepare(
-    `INSERT INTO bank_accounts (id, business_id, label, account_type, bank_name, iban_or_number, opening_balance_rial, active, created_at_iso)
-     VALUES ('bank_import_a', 'biz_import_a', 'حساب آلفا', 'bank', 'ملت', '', 0, 1, ?),
-            ('bank_import_b', 'biz_import_b', 'حساب بتا', 'bank', 'ملی', '', 0, 1, ?)`
-  ).run(now, now);
-
   const owner: LifecycleActor = {
     userId: 'u_import_owner',
     businessId: 'biz_import_a',
