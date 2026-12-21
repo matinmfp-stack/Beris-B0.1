@@ -100,6 +100,49 @@ function ledgerAnalysis(): HistoricalDocumentAnalysis {
   };
 }
 
+function bankStatementAnalysis(): HistoricalDocumentAnalysis {
+  return {
+    providerName: 'gemini-test',
+    documentKind: 'bank_statement',
+    title: 'گردش حساب بانک آزمایشی',
+    summary: 'گردش حساب دوصفحه‌ای با برداشت و واریز',
+    overallConfidence: 0.92,
+    estimatedPageCount: 2,
+    currency: 'toman',
+    partyName: '',
+    documentNumber: 'BANK-1403-01',
+    documentDateIso: '',
+    records: [{
+      rowIndex: 1,
+      pageNumber: 1,
+      recordType: 'bank_transaction',
+      name: 'تأمین پزشکی پارس',
+      description: 'برداشت بابت خرید کالا',
+      phone: '',
+      nationalOrEconomicId: '',
+      partyType: 'unknown',
+      sku: '',
+      unit: '',
+      quantity: null,
+      unitPriceRaw: null,
+      costPriceRaw: null,
+      amountRaw: -250000,
+      currency: 'toman',
+      unitPriceRial: null,
+      costPriceRial: null,
+      amountRial: -2500000,
+      direction: 'out',
+      dateIso: '2024-06-10',
+      referenceNumber: 'BT-1001',
+      runningBalanceRaw: 4750000,
+      confidence: 0.94,
+      fieldConfidence: { amountRaw: 0.96, direction: 0.91, dateIso: 0.92 },
+      warnings: [],
+    }],
+    warnings: [],
+  };
+}
+
 function mockResponse(body: unknown, ok = true) {
   return {
     ok,
@@ -204,6 +247,78 @@ describe('Historical document intake — upload to reviewed data', () => {
     ));
     await waitFor(() => expect(screen.getByText('این بسته قبلاً ثبت قطعی شده است.')).toBeTruthy());
     expect(onSuccess).toHaveBeenCalledTimes(2);
+  });
+
+  it('stages an AI-classified bank statement against a user-selected bank account without auto-reconciling', async () => {
+    prepareUploadDocumentDataUrlMock.mockResolvedValue('data:application/pdf;base64,QQ==');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined)) {
+        return mockResponse({ documents: [] });
+      }
+      if (url === '/api/ai/historical-documents/analyze') {
+        return mockResponse({
+          intakeId: 'hdi_bank',
+          sourceName: 'bank-statement.pdf',
+          createdAtIso: '2026-12-21T10:00:00.000Z',
+          analysis: bankStatementAnalysis(),
+        });
+      }
+      if (url === '/api/enterprise/treasury') {
+        return mockResponse({
+          accounts: [{
+            id: 'bank_1',
+            label: 'حساب جاری',
+            bankName: 'بانک آزمایشی',
+            ibanOrNumber: 'IR-TEST-0001',
+            active: true,
+          }],
+        });
+      }
+      if (url === '/api/enterprise/treasury/statements/prepare') {
+        const request = JSON.parse(String(init?.body));
+        expect(request.kind).toBeUndefined();
+        expect(request.rows).toEqual([{
+          bankAccountId: 'bank_1',
+          txDateIso: '2024-06-10',
+          direction: 'out',
+          amountRial: 2_500_000,
+          referenceNumber: 'BT-1001',
+          counterpartyName: 'تأمین پزشکی پارس',
+          description: 'برداشت بابت خرید کالا',
+        }]);
+        expect(init?.headers).toEqual(expect.objectContaining({ 'Idempotency-Key': 'hdi-stage-hdi_bank' }));
+        return mockResponse({
+          batchId: 'bank_import_1',
+          totalRows: 1,
+          readyRows: 1,
+          duplicateRows: 0,
+          invalidRows: 0,
+          previewRows: [{ rowIndex: 1, name: 'تأمین پزشکی پارس', status: 'ready', warnings: [], errors: [] }],
+        }, true);
+      }
+      if (url === '/api/enterprise/treasury/statements/batches/bank_import_1/commit') {
+        expect(init?.method).toBe('POST');
+        return mockResponse({ importedCount: 1, duplicatesSkipped: 0, invalidSkipped: 0, reviewRequiredCount: 0 }, true);
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal();
+
+    const file = new File(['pdf bytes'], 'bank-statement.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل سند قدیمی'), { target: { files: [file] } });
+
+    expect(await screen.findByText('گردش حساب بانک آزمایشی')).toBeTruthy();
+    const accountSelect = await screen.findByLabelText('حساب مقصد صورت‌حساب بانکی') as HTMLSelectElement;
+    await waitFor(() => expect(accountSelect.value).toBe('bank_1'));
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی ورود گردش بانکی' }));
+    expect(await screen.findByText('پیش‌نمایش سمت سرور آماده است')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'تأیید و ثبت ردیف‌های آماده' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/enterprise/treasury/statements/batches/bank_import_1/commit',
+      expect.objectContaining({ method: 'POST' })
+    ));
   });
 
   it('keeps customer ledgers read-only and preserves negative historical balances for inspection', async () => {
