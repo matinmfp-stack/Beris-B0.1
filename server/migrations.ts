@@ -1388,6 +1388,51 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+
+  {
+    id: 20,
+    name: '020_ai_workbook_analyses',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_workbook_analyses (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL,
+          source_sha256 TEXT NOT NULL,
+          evidence_json TEXT NOT NULL,
+          interpretation_json TEXT NOT NULL,
+          provider_name TEXT NOT NULL,
+          model_id TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL,
+          UNIQUE(business_id, created_by_user_id, source_sha256)
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_workbooks_user_created
+          ON ai_workbook_analyses(business_id, created_by_user_id, created_at_iso DESC);
+      `);
+    },
+  },
+  {
+    id: 21,
+    name: '021_ai_user_private_memories',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_user_memories (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          user_id TEXT NOT NULL,
+          memory_type TEXT NOT NULL DEFAULT 'preference',
+          title TEXT NOT NULL,
+          content TEXT NOT NULL,
+          source TEXT NOT NULL DEFAULT 'explicit_user_request',
+          created_at_iso TEXT NOT NULL,
+          updated_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_user_memories_scope
+          ON ai_user_memories(business_id, user_id, updated_at_iso DESC);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {
