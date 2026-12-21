@@ -42,6 +42,7 @@ import {
   runAiTaskWithFallback,
   transcribeAudioCommand,
 } from './server/ai/provider.ts';
+import { buildBusinessAdvisorContext } from './server/ai/advisorContext.ts';
 import {
   type AuthenticatedRequest,
   createPersistedSessionToken,
@@ -1669,7 +1670,7 @@ app.get('/api/ai/status', requireAuth, (req: AuthenticatedRequest, res) => {
 });
 
 // AI Command Parser (never computes numbers; understands full scoped business context!)
-app.post('/api/ai/command', requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { text, providerMode } = req.body ?? {};
   if (!text || String(text).trim().length < 2) {
@@ -2191,7 +2192,7 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
 });
 
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
-app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) => {
+app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { question, providerMode } = req.body ?? {};
   if (!question || String(question).trim().length < 2) {
@@ -2216,55 +2217,10 @@ app.post('/api/ai/advisor', requireAuth, async (req: AuthenticatedRequest, res) 
   }
 
   try {
-    const today = todayIsoDate();
-    const liquidity = computeLiquiditySummary(
-      snapshot.journalEntries,
-      snapshot.invoices,
-      snapshot.checks,
-      today
-    );
-    const pnl = computeProfitAndLoss(snapshot.journalEntries);
-    const partyBalances = computePartyBalances(
-      snapshot.parties,
-      snapshot.invoices,
-      snapshot.checks,
-      snapshot.journalEntries,
-      today
-    );
-
-    const dueSoonChecksCount = snapshot.checks.filter((c) => {
-      if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
-      return getCheckReminderStage(c.dueDateIso, today) !== null;
-    }).length;
-    const bouncedChecksCount = snapshot.checks.filter((c) => c.status === 'bounced').length;
-    const lowStockNames = snapshot.products
-      .filter((p) => p.stockQty <= p.minStockThreshold)
-      .map((p) => p.name);
-    const overdueCustomers = partyBalances
-      .filter((p) => p.netReceivableRial > 0)
-      .sort((a, b) => b.netReceivableRial - a.netReceivableRial)
-      .slice(0, 3)
-      .map((p) => ({
-        name: p.partyName,
-        balanceText: formatToman(p.netReceivableRial),
-        overdueDays: p.maxOverdueDays,
-      }));
-    const pendingReviewsCount = snapshot.reviewQueue.filter((r) => r.status === 'pending').length;
-
+    const advisorContext = buildBusinessAdvisorContext(snapshot);
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
     const { result: answer, aiStatus } = await runAiTaskWithFallback(preferred, (provider) =>
-      provider.askBusinessAdvisor(String(question), {
-        businessName: snapshot.business.name,
-        cashAndBankTomanText: formatToman(liquidity.totalLiquidRial),
-        receivables7dText: formatToman(liquidity.receivablesDue7DaysRial),
-        payables7dText: formatToman(liquidity.payablesDue7DaysRial),
-        operatingProfitText: formatToman(pnl.operatingProfitRial),
-        bouncedChecksCount,
-        dueSoonChecksCount,
-        lowStockNames,
-        overdueCustomers,
-        pendingReviewsCount,
-      })
+      provider.askBusinessAdvisor(String(question), advisorContext)
     );
 
     res.json({ answer, aiStatus });
