@@ -78,6 +78,7 @@ import {
 } from './components/ModalsAndPanels.tsx';
 import type {
   AdvisorConversationTurn,
+  AdvisorPersonalMemory,
   AdvisorSuggestedAction,
   PersistedAdvisorConversation,
 } from './components/AiAdvisorDrawer.tsx';
@@ -988,6 +989,27 @@ export default function App() {
       'بازیابی گفتگوی قبلی ناموفق بود'
     );
     return data.conversation;
+  };
+
+  const handleLoadPersonalMemories = async (): Promise<AdvisorPersonalMemory[]> => {
+    if (!token) return [];
+    const res = await fetch('/api/ai/advisor/memories', {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const data = await safeReadJson<{ memories: AdvisorPersonalMemory[] }>(
+      res,
+      'بارگذاری حافظه شخصی ناموفق بود'
+    );
+    return data.memories ?? [];
+  };
+
+  const handleDeletePersonalMemory = async (memoryId: string): Promise<void> => {
+    if (!token) throw new Error('لطفاً ابتدا وارد شوید.');
+    const res = await fetch(`/api/ai/advisor/memories/${encodeURIComponent(memoryId)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    await safeReadJson<{ deleted: boolean }>(res, 'حذف حافظه ناموفق بود');
   };
 
   const handleAskAdvisor = async (
@@ -2770,6 +2792,8 @@ export default function App() {
               onClose={() => setAdvisorOpen(false)}
               onAskAdvisor={handleAskAdvisor}
               onLoadLatestConversation={handleLoadLatestAdvisorConversation}
+              onLoadPersonalMemories={handleLoadPersonalMemories}
+              onDeletePersonalMemory={handleDeletePersonalMemory}
               onRunCommand={handleRunCommand}
               onNavigate={(targetSection, targetSubTab) => {
                 if (targetSection === 'business') navigateTo('business', targetSubTab ?? 'sales');
