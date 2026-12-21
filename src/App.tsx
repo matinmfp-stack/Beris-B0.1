@@ -81,6 +81,7 @@ import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
+import type { ImportCommitResult, ImportStageResult } from './components/ImportWizardModal.tsx';
 
 const AccountantView = lazy(() =>
   import('./components/AccountantView.tsx').then((m) => ({ default: m.AccountantView }))
@@ -2824,9 +2825,42 @@ export default function App() {
               existingParties={workspace.parties}
               existingProducts={workspace.products}
               onClose={() => setImportWizardOpen(false)}
-              onImportRows={async (kind, rows) => {
-                await apiMutate('/api/onboarding/import', 'POST', { kind, rows }, 'ورود هوشمند فایل اکسل/CSV');
-                showToast(i18n.t(`${i18n.formatNum(rows.length)} ردیف با موفقیت وارد شد ✓`, `${rows.length} rows imported ✓`));
+              onImportRows={async (kind, rows, sourceName) => {
+                if (isOffline) {
+                  throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
+                }
+                const staged = await apiMutate(
+                  '/api/onboarding/import/prepare',
+                  'POST',
+                  {
+                    kind,
+                    rows,
+                    sourceName,
+                    sourceFormat: sourceName.split('.').pop()?.toLowerCase() || 'csv',
+                  },
+                  'آماده‌سازی بسته ورود فایل'
+                ) as ImportStageResult | null;
+                if (!staged?.batchId) {
+                  throw new Error('بسته ورود داده در سرور ساخته نشد.');
+                }
+                return staged;
+              }}
+              onCommitImport={async (batchId) => {
+                if (isOffline) {
+                  throw new Error('برای ثبت قطعی بسته ورود باید آنلاین باشید.');
+                }
+                const committed = await apiMutate(
+                  `/api/onboarding/import/${encodeURIComponent(batchId)}/commit`,
+                  'POST',
+                  {},
+                  'ثبت قطعی بسته ورود فایل'
+                ) as ImportCommitResult | null;
+                if (!committed) throw new Error('پاسخی برای ثبت قطعی بسته دریافت نشد.');
+                const review = committed.reviewRequiredCount ?? 0;
+                showToast(
+                  `${i18n.formatNum(committed.importedCount)} ردیف ثبت شد؛ ${i18n.formatNum(committed.duplicatesSkipped)} تکراری و ${i18n.formatNum(committed.invalidSkipped)} نامعتبر رد شد${review ? `؛ ${i18n.formatNum(review)} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
+                );
+                return committed;
               }}
             />
           </Suspense>
