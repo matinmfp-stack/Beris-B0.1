@@ -154,7 +154,7 @@ describe('Historical document intake — upload to reviewed data', () => {
         const request = JSON.parse(String(init?.body));
         expect(request.kind).toBe('products');
         expect(request.rows).toEqual([{
-          name: 'سرنگ ۵ سی‌سی',
+          name: 'سرنگ ۵ سی‌سی اصلاح‌شده',
           sku: 'S-005',
           unit: 'عدد',
           unitPriceRial: 125000,
@@ -185,8 +185,13 @@ describe('Historical document intake — upload to reviewed data', () => {
 
     expect(await screen.findByText('فهرست کالاهای انبار قدیمی')).toBeTruthy();
     expect(screen.getByTitle('پیش‌نمایش سند PDF')).toBeTruthy();
-    expect(screen.getByText('سرنگ ۵ سی‌سی')).toBeTruthy();
+    const nameInput = screen.getByLabelText('نام ردیف 1') as HTMLInputElement;
+    expect(nameInput.value).toBe('سرنگ ۵ سی‌سی');
     expect(screen.getByText('۹۶٪')).toBeTruthy();
+
+    fireEvent.change(nameInput, { target: { value: 'سرنگ ۵ سی‌سی اصلاح‌شده' } });
+    expect((screen.getByLabelText('نام ردیف 1') as HTMLInputElement).value).toBe('سرنگ ۵ سی‌سی اصلاح‌شده');
+    expect(screen.getByText('اصلاح دستی')).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی ورود کالاها' }));
     expect(await screen.findByText('پیش‌نمایش سمت سرور آماده است')).toBeTruthy();
@@ -223,7 +228,8 @@ describe('Historical document intake — upload to reviewed data', () => {
     fireEvent.change(screen.getByLabelText('انتخاب فایل سند قدیمی'), { target: { files: [file] } });
 
     expect(await screen.findByText('دفتر حساب مشتری قدیمی')).toBeTruthy();
-    expect(screen.getByText(/-450000 تومان/)).toBeTruthy();
+    const historicalBalance = screen.getByLabelText('مانده چاپ‌شده ردیف 1') as HTMLInputElement;
+    expect(historicalBalance.value).toBe('-450000');
     expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود کالاها' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود طرف‌حساب‌ها' })).toBeNull();
     expect(screen.getByRole('button', { name: 'خروجی CSV' })).toBeTruthy();
