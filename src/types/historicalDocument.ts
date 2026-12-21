@@ -51,6 +51,8 @@ export interface HistoricalDocumentAnalysis {
   partyName: string;
   documentNumber: string;
   documentDateIso: string;
+  /** True when extraction reached its row cap or document completeness is uncertain. */
+  mayBeTruncated?: boolean;
   records: HistoricalDocumentRecord[];
   warnings: string[];
 }

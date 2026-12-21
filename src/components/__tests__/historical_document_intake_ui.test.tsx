@@ -14,7 +14,7 @@ vi.mock('../../lib/imageUpload.ts', () => ({
 
 import { HistoricalDocumentIntakeModal } from '../HistoricalDocumentIntakeModal.tsx';
 
-function productAnalysis(): HistoricalDocumentAnalysis {
+function productAnalysis(mayBeTruncated = false): HistoricalDocumentAnalysis {
   return {
     providerName: 'gemini-test',
     documentKind: 'product_catalog',
@@ -26,6 +26,7 @@ function productAnalysis(): HistoricalDocumentAnalysis {
     partyName: '',
     documentNumber: 'CAT-1403',
     documentDateIso: '2024-10-01',
+    mayBeTruncated,
     records: [{
       rowIndex: 1,
       pageNumber: 1,
@@ -349,4 +350,32 @@ describe('Historical document intake — upload to reviewed data', () => {
     expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود طرف‌حساب‌ها' })).toBeNull();
     expect(screen.getByRole('button', { name: 'خروجی CSV' })).toBeTruthy();
   });
+
+  it('blocks bulk import when AI marks the historical document as potentially truncated', async () => {
+    prepareUploadDocumentDataUrlMock.mockResolvedValue('data:application/pdf;base64,QQ==');
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/ai/historical-documents' && (!init || init.method === undefined)) {
+        return mockResponse({ documents: [] });
+      }
+      if (url === '/api/ai/historical-documents/analyze') {
+        return mockResponse({
+          intakeId: 'hdi_partial',
+          sourceName: 'partial-catalog.pdf',
+          createdAtIso: '2026-12-21T10:00:00.000Z',
+          analysis: productAnalysis(true),
+        });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderModal();
+    const file = new File(['pdf bytes'], 'partial-catalog.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل سند قدیمی'), { target: { files: [file] } });
+    expect(await screen.findByText('فهرست کالاهای انبار قدیمی')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('کامل‌بودن اطلاعات تأیید نشده');
+    expect(screen.queryByRole('button', { name: 'آماده‌سازی ورود کالاها' })).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalledWith('/api/onboarding/import/prepare', expect.anything());
+  });
+
 });

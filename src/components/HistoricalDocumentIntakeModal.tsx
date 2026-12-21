@@ -257,6 +257,10 @@ export function HistoricalDocumentIntakeModal({
   }, [open, token, isOffline]);
 
   const selectedDocumentKind = selected?.analysis.documentKind ?? 'unknown';
+  // Legacy history records have no flag; 150 rows still conservatively means the cap may have truncated them.
+  const selectedMayBeTruncated = Boolean(
+    selected && (selected.analysis.mayBeTruncated || selected.analysis.records.length >= 150)
+  );
 
   useEffect(() => {
     if (!open || !token || isOffline || selectedDocumentKind !== 'bank_statement') {
@@ -317,7 +321,9 @@ export function HistoricalDocumentIntakeModal({
   );
 
   const canStageParties =
+    !selectedMayBeTruncated &&
     selected?.analysis.documentKind === 'party_list' &&
+    eligibleRecords.length === activeRecords.length &&
     eligibleRecords.length > 0 &&
     eligibleRecords.every((record) =>
       record.recordType === 'party' &&
@@ -326,7 +332,9 @@ export function HistoricalDocumentIntakeModal({
     );
 
   const canStageProducts =
+    !selectedMayBeTruncated &&
     selected?.analysis.documentKind === 'product_catalog' &&
+    eligibleRecords.length === activeRecords.length &&
     eligibleRecords.length > 0 &&
     eligibleRecords.every((record) =>
       record.recordType === 'product' &&
@@ -336,8 +344,10 @@ export function HistoricalDocumentIntakeModal({
     );
 
   const canStageBankStatements =
+    !selectedMayBeTruncated &&
     selectedDocumentKind === 'bank_statement' &&
     Boolean(bankAccountId) &&
+    eligibleRecords.length === activeRecords.length &&
     eligibleRecords.length > 0 &&
     eligibleRecords.every((record) =>
       record.recordType === 'bank_transaction' &&
@@ -706,6 +716,17 @@ export function HistoricalDocumentIntakeModal({
                       <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" /> {warning}
                     </p>
                   ))}
+                </div>
+              )}
+              {selectedMayBeTruncated && (
+                <div role="alert" className="rounded-xl border border-[var(--status-warning)]/40 bg-[var(--status-warning)]/10 p-3 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[var(--status-warning)]" />
+                  <p className="text-xs leading-relaxed text-[var(--status-warning)]">
+                    {t(
+                      'استخراج به سقف ۱۵۰ ردیف رسیده یا ادامه‌داشتن سند گزارش شده است؛ کامل‌بودن اطلاعات تأیید نشده. برای جلوگیری از ورود ناقص، ورود گروهی مشتری، کالا و گردش بانکی غیرفعال است. فایل را به بخش‌های کوچک‌تر تقسیم و هر بخش را جداگانه تحلیل کنید.',
+                      'Extraction reached the 150-row limit or reported more records. Completeness is unverified, so bulk imports of parties, products, and bank transactions are disabled. Split the document into smaller files and analyze each part separately.'
+                    )}
+                  </p>
                 </div>
               )}
             </GlassCard>
