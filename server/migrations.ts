@@ -1349,6 +1349,21 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 18,
+    name: '018_sales_order_invoice_link',
+    run: (db) => {
+      addColumnIfMissing(db, 'invoices', 'sales_order_id', 'TEXT');
+      addColumnIfMissing(db, 'delivery_orders', 'customer_return_id', 'TEXT');
+      db.exec(`
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_unique_sales_order
+          ON invoices(business_id, sales_order_id)
+          WHERE sales_order_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_delivery_sales_order_status
+          ON delivery_orders(business_id, sales_order_id, status);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {
