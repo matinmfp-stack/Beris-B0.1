@@ -355,8 +355,6 @@ export function PrototypeHomeView({
             );
           })}
         </div>
-      </section>
-
       </section>}
 
       {/* D. Business Activity Feed */}
