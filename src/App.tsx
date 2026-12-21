@@ -81,7 +81,11 @@ import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
 import { WorkspaceProvider } from './contexts/WorkspaceContext.tsx';
 import { TodayPulseView } from './components/TodayPulseView.tsx';
-import type { ImportCommitResult, ImportStageResult } from './components/ImportWizardModal.tsx';
+import type {
+  ImportBatchHistoryItem,
+  ImportCommitResult,
+  ImportStageResult,
+} from './components/ImportWizardModal.tsx';
 
 const AccountantView = lazy(() =>
   import('./components/AccountantView.tsx').then((m) => ({ default: m.AccountantView }))
@@ -2861,6 +2865,24 @@ export default function App() {
                   `${i18n.formatNum(committed.importedCount)} ردیف ثبت شد؛ ${i18n.formatNum(committed.duplicatesSkipped)} تکراری و ${i18n.formatNum(committed.invalidSkipped)} نامعتبر رد شد${review ? `؛ ${i18n.formatNum(review)} کالا نیازمند بررسی موجودی/بهای اولیه است` : ''} ✓`
                 );
                 return committed;
+              }}
+              onListBatches={async () => {
+                if (isOffline || !token) throw new Error('برای مشاهده تاریخچه ورود داده باید آنلاین و وارد حساب باشید.');
+                const response = await fetch('/api/onboarding/import/batches', {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'دریافت تاریخچه ورود ناموفق بود.');
+                return (Array.isArray(data.batches) ? data.batches : []) as ImportBatchHistoryItem[];
+              }}
+              onGetBatch={async (batchId) => {
+                if (isOffline || !token) throw new Error('برای بازیابی بسته ورود باید آنلاین و وارد حساب باشید.');
+                const response = await fetch(`/api/onboarding/import/batches/${encodeURIComponent(batchId)}`, {
+                  headers: { Authorization: `Bearer ${token}` },
+                });
+                const data = await response.json().catch(() => ({}));
+                if (!response.ok) throw new Error(data.error || 'بازیابی بسته ورود ناموفق بود.');
+                return data as ImportStageResult;
               }}
             />
           </Suspense>
