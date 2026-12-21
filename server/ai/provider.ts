@@ -641,7 +641,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
 9. اطمینان هر فیلد جداگانه بین 0 و 1 باشد. confidence ردیف میانگین قطعی نیست؛ فقط تخمین مدل از کیفیت خواندن همان ردیف است.
 10. اگر سند ترکیبی است mixed انتخاب کنید و recordType هر ردیف را مستقل مشخص کنید.
 11. از حذف ردیف‌های تکراری خودداری کنید؛ تکراری‌بودن را در warnings یادداشت کنید تا بررسی انسانی انجام شود.
-12. حداکثر 150 ردیف اول را استخراج کنید و اگر سند ادامه دارد در warnings اعلام کنید.`;
+12. حداکثر 150 ردیف اول را استخراج کنید. اگر حتی یک ردیف بعد از سقف وجود دارد یا کامل‌بودن سند را نمی‌توانید تأیید کنید، hasMoreRecords را true قرار دهید؛ فقط وقتی همه صفحات و ردیف‌ها بررسی شده‌اند false بدهید.`;
 
     const schema = {
       type: 'object',
@@ -696,9 +696,10 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
             required: ['rowIndex','recordType','confidence'],
           },
         },
+        hasMoreRecords: { type: 'boolean', description: 'True when the 150-row cap is reached, more rows exist, or document completeness cannot be verified. False only when the complete document was reviewed.' },
         warnings: { type: 'array', items: { type: 'string', maxLength: 220 } },
       },
-      required: ['documentKind','title','summary','overallConfidence','records','warnings'],
+      required: ['documentKind','title','summary','overallConfidence','records','hasMoreRecords','warnings'],
     };
 
     const { outputText, usedModel } = await this.callWithModelFailover(
@@ -730,6 +731,7 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       summary?: string;
       overallConfidence?: number;
       estimatedPageCount?: number;
+      hasMoreRecords?: boolean;
       currency?: string;
       partyName?: string;
       documentNumber?: string;
@@ -761,7 +763,11 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       return null;
     };
 
-    const records: HistoricalDocumentRecord[] = (Array.isArray(parsed.records) ? parsed.records : [])
+    const rawRecords = Array.isArray(parsed.records) ? parsed.records : [];
+    // Fail closed: reaching the hard cap is incomplete even if the model says otherwise.
+    // Missing hasMoreRecords is also treated as uncertain for older/model-incomplete responses.
+    const mayBeTruncated = parsed.hasMoreRecords !== false || rawRecords.length >= 150;
+    const records: HistoricalDocumentRecord[] = rawRecords
       .slice(0, 150)
       .map((raw, index) => {
         const validRecordTypes = new Set(['party','product','bank_transaction','ledger_entry','invoice_line','check','unknown']);
@@ -828,6 +834,12 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
     const documentKind = allowedKinds.has(parsed.documentKind as HistoricalDocumentKind)
       ? parsed.documentKind as HistoricalDocumentKind
       : 'unknown';
+    const analysisWarnings = Array.isArray(parsed.warnings)
+      ? parsed.warnings.filter((value): value is string => typeof value === 'string').slice(0, 20).map((value) => safeText(value, 220))
+      : [];
+    if (mayBeTruncated && !analysisWarnings.includes('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.')) {
+      analysisWarnings.push('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.');
+    }
     return {
       providerName: `${usedModel} (تشخیص سند آرشیوی)`,
       documentKind,
@@ -845,10 +857,9 @@ ${sanitizeUntrustedDocumentText(text).slice(0, 1000)}
       documentDateIso: typeof parsed.documentDateIso === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.documentDateIso)
         ? parsed.documentDateIso
         : '',
+      mayBeTruncated,
       records,
-      warnings: Array.isArray(parsed.warnings)
-        ? parsed.warnings.filter((value): value is string => typeof value === 'string').slice(0, 20).map((value) => safeText(value, 220))
-        : [],
+      warnings: analysisWarnings,
     };
   }
 

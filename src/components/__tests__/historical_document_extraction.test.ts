@@ -12,6 +12,7 @@ describe('Historical document extraction normalization', () => {
         summary: 'مانده و گردش تاریخی',
         overallConfidence: 0.91,
         estimatedPageCount: 2,
+        hasMoreRecords: false,
         currency: 'toman',
         partyName: 'فروشگاه نمونه',
         documentNumber: 'L-1403-01',
@@ -60,4 +61,59 @@ describe('Historical document extraction normalization', () => {
     expect(result.records[1].amountRial).toBe(-2_750_000);
     expect(result.records[1].runningBalanceRaw).toBe(-8_100_000);
   });
+
+  it('fails closed when extraction reaches the 150-row cap, even if the model reports no more rows', async () => {
+    const provider = new GeminiAiProvider('test-key');
+    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
+      usedModel: 'gemini-test',
+      outputText: JSON.stringify({
+        documentKind: 'product_catalog',
+        title: 'فهرست بزرگ کالا',
+        summary: 'بیش از سقف مجاز ردیف استخراج‌شده',
+        overallConfidence: 0.9,
+        hasMoreRecords: false,
+        records: Array.from({ length: 150 }, (_, index) => ({
+          rowIndex: index + 1,
+          recordType: 'product',
+          name: `کالای ${index + 1}`,
+          confidence: 0.9,
+          currency: 'rial',
+          unitPriceRaw: 1000,
+        })),
+        warnings: [],
+      }),
+    });
+    const result = await provider.analyzeHistoricalDocument('QQ==', 'application/pdf', 'large-catalog.pdf');
+    expect(result.records).toHaveLength(150);
+    expect(result.mayBeTruncated).toBe(true);
+    expect(result.warnings).toContain('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.');
+  });
+
+  it('marks a short extraction incomplete when the model reports more records', async () => {
+    const provider = new GeminiAiProvider('test-key');
+    vi.spyOn(provider as any, 'callWithModelFailover').mockResolvedValue({
+      usedModel: 'gemini-test',
+      outputText: JSON.stringify({
+        documentKind: 'product_catalog',
+        title: 'فهرست ناقص کالا',
+        summary: 'مدل ادامه‌دار بودن سند را گزارش کرده است',
+        overallConfidence: 0.7,
+        hasMoreRecords: true,
+        records: [{
+          rowIndex: 1,
+          recordType: 'product',
+          name: 'سرنگ آزمایشی',
+          confidence: 0.8,
+          currency: 'rial',
+          unitPriceRaw: 1000,
+        }],
+        warnings: [],
+      }),
+    });
+    const result = await provider.analyzeHistoricalDocument('QQ==', 'application/pdf', 'partial-catalog.pdf');
+    expect(result.records).toHaveLength(1);
+    expect(result.mayBeTruncated).toBe(true);
+    expect(result.warnings).toContain('کامل‌بودن سند تأیید نشده است؛ ورود گروهی تا بررسی نسخه کامل‌تر غیرفعال شد.');
+  });
+
 });
