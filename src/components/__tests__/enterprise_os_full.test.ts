@@ -79,6 +79,11 @@ function setupMemDb() {
     )
     .run(now);
 
+  // Sales may perform customer returns only into warehouses explicitly granted by policy.
+  mem.prepare(
+    "UPDATE user_policies SET allowed_warehouse_ids_json = ? WHERE user_id = 'u_sales' AND business_id = 'biz_full'"
+  ).run(JSON.stringify(['wh_main']));
+
   mem
     .prepare(
       `INSERT INTO parties (id, business_id, name, type, phone, assigned_salesperson_id, created_at)

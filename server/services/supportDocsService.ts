@@ -490,7 +490,7 @@ export function addDocumentVersionTx(
       | undefined;
     if (!doc) throw new HttpServiceError(404, 'سند یافت نشد.');
     if (doc.access_scope === 'restricted' && !isPrivileged) {
-      throw new HttpServiceError(403, 'فقط مالک، مدیر سیستم یا حسابدار مجاز به ثبت نسخه سند محرمانه است.');
+      throw new HttpServiceError(403, 'دسترسی به ثبت نسخه سند محرمانه فقط برای مالک، مدیر سیستم یا حسابدار مجاز است.');
     }
     if (doc.access_scope !== 'restricted' && !canManageInternal) {
       throw new HttpServiceError(403, 'مجوز ثبت نسخه جدید برای اسناد داخلی را ندارید.');
