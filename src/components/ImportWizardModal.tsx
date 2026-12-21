@@ -179,6 +179,7 @@ export function ImportWizardModal({
   existingProducts,
   onClose,
   onOpenHistoricalDocument,
+  onOpenWorkbookIntelligence,
   onImportRows,
   onCommitImport,
   onListBatches,

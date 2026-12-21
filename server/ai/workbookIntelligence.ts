@@ -485,7 +485,7 @@ function normalizeInterpretation(parsed: Record<string, unknown>, evidence: Work
       sourceSheets: Array.isArray(item.sourceSheets) ? item.sourceSheets.map((v) => safeText(v, 120)).filter((v) => names.has(v)).slice(0, 12) : [],
       confidence: clampConfidence(item.confidence),
     })).filter((item) => item.name.length > 0) : [];
-  const dataRisks = Array.isArray(parsed.dataRisks) ? parsed.dataRisks.slice(0, 30)
+  const dataRisks: WorkbookAiInterpretation['dataRisks'] = Array.isArray(parsed.dataRisks) ? parsed.dataRisks.slice(0, 30)
     .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
     .map((item) => ({
       severity: item.severity === 'high' || item.severity === 'medium' ? item.severity : 'low',
