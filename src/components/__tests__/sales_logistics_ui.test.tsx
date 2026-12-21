@@ -200,6 +200,7 @@ describe('GlassSheet — keyboard and focus behavior', () => {
       </I18nContext.Provider>
     );
     const trigger = screen.getByRole('button', { name: 'Open sheet' });
+    trigger.focus();
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('dialog', { name: 'Test sheet' });
