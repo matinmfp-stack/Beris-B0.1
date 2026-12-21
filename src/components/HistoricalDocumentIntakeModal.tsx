@@ -147,8 +147,68 @@ export function HistoricalDocumentIntakeModal({
   const [stageBusy, setStageBusy] = useState(false);
   const [commitBusy, setCommitBusy] = useState(false);
   const [invoiceBusy, setInvoiceBusy] = useState(false);
+  const [editedRecordsByIntakeId, setEditedRecordsByIntakeId] = useState<
+    Record<string, HistoricalDocumentRecord[]>
+  >({});
 
   const selected = items.find((item) => item.intakeId === selectedId) ?? items[0] ?? null;
+  const activeRecords = useMemo(
+    () => selected ? editedRecordsByIntakeId[selected.intakeId] ?? selected.analysis.records : [],
+    [selected, editedRecordsByIntakeId]
+  );
+
+  const recordKey = (record: HistoricalDocumentRecord) =>
+    `${record.rowIndex}:${record.pageNumber ?? 0}:${record.recordType}:${record.referenceNumber}`;
+
+  const updateRecordField = (
+    record: HistoricalDocumentRecord,
+    field: keyof HistoricalDocumentRecord,
+    rawValue: string
+  ) => {
+    if (!selected || selected.staged || stageBusy || commitBusy) return;
+    const numericFields = new Set([
+      'quantity','unitPriceRaw','costPriceRaw','amountRaw','runningBalanceRaw',
+    ]);
+    let value: unknown = rawValue;
+    if (numericFields.has(String(field))) {
+      value = rawValue.trim() === '' ? null : Number(rawValue);
+      if (value !== null && (!Number.isSafeInteger(value) || !Number.isFinite(value))) {
+        setError(t('مقدار عددی باید یک عدد صحیح معتبر باشد.', 'Enter a valid whole number.'));
+        return;
+      }
+    }
+
+    setEditedRecordsByIntakeId((previous) => {
+      const source = previous[selected.intakeId] ?? selected.analysis.records;
+      return {
+        ...previous,
+        [selected.intakeId]: source.map((item) => {
+          if (recordKey(item) !== recordKey(record)) return item;
+          const next = {
+            ...item,
+            [field]: value,
+            manuallyEditedFields: Array.from(new Set([...(item.manuallyEditedFields ?? []), String(field)])),
+            warnings: item.warnings.includes('یک یا چند فیلد به‌صورت دستی توسط کاربر اصلاح شده است.')
+              ? item.warnings
+              : [...item.warnings, 'یک یا چند فیلد به‌صورت دستی توسط کاربر اصلاح شده است.'],
+          } as HistoricalDocumentRecord;
+          if (field === 'currency' || field === 'unitPriceRaw' || field === 'costPriceRaw' || field === 'amountRaw') {
+            const currency = next.currency;
+            const toRial = (amount: number | null) => {
+              if (amount === null || currency === 'unknown') return null;
+              if (currency === 'rial') return amount;
+              return Number.isSafeInteger(amount * 10) ? amount * 10 : null;
+            };
+            next.unitPriceRial = toRial(next.unitPriceRaw);
+            next.costPriceRial = toRial(next.costPriceRaw);
+            next.amountRial = toRial(next.amountRaw);
+          }
+          return next;
+        }),
+      };
+    });
+    setError(null);
+  };
 
   useEffect(() => {
     if (!open || !token || isOffline) return;
@@ -186,10 +246,10 @@ export function HistoricalDocumentIntakeModal({
     };
   }, [open, token, isOffline]);
 
-  const eligibleRecords = useMemo(() => {
-    if (!selected) return [];
-    return selected.analysis.records.filter((record) => record.recordType === 'party' || record.recordType === 'product');
-  }, [selected]);
+  const eligibleRecords = useMemo(
+    () => activeRecords.filter((record) => record.recordType === 'party' || record.recordType === 'product'),
+    [activeRecords]
+  );
 
   const canStageParties =
     selected?.analysis.documentKind === 'party_list' &&
@@ -563,7 +623,10 @@ export function HistoricalDocumentIntakeModal({
               </div>
               <button
                 type="button"
-                onClick={() => downloadRecordsCsv(selected)}
+                onClick={() => downloadRecordsCsv({
+                  ...selected,
+                  analysis: { ...selected.analysis, records: activeRecords },
+                })}
                 className="min-h-[34px] px-3 rounded-lg border border-[var(--border-hairline)] text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Download className="w-3.5 h-3.5" /> {t('خروجی CSV', 'Export CSV')}
