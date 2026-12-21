@@ -417,6 +417,8 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                           </button>
                         </div>
                       )}
+                  </div>
+                );
               })}
             </div>
           )}
