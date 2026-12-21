@@ -234,6 +234,34 @@ export function loadLatestAiAssistantConversation(
   return row ? loadAiAssistantConversation(database, owner, row.id, messageLimit) : null;
 }
 
+export function loadAiAssistantResponseForRequest(
+  database: DatabaseSync,
+  owner: AiConversationOwner,
+  conversationId: string,
+  requestId: string
+): AiConversationMessage | null {
+  if (!isAiAssistantConversationOwned(database, owner, conversationId)) return null;
+  const row = database.prepare(
+    `SELECT id, role, content, provider_name, suggested_actions_json, created_at_iso
+     FROM ai_assistant_messages
+     WHERE conversation_id = ? AND business_id = ? AND user_id = ?
+       AND request_id = ? AND role = 'assistant'
+     LIMIT 1`
+  ).get(conversationId, owner.businessId, owner.userId, requestId) as {
+    id: string; role: AiConversationRole; content: string; provider_name: string;
+    suggested_actions_json: string; created_at_iso: string;
+  } | undefined;
+  if (!row) return null;
+  return {
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    providerName: row.provider_name,
+    suggestedActions: parseSuggestedActions(row.suggested_actions_json),
+    createdAtIso: row.created_at_iso,
+  };
+}
+
 export function loadAiAssistantHistory(
   database: DatabaseSync,
   owner: AiConversationOwner,

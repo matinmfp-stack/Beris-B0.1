@@ -5,6 +5,7 @@ import {
   createAiAssistantConversation,
   ensureAiAssistantConversationSchema,
   loadAiAssistantConversation,
+  loadAiAssistantResponseForRequest,
   loadAiAssistantHistory,
   loadLatestAiAssistantConversation,
 } from '../aiConversationService.ts';
@@ -50,6 +51,23 @@ describe('persistent AI assistant conversations', () => {
       { role: 'user', text: 'وضعیت موجودی انبار چیست؟' },
       { role: 'assistant', text: 'برای بررسی موجودی انبار، از داده‌های مجاز استفاده می‌کنم.' },
     ]);
+  });
+
+  it('can recover the stored assistant response for a retried request', () => {
+    const db = makeDatabase();
+    const owner = { businessId: 'biz_1', userId: 'user_1' };
+    const conversationId = createAiAssistantConversation(db, owner);
+    expect(appendAiAssistantMessage(db, {
+      ...owner, conversationId, role: 'user', requestId: 'retry_1', content: 'موجودی انبار؟',
+    })).toBe(true);
+    expect(appendAiAssistantMessage(db, {
+      ...owner, conversationId, role: 'assistant', requestId: 'retry_1',
+      content: 'موجودی تأییدشده از موتور انبار دریافت شد.',
+    })).toBe(true);
+    expect(loadAiAssistantResponseForRequest(db, owner, conversationId, 'retry_1')?.content)
+      .toBe('موجودی تأییدشده از موتور انبار دریافت شد.');
+    expect(loadAiAssistantResponseForRequest(db, { ...owner, userId: 'user_2' }, conversationId, 'retry_1'))
+      .toBeNull();
   });
 
   it('prevents another user or business from reading or appending to the conversation', () => {
