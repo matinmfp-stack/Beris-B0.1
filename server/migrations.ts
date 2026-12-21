@@ -1364,6 +1364,30 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 19,
+    name: '019_ai_historical_document_intakes',
+    run: (db) => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS ai_historical_document_intakes (
+          id TEXT PRIMARY KEY,
+          business_id TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          source_name TEXT NOT NULL,
+          source_mime_type TEXT NOT NULL,
+          source_sha256 TEXT NOT NULL,
+          document_kind TEXT NOT NULL,
+          overall_confidence REAL NOT NULL DEFAULT 0,
+          analysis_json TEXT NOT NULL,
+          created_at_iso TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_business_created
+          ON ai_historical_document_intakes(business_id, created_at_iso DESC);
+        CREATE INDEX IF NOT EXISTS idx_ai_historical_intakes_user_created
+          ON ai_historical_document_intakes(business_id, created_by_user_id, created_at_iso DESC);
+      `);
+    },
+  },
 ];
 
 export function runMigrations(db: DatabaseSync): string[] {

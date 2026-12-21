@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -1951,6 +1952,151 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     });
   }
 });
+
+// Historical document intelligence: classify and extract archival files without posting financial data.
+app.post(
+  '/api/ai/historical-documents/analyze',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  aiRateLimiter,
+  async (req: AuthenticatedRequest, res) => {
+    const session = req.session!;
+    const { fileDataUrl, sourceName, providerMode } = req.body ?? {};
+    if (providerMode === 'local' || !isGeminiConfigured()) {
+      res.status(503).json({
+        error: 'تشخیص اسناد قدیمی به مدل چندرسانه‌ای آنلاین نیاز دارد. کلید Gemini سرور را تنظیم کنید.',
+        aiStatus: getDefaultAiStatus('local'),
+      });
+      return;
+    }
+    if (typeof fileDataUrl !== 'string') {
+      res.status(400).json({ error: 'فایل PDF یا تصویر برای تحلیل ارسال نشده است.' });
+      return;
+    }
+
+    let mimeType = '';
+    let base64Data = '';
+    if (fileDataUrl.startsWith('data:application/pdf;base64,')) {
+      const clean = fileDataUrl.slice('data:application/pdf;base64,'.length).trim();
+      if (!clean || !/^[A-Za-z0-9+/=]+$/.test(clean)) {
+        res.status(400).json({ error: 'ساختار فایل PDF نامعتبر است.' });
+        return;
+      }
+      const approxBytes = Math.floor((clean.length * 3) / 4);
+      if (approxBytes <= 0 || approxBytes > 6 * 1024 * 1024) {
+        res.status(413).json({ error: 'حجم هر فایل PDF باید حداکثر ۶ مگابایت باشد.' });
+        return;
+      }
+      mimeType = 'application/pdf';
+      base64Data = clean;
+    } else {
+      const match = fileDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'فرمت فایل پشتیبانی نمی‌شود؛ PDF، JPG، PNG یا WebP انتخاب کنید.' });
+        return;
+      }
+      try {
+        const validated = validateBase64Image(match[2], match[1]);
+        mimeType = validated.mimeType;
+        base64Data = validated.cleanBase64;
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'تصویر نامعتبر است.' });
+        return;
+      }
+    }
+
+    const cleanSourceName =
+      typeof sourceName === 'string' && sourceName.trim().length > 0
+        ? sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180)
+        : 'historical-document';
+    const cooldown = getActiveFallbackCooldown();
+    if (cooldown) {
+      res.status(503).json({
+        error: `${cooldown.reason}. تحلیل سند آرشیوی فعلاً در دسترس نیست؛ فایل اصلی شما ذخیره نشده است.`,
+        aiStatus: cooldown,
+      });
+      return;
+    }
+
+    try {
+      const provider = getActiveAiProvider('gemini');
+      const analysis = await provider.analyzeHistoricalDocument(base64Data, mimeType, cleanSourceName);
+      const aiStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
+      const intakeId = `hdi_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      const sourceHash = createHash('sha256').update(Buffer.from(base64Data, 'base64')).digest('hex');
+      const createdAtIso = new Date().toISOString();
+
+      db.prepare(
+        `INSERT INTO ai_historical_document_intakes (
+          id, business_id, created_by_user_id, source_name, source_mime_type,
+          source_sha256, document_kind, overall_confidence, analysis_json, created_at_iso
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        intakeId,
+        session.businessId,
+        session.userId,
+        cleanSourceName,
+        mimeType,
+        sourceHash,
+        analysis.documentKind,
+        analysis.overallConfidence,
+        JSON.stringify(analysis),
+        createdAtIso
+      );
+
+      appendAuditLog({
+        businessId: session.businessId,
+        userId: session.userId,
+        userName: session.name,
+        userRole: session.role,
+        action: 'تحلیل سند آرشیوی با هوش مصنوعی',
+        targetType: 'ai_historical_document',
+        targetId: intakeId,
+        summary: `سند «${cleanSourceName}» به‌عنوان «${analysis.documentKind}» تحلیل شد؛ ${analysis.records.length} ردیف استخراج شد. فایل اصلی ذخیره نشد.`,
+      });
+
+      res.status(201).json({ intakeId, sourceName: cleanSourceName, createdAtIso, analysis, aiStatus });
+    } catch (err) {
+      const aiStatus = recordAiFallback(AI_MODELS.fastMultimodal, err);
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'تحلیل سند آرشیوی ناموفق بود.',
+        aiStatus,
+      });
+    }
+  }
+);
+
+app.get(
+  '/api/ai/historical-documents',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const session = req.session!;
+    const rows = db.prepare(
+      `SELECT id, source_name, document_kind, overall_confidence, created_at_iso, analysis_json
+       FROM ai_historical_document_intakes
+       WHERE business_id = ? AND created_by_user_id = ?
+       ORDER BY created_at_iso DESC LIMIT 30`
+    ).all(session.businessId, session.userId) as Array<{
+      id: string;
+      source_name: string;
+      document_kind: string;
+      overall_confidence: number;
+      created_at_iso: string;
+      analysis_json: string;
+    }>;
+    res.json({
+      documents: rows.map((row) => ({
+        intakeId: row.id,
+        sourceName: row.source_name,
+        documentKind: row.document_kind,
+        overallConfidence: row.overall_confidence,
+        createdAtIso: row.created_at_iso,
+        analysis: JSON.parse(row.analysis_json),
+      })),
+    });
+  }
+);
 
 // AI Photo / PDF -> Invoice OCR (isolated behind provider interface, inserts into Review Queue, NEVER auto-saves!)
 app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
