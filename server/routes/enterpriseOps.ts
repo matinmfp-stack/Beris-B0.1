@@ -54,6 +54,10 @@ import {
   resolveSupportTicketTx,
 } from '../services/supportDocsService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
+import {
+  commitOnboardingImportTx,
+  stageOnboardingImportTx,
+} from '../services/dataImportService.ts';
 
 function handleErr(
   res: { status: (code: number) => { json: (body: unknown) => void } },
@@ -527,6 +531,61 @@ export function registerEnterpriseOpsRoutes(app: Express): void {
       handleErr(res, err, 'خطا در ایجاد حساب بانکی.');
     }
   });
+
+  app.post(
+    '/api/enterprise/treasury/statements/prepare',
+    requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 201,
+            body: stageOnboardingImportTx(db, actorFrom(req), {
+              kind: 'bank_statements',
+              rows: req.body?.rows ?? [],
+              sourceName: req.body?.sourceName,
+              sourceFormat: req.body?.sourceFormat ?? 'csv',
+            }),
+          }),
+        });
+        res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+      } catch (err) {
+        handleErr(res, err, 'خطا در آماده‌سازی صورت‌حساب بانکی.');
+      }
+    }
+  );
+
+  app.post(
+    '/api/enterprise/treasury/statements/batches/:batchId/commit',
+    requireAuth,
+    requirePermission('finance.bank_reconciliation.manage'),
+    (req: AuthenticatedRequest, res) => {
+      const s = req.session!;
+      const idemKey = req.header('Idempotency-Key') || (req.body?.idempotencyKey as string | undefined);
+      try {
+        const result = executeIdempotentMutation(db, {
+          businessId: s.businessId,
+          idempotencyKey: idemKey,
+          method: req.method,
+          path: req.path,
+          execute: () => ({
+            statusCode: 200,
+            body: commitOnboardingImportTx(db, actorFrom(req), String(req.params.batchId)),
+          }),
+        });
+        res.status(result.statusCode).json({ ...result.body, replayed: result.replayed });
+      } catch (err) {
+        handleErr(res, err, 'خطا در ثبت قطعی صورت‌حساب بانکی.');
+      }
+    }
+  );
 
   app.post(
     '/api/enterprise/treasury/statements/import',
