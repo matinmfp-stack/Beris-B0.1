@@ -13,7 +13,10 @@ import {
   parseCommandDeterministic,
   resolvePersianDateExpression,
 } from '../../../server/ai/commandCenter/intentParser.ts';
-import { ToolRegistry } from '../../../server/ai/commandCenter/toolRegistry.ts';
+import {
+  assertToolRegistryIntegrity,
+  ToolRegistry,
+} from '../../../server/ai/commandCenter/toolRegistry.ts';
 import { db, initDatabase } from '../../../server/db.ts';
 import { executeIdempotentMutation } from '../../../server/services/transaction.ts';
 import { listWorkTasks } from '../../../server/services/workCenterService.ts';
@@ -104,6 +107,51 @@ describe('Phase 2D — Prompt Injection & Prohibited Action Defense', () => {
     for (const atk of attacks) {
       expect(detectCommandInjection(atk).blocked).toBe(true);
     }
+  });
+
+  it('fails closed when a future tool registration weakens risk, approval, idempotency or audit contracts', () => {
+    const { owner } = getFixtureActors();
+    const registry = new ToolRegistry(db);
+    const definitions = registry.listAll();
+
+    expect(definitions.length).toBeGreaterThan(0);
+    expect(() => assertToolRegistryIntegrity(definitions)).not.toThrow();
+
+    const levelThree = definitions.find((tool) => tool.riskLevel === 3);
+    expect(levelThree).toBeTruthy();
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, approvalPolicy: 'auto' },
+      ])
+    ).toThrow(/تأیید صریح|explicit user confirmation/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, idempotencyPolicy: 'not_required' },
+      ])
+    ).toThrow(/idempotency/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...levelThree!, auditRequirements: [] },
+      ])
+    ).toThrow(/audit logging/);
+
+    const readTool = definitions.find((tool) => tool.operation === 'read');
+    expect(readTool).toBeTruthy();
+    expect(() =>
+      assertToolRegistryIntegrity([
+        { ...readTool!, riskLevel: 1 as const },
+      ])
+    ).toThrow(/Read-only/);
+
+    expect(() =>
+      assertToolRegistryIntegrity([
+        ...definitions,
+        definitions[0],
+      ])
+    ).toThrow(/Duplicate or empty/);
   });
 
   it('rejects unknown tools and Level 4 actions in ToolRegistry', () => {

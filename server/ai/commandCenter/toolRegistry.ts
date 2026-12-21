@@ -948,13 +948,69 @@ function buildTools(database: DatabaseSync): ToolSpec[] {
   ];
 }
 
+/**
+ * Fail startup when a tool registration weakens the Command Center authority contract.
+ * This prevents a future tool from silently bypassing approval, idempotency or audit.
+ */
+export function assertToolRegistryIntegrity(tools: readonly ToolSpec[]): void {
+  const seen = new Set<string>();
+  for (const tool of tools) {
+    if (!tool.id.trim() || seen.has(tool.id)) {
+      throw new Error(`Duplicate or empty AI tool id: ${tool.id || '(empty)'}`);
+    }
+    seen.add(tool.id);
+
+    if (!tool.requiredPermission.trim() || typeof tool.scopeResolver !== 'function') {
+      throw new Error(`AI tool ${tool.id} must define a permission and scope resolver.`);
+    }
+
+    if (tool.riskLevel === 4) {
+      if (tool.approvalPolicy !== 'forbidden') {
+        throw new Error(`Level 4 AI tool ${tool.id} must be forbidden.`);
+      }
+      continue;
+    }
+    if (tool.approvalPolicy === 'forbidden') {
+      throw new Error(`AI tool ${tool.id} is marked forbidden but is not Level 4.`);
+    }
+
+    if (tool.operation === 'read') {
+      if (tool.riskLevel !== 0 || tool.approvalPolicy !== 'auto' || tool.idempotencyPolicy !== 'read_safe') {
+        throw new Error(`Read-only AI tool ${tool.id} must be Level 0, auto-approved and read-safe.`);
+      }
+      continue;
+    }
+
+    if (tool.riskLevel >= 3) {
+      if (
+        tool.approvalPolicy !== 'explicit_user_confirmation' ||
+        tool.idempotencyPolicy !== 'required_per_mission' ||
+        !tool.auditRequirements.includes('audit_log') ||
+        !tool.auditRequirements.includes('mission_step')
+      ) {
+        throw new Error(
+          `Level 3 AI tool ${tool.id} must require explicit user confirmation, per-mission idempotency and audit logging.`
+        );
+      }
+    }
+
+    if (tool.operation === 'execute' || tool.operation === 'approve' || tool.operation === 'reverse') {
+      if (tool.riskLevel < 3) {
+        throw new Error(`Mutating AI tool ${tool.id} must be Level 3 or Level 4.`);
+      }
+    }
+  }
+}
+
 export class ToolRegistry {
   private readonly database: DatabaseSync;
   private readonly toolsMap: Map<string, ToolSpec>;
 
   constructor(database: DatabaseSync) {
     this.database = database;
-    this.toolsMap = new Map(buildTools(database).map((t) => [t.id, t]));
+    const registeredTools = buildTools(database);
+    assertToolRegistryIntegrity(registeredTools);
+    this.toolsMap = new Map(registeredTools.map((tool) => [tool.id, tool]));
   }
 
   get(toolId: string): ToolSpec | undefined {
