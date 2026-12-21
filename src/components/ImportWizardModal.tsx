@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, FileSpreadsheet, Sparkles, Upload, X } from 'lucide-react';
 import { normalizePersianText, toAsciiDigits, toPersianDigits } from '../engine/persian.ts';
 import type { Party, Product } from '../engine/types.ts';
 import { useI18n } from '../i18n/index.tsx';
@@ -64,6 +64,7 @@ interface ImportWizardModalProps {
   existingParties: Party[];
   existingProducts: Product[];
   onClose: () => void;
+  onOpenHistoricalDocument?: () => void;
   onImportRows: (
     kind: ImportEntityKind,
     rows: Array<Record<string, unknown>>,
@@ -176,6 +177,7 @@ export function ImportWizardModal({
   existingParties,
   existingProducts,
   onClose,
+  onOpenHistoricalDocument,
   onImportRows,
   onCommitImport,
   onListBatches,
@@ -549,6 +551,16 @@ export function ImportWizardModal({
             </div>
           </div>
           <div className="flex items-center gap-1.5">
+          {onOpenHistoricalDocument && (
+            <button
+              type="button"
+              onClick={onOpenHistoricalDocument}
+              className="min-h-[34px] px-3 rounded-full bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              خواندن PDF و سند قدیمی با AI
+            </button>
+          )}
           <button type="button" onClick={handleLoadHistory} disabled={historyBusy} className="min-h-[34px] px-3 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[11px] cursor-pointer disabled:opacity-50">
             تاریخچه ورود
           </button>

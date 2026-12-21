@@ -133,6 +133,9 @@ const HrAndAssetsView = lazy(() =>
 const ImportWizardModal = lazy(() =>
   import('./components/ImportWizardModal.tsx').then((m) => ({ default: m.ImportWizardModal }))
 );
+const HistoricalDocumentIntakeModal = lazy(() =>
+  import('./components/HistoricalDocumentIntakeModal.tsx').then((m) => ({ default: m.HistoricalDocumentIntakeModal }))
+);
 const InvoicesListView = lazy(() =>
   import('./components/InvoicesAndInventoryView.tsx').then((m) => ({ default: m.InvoicesListView }))
 );
@@ -298,6 +301,7 @@ export default function App() {
   const [checkPrefill, setCheckPrefill] = useState<CheckPrefill | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [importWizardOpen, setImportWizardOpen] = useState(false);
+  const [historicalDocumentOpen, setHistoricalDocumentOpen] = useState(false);
   const [productModalState, setProductModalState] = useState<{ open: boolean; product: Product | null }>({
     open: false,
     product: null,
@@ -2970,6 +2974,14 @@ export default function App() {
               existingParties={workspace.parties}
               existingProducts={workspace.products}
               onClose={() => setImportWizardOpen(false)}
+              onOpenHistoricalDocument={
+                currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                  ? () => {
+                      setImportWizardOpen(false);
+                      setHistoricalDocumentOpen(true);
+                    }
+                  : undefined
+              }
               onImportRows={async (kind, rows, sourceName) => {
                 if (isOffline) {
                   throw new Error('برای اعتبارسنجی نهایی و ثبت قطعی ورود فایل باید آنلاین باشید.');
@@ -3025,6 +3037,21 @@ export default function App() {
                 if (!response.ok) throw new Error(data.error || 'بازیابی بسته ورود ناموفق بود.');
                 return data as ImportStageResult;
               }}
+            />
+          </Suspense>
+
+          <Suspense fallback={null}>
+            <HistoricalDocumentIntakeModal
+              open={historicalDocumentOpen}
+              token={token}
+              isOffline={isOffline}
+              onClose={() => setHistoricalDocumentOpen(false)}
+              onSuccess={async (message) => {
+                showToast(message);
+                await fetchWorkspace(token ?? '');
+              }}
+              onError={(message) => showToast(message)}
+              onQueueInvoiceReview={handlePhotoUploadDirect}
             />
           </Suspense>
 
