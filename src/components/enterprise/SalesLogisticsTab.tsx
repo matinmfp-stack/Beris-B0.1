@@ -66,7 +66,8 @@ interface Props {
 const SO_STATUS_LABELS: Record<string, [string, string]> = {
   draft: ['پیش‌نویس (بدون رزرو)', 'Draft (no reservation)'],
   reserved: ['رزروشده', 'Reserved'],
-  partially_delivered: ['ارسال جزئی', 'Partially delivered'],
+  partially_delivered: ['ارسال جزئی', 'Partially dispatched'],
+  in_transit: ['در حال ارسال', 'In transit'],
   delivered: ['تحویل کامل', 'Delivered'],
   cancelled: ['لغوشده', 'Cancelled'],
 };
@@ -365,7 +366,7 @@ export function SalesLogisticsTab({ data, workspace, authToken, onSuccess, onErr
                         <div key={line.productId} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                           <span className="text-[var(--text-secondary)]">{line.productName}</span>
                           <span className="font-medium tabular-nums">
-                            {fmtNum(line.deliveredQty ?? 0)} / {fmtNum(line.qty)}
+                            {fmtNum(line.deliveredQty ?? 0)} {t('ارسال‌شده', 'dispatched')} / {fmtNum(line.qty)}
                           </span>
                         </div>
                       ))}

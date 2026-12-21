@@ -179,7 +179,7 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       driverName: 'رضایی',
       lines: [{ productId: 'prd_1', qty: 2 }],
     });
-    expect(d2.salesOrderStatus).toBe('delivered');
+    expect(d2.salesOrderStatus).toBe('in_transit');
 
     prod = mem
       .prepare('SELECT stock_qty, reserved_qty FROM products WHERE id = ?')
@@ -207,6 +207,10 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       proofOfDeliveryNote: 'تحویل کامل',
     });
     expect(pod2.status).toBe('delivered');
+    const deliveredOrder = mem
+      .prepare('SELECT status FROM sales_orders WHERE id = ?')
+      .get(so.id) as { status: string };
+    expect(deliveredOrder.status).toBe('delivered');
 
     // The stock valuation layers were consumed at dispatch, not again at invoice confirmation.
     const layerTotals = mem
@@ -272,6 +276,11 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
       .get(delivery.id) as { status: string; customer_return_id: string };
     expect(deliveryRow.status).toBe('returned');
     expect(deliveryRow.customer_return_id).toBe(returned.customerReturnId);
+    const reopenedOrder = mem
+      .prepare('SELECT status, lines_json FROM sales_orders WHERE id = ?')
+      .get(so.id) as { status: string; lines_json: string };
+    expect(reopenedOrder.status).toBe('draft');
+    expect(JSON.parse(reopenedOrder.lines_json)[0].deliveredQty).toBe(0);
     expect(() =>
       updateDeliveryStatusTx(mem, sales, {
         deliveryId: delivery.id,

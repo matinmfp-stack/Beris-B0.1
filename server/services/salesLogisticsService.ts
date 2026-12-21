@@ -539,8 +539,8 @@ export function dispatchDeliveryOrderTx(
       throw new HttpServiceError(400, 'هیچ قلمی برای ارسال مشخص نشده است.');
     }
 
-    const allDelivered = soLines.every((line) => (line.deliveredQty ?? 0) >= line.qty);
-    const nextSoStatus = allDelivered ? 'delivered' : 'partially_delivered';
+    const allDispatched = soLines.every((line) => (line.deliveredQty ?? 0) >= line.qty);
+    const nextSoStatus = allDispatched ? 'in_transit' : 'partially_delivered';
 
     db.prepare(
       `UPDATE sales_orders SET status = ?, lines_json = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?`
@@ -579,7 +579,7 @@ export function dispatchDeliveryOrderTx(
       action: 'ارسال حواله تحویل (Dispatch)',
       targetType: 'delivery_order',
       targetId: deliveryId,
-      summary: `حواله ${number} برای سفارش ${so.number} ارسال شد (${allDelivered ? 'تحویل کامل' : 'تحویل جزئی'})`,
+      summary: `حواله ${number} برای سفارش ${so.number} ارسال شد (${allDispatched ? 'ارسال کامل' : 'ارسال جزئی'})`,
     });
 
     return { id: deliveryId, number, status: 'in_transit', salesOrderStatus: nextSoStatus, lines: dispatchedLines };
@@ -604,7 +604,7 @@ export function updateDeliveryStatusTx(
   return runInTransaction(db, () => {
     const dlv = db
       .prepare(
-        'SELECT id, number, status, party_id, warehouse_id, lines_json, customer_return_id FROM delivery_orders WHERE id = ? AND business_id = ?'
+        'SELECT id, number, status, party_id, warehouse_id, sales_order_id, lines_json, customer_return_id FROM delivery_orders WHERE id = ? AND business_id = ?'
       )
       .get(params.deliveryId, actor.businessId) as
       | {
@@ -613,6 +613,7 @@ export function updateDeliveryStatusTx(
           status: string;
           party_id: string;
           warehouse_id: string;
+          sales_order_id: string | null;
           lines_json: string;
           customer_return_id: string | null;
         }
@@ -648,6 +649,32 @@ export function updateDeliveryStatusTx(
           unitPriceRial: line.unitPriceRial,
         })),
       });
+
+      if (dlv.sales_order_id) {
+        const order = db.prepare(
+          'SELECT id, lines_json FROM sales_orders WHERE id = ? AND business_id = ?'
+        ).get(dlv.sales_order_id, actor.businessId) as { id: string; lines_json: string } | undefined;
+        if (!order) throw new HttpServiceError(409, 'سفارش مرتبط با حواله یافت نشد.');
+        const orderLines = safeParse<SalesOrderLine[]>(order.lines_json, []);
+        for (const deliveryLine of deliveryLines) {
+          const orderLine = orderLines.find((line) => line.productId === deliveryLine.productId);
+          if (!orderLine || (orderLine.deliveredQty ?? 0) < deliveryLine.qty) {
+            throw new HttpServiceError(409, 'مقدار مرجوعی از مقدار ارسال‌شده در سفارش بیشتر است.');
+          }
+          orderLine.deliveredQty = (orderLine.deliveredQty ?? 0) - deliveryLine.qty;
+        }
+        const hasDispatchedQty = orderLines.some((line) => (line.deliveredQty ?? 0) > 0);
+        db.prepare(
+          'UPDATE sales_orders SET status = ?, lines_json = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?'
+        ).run(
+          hasDispatchedQty ? 'partially_delivered' : 'draft',
+          JSON.stringify(orderLines),
+          nowIso,
+          order.id,
+          actor.businessId
+        );
+      }
+
       db.prepare(
         `UPDATE delivery_orders
          SET status = 'returned', customer_return_id = ?, failure_reason = ?, delivered_at_iso = NULL, updated_at_iso = ?
@@ -683,6 +710,17 @@ export function updateDeliveryStatusTx(
       dlv.id,
       actor.businessId
     );
+
+    if (params.status === 'delivered' && dlv.sales_order_id) {
+      const deliveryStatuses = db
+        .prepare('SELECT status FROM delivery_orders WHERE business_id = ? AND sales_order_id = ?')
+        .all(actor.businessId, dlv.sales_order_id) as Array<{ status: string }>;
+      if (deliveryStatuses.length > 0 && deliveryStatuses.every((item) => item.status === 'delivered')) {
+        db.prepare(
+          "UPDATE sales_orders SET status = 'delivered', updated_at_iso = ? WHERE id = ? AND business_id = ?"
+        ).run(nowIso, dlv.sales_order_id, actor.businessId);
+      }
+    }
 
     insertAuditLogRow(db, {
       businessId: actor.businessId,
