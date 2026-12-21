@@ -264,9 +264,33 @@ describe('Enterprise OS Full Operations — End-to-End Scenarios', () => {
           referenceNumber: 'UNRELATED-99',
           counterpartyName: 'شخص نامشخص',
         },
+        {
+          txDateIso: today,
+          direction: 'in',
+          amountRial: 750_000,
+          referenceNumber: 'SH-7788',
+          counterpartyName: 'مشتری سپهر',
+        },
       ],
     });
     expect(imported.importedCount).toBe(2);
+    expect(imported.duplicatesSkipped).toBe(1);
+
+    const countBeforeInvalid = (mem.prepare(
+      'SELECT COUNT(*) AS count FROM bank_statements WHERE business_id = ?'
+    ).get('biz_full') as { count: number }).count;
+    expect(() => importBankStatementsTx(mem, accountant, {
+      bankAccountId: bank.id,
+      rows: [{ txDateIso: 'not-a-date', direction: 'in', amountRial: 750_000 }],
+    })).toThrow(/تاریخ/);
+    expect(() => importBankStatementsTx(mem, accountant, {
+      bankAccountId: bank.id,
+      rows: [{ txDateIso: today, direction: 'in', amountRial: 0 }],
+    })).toThrow(/مبلغ/);
+    const countAfterInvalid = (mem.prepare(
+      'SELECT COUNT(*) AS count FROM bank_statements WHERE business_id = ?'
+    ).get('biz_full') as { count: number }).count;
+    expect(countAfterInvalid).toBe(countBeforeInvalid);
 
     const rec = runMultiSignalReconciliationTx(mem, accountant);
     expect(rec.matchedCount).toBe(1);

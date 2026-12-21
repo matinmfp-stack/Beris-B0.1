@@ -49,6 +49,11 @@ function setupImportDb() {
     `INSERT INTO parties (id, business_id, name, type, phone, national_or_economic_id, credit_limit_rial, notes, created_at)
      VALUES ('pty_existing', 'biz_import_a', 'مشتری موجود', 'customer', '09120000001', '', 0, '', ?)`
   ).run(now);
+  db.prepare(
+    `INSERT INTO bank_accounts (id, business_id, label, account_type, bank_name, iban_or_number, opening_balance_rial, active, created_at_iso)
+     VALUES ('bank_import_a', 'biz_import_a', 'حساب آلفا', 'bank', 'ملت', '', 0, 1, ?),
+            ('bank_import_b', 'biz_import_b', 'حساب بتا', 'bank', 'ملی', '', 0, 1, ?)`
+  ).run(now, now);
 
   db.prepare(
     `INSERT INTO bank_accounts (id, business_id, label, account_type, bank_name, iban_or_number, opening_balance_rial, active, created_at_iso)
@@ -281,6 +286,80 @@ describe('Universal Import Staging — provenance, validation, approval and tena
       expect(result.importedCount).toBe(1);
       expect(result.duplicatesSkipped).toBe(1);
       expect(result.invalidSkipped).toBe(2);
+
+      const statement = db.prepare(
+        'SELECT bank_account_id, tx_date_iso, direction, amount_rial, reference_number, status FROM bank_statements WHERE business_id = ?'
+      ).get(owner.businessId) as {
+        bank_account_id: string;
+        tx_date_iso: string;
+        direction: string;
+        amount_rial: number;
+        reference_number: string;
+        status: string;
+      };
+      expect(statement).toEqual({
+        bank_account_id: 'bank_import_a',
+        tx_date_iso: '2024-04-03',
+        direction: 'in',
+        amount_rial: 1000,
+        reference_number: 'REF-001',
+        status: 'unmatched',
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it('stages bank statements with Jalali date conversion, strict validation and duplicate detection', () => {
+    const { db, owner } = setupImportDb();
+    try {
+      const staged = stageOnboardingImportTx(db, owner, {
+        kind: 'bank_statements',
+        sourceName: 'bank-movement.csv',
+        sourceFormat: 'csv',
+        rows: [
+          {
+            bankAccountId: 'bank_import_a',
+            txDateIso: '۱۴۰۳/۰۱/۱۵',
+            direction: 'واریز',
+            amountRial: '۱۰۰۰',
+            referenceNumber: 'REF-001',
+            counterpartyName: 'مشتری نمونه',
+          },
+          {
+            bankAccountId: 'bank_import_a',
+            txDateIso: '1403/01/15',
+            direction: 'in',
+            amountRial: 1000,
+            referenceNumber: 'REF-001',
+            counterpartyName: 'مشتری نمونه',
+          },
+          {
+            bankAccountId: 'bank_import_a',
+            txDateIso: '1403/13/01',
+            direction: 'maybe',
+            amountRial: 0,
+            referenceNumber: 'BAD-002',
+          },
+          {
+            bankAccountId: 'bank_import_b',
+            txDateIso: '1403/01/16',
+            direction: 'out',
+            amountRial: 500,
+            referenceNumber: 'FOREIGN-003',
+          },
+        ],
+      });
+
+      expect(staged.readyRows).toBe(1);
+      expect(staged.duplicateRows).toBe(1);
+      expect(staged.invalidRows).toBe(2);
+      expect(staged.previewRows.map((row) => row.status)).toEqual(['ready', 'duplicate', 'invalid', 'invalid']);
+
+      const committed = commitOnboardingImportTx(db, owner, staged.batchId);
+      expect(committed.importedCount).toBe(1);
+      expect(committed.duplicatesSkipped).toBe(1);
+      expect(committed.invalidSkipped).toBe(2);
 
       const statement = db.prepare(
         'SELECT bank_account_id, tx_date_iso, direction, amount_rial, reference_number, status FROM bank_statements WHERE business_id = ?'
