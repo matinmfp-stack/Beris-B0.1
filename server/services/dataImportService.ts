@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { todayIsoDate } from '../../src/engine/jalali.ts';
+import { jalaliMonthLength, jalaliToIsoDate, todayIsoDate } from '../../src/engine/jalali.ts';
 import { normalizePersianText, toAsciiDigits } from '../../src/engine/persian.ts';
 import { userRoleToRoleId } from '../../src/engine/policies.ts';
 import { insertAuditLogRow, loadUserPolicyRow } from '../db.ts';
 import { HttpServiceError, type LifecycleActor } from './invoiceLifecycleService.ts';
 import { runInTransaction } from './transaction.ts';
 
-export type OnboardingImportKind = 'parties' | 'products';
+export type OnboardingImportKind = 'parties' | 'products' | 'bank_statements';
 type ImportRowStatus = 'ready' | 'duplicate' | 'invalid' | 'imported' | 'imported_review_required';
 
 interface NormalizedPartyRow {
@@ -26,7 +26,17 @@ interface NormalizedProductRow {
   openingStockQty: number;
 }
 
-type NormalizedImportRow = NormalizedPartyRow | NormalizedProductRow;
+interface NormalizedBankStatementRow {
+  bankAccountId: string;
+  txDateIso: string;
+  direction: 'in' | 'out';
+  amountRial: number;
+  referenceNumber: string;
+  counterpartyName: string;
+  description: string;
+}
+
+type NormalizedImportRow = NormalizedPartyRow | NormalizedProductRow | NormalizedBankStatementRow;
 
 const MAX_IMPORT_ROWS = 5_000;
 
@@ -57,6 +67,44 @@ function parseNonNegativeInteger(value: unknown, fieldFa: string): { value: numb
   return { value: number };
 }
 
+function normalizeStatementDate(value: unknown): { value: string; error?: string } {
+  const raw = toAsciiDigits(cleanText(value, 32)).trim();
+  if (!raw) return { value: '', error: 'تاریخ تراکنش الزامی است.' };
+
+  const slashOrDash = raw.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
+  if (!slashOrDash) return { value: '', error: 'تاریخ باید به‌صورت شمسی YYYY/MM/DD یا میلادی YYYY-MM-DD باشد.' };
+
+  const year = Number(slashOrDash[1]);
+  const month = Number(slashOrDash[2]);
+  const day = Number(slashOrDash[3]);
+  if (year < 1700) {
+    if (month < 1 || month > 12 || day < 1 || day > jalaliMonthLength(year, month)) {
+      return { value: '', error: 'تاریخ شمسی معتبر نیست.' };
+    }
+    return { value: jalaliToIsoDate(year, month, day) };
+  }
+
+  const iso = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const parsed = new Date(`${iso}T00:00:00.000Z`);
+  if (
+    !Number.isFinite(parsed.getTime()) ||
+    parsed.toISOString().slice(0, 10) !== iso
+  ) {
+    return { value: '', error: 'تاریخ میلادی معتبر نیست.' };
+  }
+  return { value: iso };
+}
+
+function statementDuplicateKey(row: NormalizedBankStatementRow): string {
+  return [
+    row.bankAccountId,
+    row.txDateIso,
+    row.direction,
+    String(row.amountRial),
+    row.referenceNumber.trim().toLowerCase(),
+  ].join('|');
+}
+
 function assertImportPermission(db: DatabaseSync, actor: LifecycleActor): void {
   const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
   if (policy && !policy.active) {
@@ -80,7 +128,7 @@ function normalizeImportRow(
   const errors: string[] = [];
   const warnings: string[] = [];
   const name = cleanText(raw.name, 180);
-  if (name.length < 2) errors.push('نام باید حداقل دو نویسه داشته باشد.');
+  if (kind !== 'bank_statements' && name.length < 2) errors.push('نام باید حداقل دو نویسه داشته باشد.');
 
   if (kind === 'parties') {
     const typeValue = cleanText(raw.type, 20).toLowerCase();
@@ -95,6 +143,39 @@ function normalizeImportRow(
     };
     if (!normalized.phone) warnings.push('شماره تماس در منبع ارائه نشده است.');
     return { normalized: errors.length ? null : normalized, errors, warnings, displayName: name };
+  }
+
+  if (kind === 'bank_statements') {
+    const date = normalizeStatementDate(raw.txDateIso ?? raw.date);
+    if (date.error) errors.push(date.error);
+    const directionRaw = normalizePersianText(cleanText(raw.direction, 40)).toLowerCase();
+    const direction =
+      directionRaw === 'in' || directionRaw.includes('واریز') || directionRaw === 'deposit'
+        ? 'in'
+        : directionRaw === 'out' || directionRaw.includes('برداشت') || directionRaw === 'withdrawal'
+          ? 'out'
+          : null;
+    if (!direction) errors.push('جهت تراکنش باید واریز یا برداشت باشد.');
+    const amount = parseNonNegativeInteger(raw.amountRial, 'مبلغ تراکنش');
+    if (amount.error) errors.push(amount.error);
+    if (amount.value <= 0) errors.push('مبلغ تراکنش باید بزرگ‌تر از صفر باشد.');
+    const bankAccountId = cleanText(raw.bankAccountId, 100);
+    if (!bankAccountId) errors.push('حساب بانکی مقصد برای تراکنش مشخص نشده است.');
+    const normalized: NormalizedBankStatementRow = {
+      bankAccountId,
+      txDateIso: date.value,
+      direction: direction ?? 'in',
+      amountRial: amount.value,
+      referenceNumber: cleanText(raw.referenceNumber, 120),
+      counterpartyName: cleanText(raw.counterpartyName, 180),
+      description: cleanText(raw.description, 500),
+    };
+    return {
+      normalized: errors.length ? null : normalized,
+      errors,
+      warnings,
+      displayName: normalized.counterpartyName || normalized.referenceNumber || `تراکنش ${rowIndex}`,
+    };
   }
 
   const unitPrice = parseNonNegativeInteger(raw.unitPriceRial, 'قیمت فروش');
@@ -136,7 +217,7 @@ export function stageOnboardingImportTx(
   }
 ) {
   assertImportPermission(db, actor);
-  if (params.kind !== 'parties' && params.kind !== 'products') {
+  if (params.kind !== 'parties' && params.kind !== 'products' && params.kind !== 'bank_statements') {
     throw new HttpServiceError(400, 'نوع داده برای ورود گروهی معتبر نیست.');
   }
   if (!Array.isArray(params.rows) || params.rows.length === 0) {
@@ -161,6 +242,14 @@ export function stageOnboardingImportTx(
     const existingProducts = params.kind === 'products'
       ? (db.prepare('SELECT id, name, sku FROM products WHERE business_id = ?').all(actor.businessId) as Array<{id:string;name:string;sku:string}>)
       : [];
+    const existingStatements = params.kind === 'bank_statements'
+      ? (db.prepare(
+          'SELECT id, bank_account_id, tx_date_iso, direction, amount_rial, reference_number FROM bank_statements WHERE business_id = ?'
+        ).all(actor.businessId) as Array<{
+          id: string; bank_account_id: string; tx_date_iso: string; direction: 'in' | 'out';
+          amount_rial: number; reference_number: string;
+        }>)
+      : [];
 
     const partyNames = new Map<string, string>();
     const partyPhones = new Map<string, string>();
@@ -179,6 +268,20 @@ export function stageOnboardingImportTx(
     }
     const seenNames = new Set<string>();
     const seenSecondary = new Set<string>();
+    const existingStatementKeys = new Map<string, string>();
+    for (const row of existingStatements) {
+      const key = statementDuplicateKey({
+        bankAccountId: row.bank_account_id,
+        txDateIso: row.tx_date_iso,
+        direction: row.direction,
+        amountRial: Number(row.amount_rial),
+        referenceNumber: row.reference_number ?? '',
+        counterpartyName: '',
+        description: '',
+      });
+      existingStatementKeys.set(key, row.id);
+    }
+    const seenStatementKeys = new Set<string>();
 
     const batchInsert = db.prepare(
       `INSERT INTO data_import_batches (
@@ -244,6 +347,25 @@ export function stageOnboardingImportTx(
         } else {
           seenNames.add(normalizedName);
           seenSecondary.add(normalizedSku);
+        }
+      } else if (normalized && params.kind === 'bank_statements') {
+        const statement = normalized as NormalizedBankStatementRow;
+        const account = db.prepare(
+          'SELECT id FROM bank_accounts WHERE id = ? AND business_id = ? AND active = 1'
+        ).get(statement.bankAccountId, actor.businessId) as { id: string } | undefined;
+        if (!account) {
+          status = 'invalid';
+          result.errors.push('حساب بانکی در این سازمان یافت نشد یا غیرفعال است.');
+        } else {
+          const key = statementDuplicateKey(statement);
+          const existingId = existingStatementKeys.get(key);
+          if (existingId || seenStatementKeys.has(key)) {
+            status = 'duplicate';
+            matchedEntityId = existingId ?? null;
+            result.warnings.push('این تراکنش قبلاً در صورت‌حساب همین حساب بانکی ثبت شده است.');
+          } else {
+            seenStatementKeys.add(key);
+          }
         }
       }
 
@@ -519,6 +641,12 @@ export function commitOnboardingImportTx(
         id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold
       ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 5)`
     );
+    const insertBankStatement = db.prepare(
+      `INSERT INTO bank_statements (
+        id, business_id, bank_account_id, tx_date_iso, direction, amount_rial,
+        reference_number, counterparty_name, description, status, created_at_iso
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unmatched', ?)`
+    );
     const updateRow = db.prepare(
       'UPDATE data_import_rows SET status = ?, target_entity_id = ?, updated_at_iso = ? WHERE id = ? AND business_id = ?'
     );
@@ -538,7 +666,7 @@ export function commitOnboardingImportTx(
           targetId, actor.businessId, party.name, party.type, party.phone,
           party.nationalOrEconomicId, 'ورود از بسته داده تاییدشده', todayIsoDate()
         );
-      } else {
+      } else if (batch.entity_kind === 'products') {
         const product = normalized as NormalizedProductRow;
         targetId = genId('prd');
         insertProduct.run(
@@ -553,6 +681,14 @@ export function commitOnboardingImportTx(
           if (product.costPriceRial === null) reasons.push('بهای تمام‌شده ارائه نشده و صفر ذخیره شده است.');
           reviewRows.push({ rowIndex: row.row_index, name: product.name, openingStockQty: product.openingStockQty, reason: reasons });
         }
+      } else {
+        const statement = normalized as NormalizedBankStatementRow;
+        targetId = genId('bst');
+        insertBankStatement.run(
+          targetId, actor.businessId, statement.bankAccountId, statement.txDateIso,
+          statement.direction, statement.amountRial, statement.referenceNumber,
+          statement.counterpartyName, statement.description, nowIso
+        );
       }
       updateRow.run(rowStatus, targetId, nowIso, row.id, actor.businessId);
       importedCount++;
