@@ -305,6 +305,142 @@ export function stageOnboardingImportTx(
   });
 }
 
+
+function canManageAllImportBatches(db: DatabaseSync, actor: LifecycleActor): boolean {
+  const policy = loadUserPolicyRow(db, actor.businessId, actor.userId);
+  const roleId = policy?.role ?? userRoleToRoleId(actor.role);
+  return actor.role === 'owner' || roleId === 'admin';
+}
+
+function assertCanReadImportBatch(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  createdByUserId: string
+): void {
+  if (createdByUserId !== actor.userId && !canManageAllImportBatches(db, actor)) {
+    throw new HttpServiceError(403, 'فقط ایجادکننده بسته یا مدیر سازمان اجازه مشاهده جزئیات این ورود را دارد.');
+  }
+}
+
+export function listOnboardingImportBatches(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  limit = 30
+) {
+  assertImportPermission(db, actor);
+  const canReadAll = canManageAllImportBatches(db, actor);
+  const safeLimit = Math.max(1, Math.min(100, Math.trunc(limit) || 30));
+  const rows = canReadAll
+    ? db.prepare(
+        `SELECT id, created_by_user_id, source_name, source_format, entity_kind, status,
+                total_rows, ready_rows, duplicate_rows, invalid_rows, imported_rows,
+                review_required_rows, created_at_iso, updated_at_iso, committed_at_iso
+         FROM data_import_batches
+         WHERE business_id = ?
+         ORDER BY created_at_iso DESC
+         LIMIT ?`
+      ).all(actor.businessId, safeLimit)
+    : db.prepare(
+        `SELECT id, created_by_user_id, source_name, source_format, entity_kind, status,
+                total_rows, ready_rows, duplicate_rows, invalid_rows, imported_rows,
+                review_required_rows, created_at_iso, updated_at_iso, committed_at_iso
+         FROM data_import_batches
+         WHERE business_id = ? AND created_by_user_id = ?
+         ORDER BY created_at_iso DESC
+         LIMIT ?`
+      ).all(actor.businessId, actor.userId, safeLimit);
+
+  return rows as Array<Record<string, unknown>>;
+}
+
+export function getOnboardingImportBatchTx(
+  db: DatabaseSync,
+  actor: LifecycleActor,
+  batchId: string
+) {
+  assertImportPermission(db, actor);
+  const batch = db.prepare(
+    'SELECT * FROM data_import_batches WHERE id = ? AND business_id = ?'
+  ).get(batchId, actor.businessId) as {
+    id: string;
+    business_id: string;
+    created_by_user_id: string;
+    source_name: string;
+    source_format: string;
+    source_hash: string;
+    entity_kind: OnboardingImportKind;
+    status: string;
+    total_rows: number;
+    ready_rows: number;
+    duplicate_rows: number;
+    invalid_rows: number;
+    imported_rows: number;
+    review_required_rows: number;
+    created_at_iso: string;
+    updated_at_iso: string;
+    committed_at_iso: string | null;
+  } | undefined;
+
+  if (!batch) throw new HttpServiceError(404, 'بسته ورود داده در این سازمان یافت نشد.');
+  assertCanReadImportBatch(db, actor, batch.created_by_user_id);
+
+  const rows = db.prepare(
+    `SELECT row_index, source_locator, raw_json, normalized_json, status,
+            warnings_json, errors_json, matched_entity_id, target_entity_id,
+            confidence_json, created_at_iso, updated_at_iso
+     FROM data_import_rows
+     WHERE business_id = ? AND batch_id = ?
+     ORDER BY row_index ASC`
+  ).all(actor.businessId, batchId) as Array<{
+    row_index: number;
+    source_locator: string;
+    raw_json: string;
+    normalized_json: string;
+    status: ImportRowStatus;
+    warnings_json: string;
+    errors_json: string;
+    matched_entity_id: string | null;
+    target_entity_id: string | null;
+    confidence_json: string | null;
+    created_at_iso: string;
+    updated_at_iso: string;
+  }>;
+
+  return {
+    batchId: batch.id,
+    kind: batch.entity_kind,
+    status: batch.status,
+    sourceName: batch.source_name,
+    sourceFormat: batch.source_format,
+    sourceHash: batch.source_hash,
+    totalRows: batch.total_rows,
+    readyRows: batch.ready_rows,
+    duplicateRows: batch.duplicate_rows,
+    invalidRows: batch.invalid_rows,
+    importedRows: batch.imported_rows,
+    reviewRequiredRows: batch.review_required_rows,
+    createdAtIso: batch.created_at_iso,
+    updatedAtIso: batch.updated_at_iso,
+    committedAtIso: batch.committed_at_iso,
+    previewRows: rows.map((row) => {
+      const normalized = row.normalized_json ? JSON.parse(row.normalized_json) as Record<string, unknown> : {};
+      return {
+        rowIndex: row.row_index,
+        name: String(normalized.name ?? ''),
+        status: row.status,
+        warnings: JSON.parse(row.warnings_json) as string[],
+        errors: JSON.parse(row.errors_json) as string[],
+        sourceLocator: row.source_locator,
+        raw: JSON.parse(row.raw_json) as unknown,
+        normalized,
+        matchedEntityId: row.matched_entity_id,
+        targetEntityId: row.target_entity_id,
+        confidence: row.confidence_json ? JSON.parse(row.confidence_json) as Record<string, unknown> : null,
+      };
+    }),
+  };
+}
+
 export function commitOnboardingImportTx(
   db: DatabaseSync,
   actor: LifecycleActor,

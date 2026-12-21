@@ -96,6 +96,8 @@ import { attachRequestContext, getRequestContext } from './server/services/reque
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
 import {
   commitOnboardingImportTx,
+  getOnboardingImportBatchTx,
+  listOnboardingImportBatches,
   stageOnboardingImportTx,
 } from './server/services/dataImportService.ts';
 
@@ -539,6 +541,34 @@ app.post(
       summary: `ثبت «${String(name).trim()}»`,
     });
     res.json({ id });
+  }
+);
+
+// Import recovery: list and inspect staged or completed batches in the caller's tenant.
+app.get(
+  '/api/onboarding/import/batches',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    const requestedLimit = Number(req.query.limit ?? 30);
+    res.json({ batches: listOnboardingImportBatches(db, actor, requestedLimit) });
+  }
+);
+
+app.get(
+  '/api/onboarding/import/batches/:batchId',
+  requireAuth,
+  requireRole(['owner', 'accountant']),
+  (req: AuthenticatedRequest, res) => {
+    const s = req.session!;
+    const actor = { userId: s.userId, businessId: s.businessId, name: s.name, role: s.role };
+    try {
+      res.json(getOnboardingImportBatchTx(db, actor, String(req.params.batchId)));
+    } catch (err) {
+      handleErr(res, err, 'خطا در بازیابی بسته ورود داده.');
+    }
   }
 );
 

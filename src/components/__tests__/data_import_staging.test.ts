@@ -4,6 +4,8 @@ import { runMigrations } from '../../../server/migrations.ts';
 import type { LifecycleActor } from '../../../server/services/invoiceLifecycleService.ts';
 import {
   commitOnboardingImportTx,
+  getOnboardingImportBatchTx,
+  listOnboardingImportBatches,
   stageOnboardingImportTx,
 } from '../../../server/services/dataImportService.ts';
 
@@ -122,6 +124,14 @@ describe('Universal Import Staging — provenance, validation, approval and tena
       expect(JSON.parse(rawRow.raw_json).phone).toBe('۰۹۱۲۱۱۱۱۱۱۱');
       expect(JSON.parse(rawRow.normalized_json).phone).toBe('09121111111');
       expect(rawRow.status).toBe('ready');
+
+      const history = getOnboardingImportBatchTx(db, owner, staged.batchId);
+      expect(history.status).toBe('staged');
+      expect(history.previewRows).toHaveLength(4);
+      expect(history.previewRows[0].raw).toMatchObject({ name: 'مشتری جدید' });
+      expect(() => getOnboardingImportBatchTx(db, accountant, staged.batchId)).toThrow(/اجازه مشاهده جزئیات/);
+      expect(listOnboardingImportBatches(db, owner)).toHaveLength(1);
+      expect(listOnboardingImportBatches(db, accountant)).toHaveLength(0);
 
       const committed = commitOnboardingImportTx(db, owner, staged.batchId);
       expect(committed.importedCount).toBe(1);
