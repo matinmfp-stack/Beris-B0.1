@@ -366,8 +366,9 @@ describe('purchase order goods receipt integrity', () => {
     });
     expect(result.status).toBe('discrepancy');
     expect(result.discrepancies.map((item) => item.kind)).toEqual(
-      expect.arrayContaining(['qty_mismatch', 'price_mismatch', 'receipt_invoice_price_mismatch'])
+      expect.arrayContaining(['qty_mismatch', 'price_mismatch'])
     );
+    expect(result.discrepancies.filter((item) => item.kind === 'price_mismatch' || item.kind === 'receipt_invoice_price_mismatch')).toHaveLength(1);
 
     const stored = db.prepare('SELECT data_json FROM invoices WHERE id = ?').get('inv_mismatch') as { data_json: string };
     const corrected = JSON.parse(stored.data_json) as { lines: Array<{ qty: number; unitPriceRial: number }> };
@@ -404,6 +405,36 @@ describe('purchase order goods receipt integrity', () => {
     });
     const storedGrn = db.prepare('SELECT status FROM goods_receipt_notes WHERE id = ?').get(grn.id) as { status: string };
     expect(storedGrn.status).toBe('posted');
+  });
+
+  it('reports a receipt-only unit-cost variance when PO and invoice prices agree', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{
+        productId: 'prd_glove',
+        acceptedQty: 4,
+        quarantinedQty: 0,
+        damagedQty: 0,
+        unitCostRial: 110_000,
+      }],
+    }));
+    insertSupplierInvoice(db, 'inv_receipt_price', 'pty_supplier', [{
+      productId: 'prd_glove',
+      productName: 'دستکش',
+      qty: 4,
+      unitPriceRial: 100_000,
+    }]);
+    const result = runThreeWayMatchTx(db!, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: 'inv_receipt_price',
+      toleranceBps: 100,
+    });
+    expect(result.status).toBe('discrepancy');
+    expect(result.discrepancies.map((item) => item.kind)).toContain('receipt_invoice_price_mismatch');
+    expect(result.discrepancies.map((item) => item.kind)).not.toContain('price_mismatch');
   });
 
   it('blocks matching while the selected GRN still has pending quality inspections', () => {

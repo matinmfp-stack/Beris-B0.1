@@ -1164,15 +1164,20 @@ export function runThreeWayMatchTx(
       if (grnLine && invoiceLine && grnQty > 0 && invoiceQty > 0) {
         const grnUnitCost = Math.round(grnLine.value / grnQty);
         const invoicePrice = Math.round(invoiceLine.value / invoiceQty);
+        const poUnitCost = poLine && poQty > 0 ? Math.round(poLine.value / poQty) : 0;
         const diffBps = grnUnitCost > 0
           ? Math.round((Math.abs(invoicePrice - grnUnitCost) / grnUnitCost) * 10000)
           : invoicePrice === 0 ? 0 : 20001;
-        if (diffBps > rawTolerance) {
+        const sameVarianceAlreadyReportedAgainstPo =
+          poUnitCost > 0 &&
+          grnUnitCost === poUnitCost &&
+          Math.round((Math.abs(invoicePrice - poUnitCost) / poUnitCost) * 10000) > rawTolerance;
+        if (diffBps > rawTolerance && !sameVarianceAlreadyReportedAgainstPo) {
           addDiscrepancy(
             productId,
             'receipt_invoice_price_mismatch',
             `بهای ثبت‌شده در رسید و فاکتور برای «${productName}» اختلاف دارد: رسید ${formatToman(grnUnitCost)}، فاکتور ${formatToman(invoicePrice)}.`,
-            poLine ? Math.round(poLine.value / Math.max(1, poQty)) : 0,
+            poUnitCost,
             grnUnitCost,
             invoicePrice
           );
