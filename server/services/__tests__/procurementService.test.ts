@@ -239,4 +239,36 @@ describe('purchase order goods receipt integrity', () => {
     expect(product.stock_qty).toBe(10);
     expect(count.count).toBe(0);
   });
+
+  it('rolls back all earlier inventory updates when a later receipt line is invalid', () => {
+    db = makeDatabase();
+
+    expect(() => postGoodsReceiptTx(db!, actor, receipt({
+      poId: null,
+      lines: [
+        {
+          productId: 'prd_glove',
+          acceptedQty: 3,
+          quarantinedQty: 0,
+          damagedQty: 0,
+          unitCostRial: 100_000,
+        },
+        {
+          productId: 'prd_mask',
+          acceptedQty: -1,
+          quarantinedQty: 0,
+          damagedQty: 0,
+          unitCostRial: 50_000,
+        },
+      ],
+    }))).toThrow(HttpServiceError);
+
+    const glove = db.prepare('SELECT stock_qty FROM products WHERE id = ?').get('prd_glove') as { stock_qty: number };
+    const mask = db.prepare('SELECT stock_qty FROM products WHERE id = ?').get('prd_mask') as { stock_qty: number };
+    const count = db.prepare('SELECT COUNT(*) AS count FROM goods_receipt_notes').get() as { count: number };
+    expect(glove.stock_qty).toBe(10);
+    expect(mask.stock_qty).toBe(10);
+    expect(count.count).toBe(0);
+  });
+
 });
