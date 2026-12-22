@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { AlertTriangle, CheckCircle2, RotateCcw, Trash2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Trash2 } from 'lucide-react';
 import { useI18n } from '../i18n/index.tsx';
 import type { SyncConflictItem } from '../lib/offline.ts';
 
@@ -78,6 +78,7 @@ export function OfflineGrnConflictCard({
 }: OfflineGrnConflictCardProps) {
   const { t } = useI18n();
   const payload = useMemo(() => parsePayload(conflict.mutation.body), [conflict.mutation.body]);
+  const [submitting, setSubmitting] = useState(false);
   const [values, setValues] = useState(() =>
     payload?.lines.map((line) => ({
       acceptedQty: String(line.acceptedQty),
@@ -85,6 +86,7 @@ export function OfflineGrnConflictCard({
       damagedQty: String(line.damagedQty ?? 0),
     })) ?? []
   );
+  const isBusy = busy || submitting;
 
   const valid = Boolean(payload) && values.length === payload?.lines.length && values.every((line) => {
     const accepted = safeQuantity(line.acceptedQty);
@@ -101,7 +103,7 @@ export function OfflineGrnConflictCard({
   };
 
   const handleRetry = async () => {
-    if (!payload || !valid) return;
+    if (!payload || !valid || isBusy) return;
     const nextPayload: OfflineGrnPayload = {
       ...payload,
       lines: payload.lines.map((line, index) => ({
@@ -111,7 +113,12 @@ export function OfflineGrnConflictCard({
         damagedQty: safeQuantity(values[index].damagedQty),
       })),
     };
-    await onRetry(nextPayload);
+    setSubmitting(true);
+    try {
+      await onRetry(nextPayload);
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -161,7 +168,7 @@ export function OfflineGrnConflictCard({
                           value={value[key]}
                           onChange={(event) => updateLine(index, key, event.target.value)}
                           aria-label={label + ' ' + productName}
-                          disabled={busy}
+                          disabled={isBusy}
                           className="w-full min-h-[36px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2 text-xs tabular-nums"
                         />
                       </label>
@@ -178,16 +185,16 @@ export function OfflineGrnConflictCard({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={!valid || busy}
+              disabled={!valid || isBusy}
               onClick={() => void handleRetry()}
               className="min-h-[36px] px-3 rounded-xl bg-[var(--brand-primary)] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              {busy ? t('در حال ارسال…', 'Submitting…') : t('ارسال مجدد پس از اصلاح', 'Review and retry')}
+              {isBusy ? t('در حال ارسال…', 'Submitting…') : t('ارسال مجدد پس از اصلاح', 'Review and retry')}
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={isBusy}
               onClick={onDiscard}
               className="min-h-[36px] px-3 rounded-xl border border-[var(--border-hairline)] text-[var(--text-secondary)] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
             >
@@ -198,7 +205,7 @@ export function OfflineGrnConflictCard({
         </>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <button type="button" disabled={busy} onClick={onDiscard} className="min-h-[36px] px-3 rounded-xl border border-[var(--border-hairline)] cursor-pointer disabled:opacity-40">
+          <button type="button" disabled={isBusy} onClick={onDiscard} className="min-h-[36px] px-3 rounded-xl border border-[var(--border-hairline)] cursor-pointer disabled:opacity-40">
             {t('صرف‌نظر و حفظ نسخه سرور', 'Discard local change')}
           </button>
         </div>
