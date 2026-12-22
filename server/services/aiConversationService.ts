@@ -259,6 +259,66 @@ export function loadLatestAiAssistantConversation(
   return row ? loadAiAssistantConversation(database, owner, row.id, messageLimit) : null;
 }
 
+export interface AiAssistantConversationSummary {
+  id: string;
+  title: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+  messageCount: number;
+  lastMessage: string;
+}
+
+/**
+ * Returns a bounded, owner-scoped list for the inline assistant history.
+ * The query intentionally returns only small previews, not full message bodies.
+ */
+export function listAiAssistantConversations(
+  database: DatabaseSync,
+  owner: AiConversationOwner,
+  limit = 20
+): AiAssistantConversationSummary[] {
+  const boundedLimit = Math.min(50, Math.max(1, Math.floor(limit)));
+  const rows = database.prepare(
+    `SELECT
+       c.id,
+       c.title,
+       c.created_at_iso,
+       c.updated_at_iso,
+       (SELECT COUNT(*)
+          FROM ai_assistant_messages m
+         WHERE m.conversation_id = c.id
+           AND m.business_id = c.business_id
+           AND m.user_id = c.user_id) AS message_count,
+       (SELECT m.content
+          FROM ai_assistant_messages m
+         WHERE m.conversation_id = c.id
+           AND m.business_id = c.business_id
+           AND m.user_id = c.user_id
+         ORDER BY m.created_at_iso DESC, m.rowid DESC
+         LIMIT 1) AS last_message
+     FROM ai_assistant_conversations c
+     WHERE c.business_id = ? AND c.user_id = ?
+     ORDER BY c.updated_at_iso DESC, c.rowid DESC
+     LIMIT ?`
+  ).all(owner.businessId, owner.userId, boundedLimit) as Array<{
+    id: string;
+    title: string;
+    created_at_iso: string;
+    updated_at_iso: string;
+    message_count: number;
+    last_message: string | null;
+  }>;
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    createdAtIso: row.created_at_iso,
+    updatedAtIso: row.updated_at_iso,
+    messageCount: Number(row.message_count) || 0,
+    lastMessage: String(row.last_message ?? '').slice(0, 180),
+  }));
+}
+
 export function loadAiAssistantResponseForRequest(
   database: DatabaseSync,
   owner: AiConversationOwner,

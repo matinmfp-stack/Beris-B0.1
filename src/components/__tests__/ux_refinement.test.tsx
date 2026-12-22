@@ -176,7 +176,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
         onTriggerUploadFile={vi.fn()}
         onOpenCommandPalette={vi.fn()}
         onOpenQuickAdd={vi.fn()}
-        onOpenContextualAi={vi.fn()}
+        onOpenAiConversation={vi.fn()}
         primaryActionLabel="ثبت سریع"
       >
         <div>Workspace Content</div>
@@ -187,11 +187,11 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     const aiDock = screen.getByTestId('beris-ai-dock');
     expect(header.contains(screen.getByRole('button', { name: 'اسکن فوری با دوربین' }))).toBe(false);
     expect(header.contains(screen.getByRole('button', { name: 'دستور صوتی' }))).toBe(false);
-    expect(header.contains(screen.getByRole('button', { name: 'همکار هوشمند زمینه‌ای' }))).toBe(false);
+    expect(header.querySelector('[aria-label="گفتگو و تاریخچه"]')).toBeNull();
 
     expect(aiDock.contains(screen.getByRole('button', { name: 'اسکن فوری با دوربین' }))).toBe(true);
     expect(aiDock.contains(screen.getByRole('button', { name: 'دستور صوتی' }))).toBe(true);
-    expect(aiDock.contains(screen.getByRole('button', { name: 'همکار هوشمند زمینه‌ای' }))).toBe(true);
+    expect(aiDock.contains(screen.getByRole('button', { name: 'گفتگو و تاریخچه' }))).toBe(true);
     expect(aiDock.contains(screen.getByRole('button', { name: 'آپلود تصویر یا فایل PDF' }))).toBe(true);
     expect(aiDock.contains(screen.getByRole('textbox', { name: 'کنسول فرمان هوش مصنوعی' }))).toBe(true);
     expect(header.contains(screen.getByRole('combobox', { name: 'جست‌وجوی سراسری در اطلاعات مجاز' }))).toBe(true);
@@ -199,7 +199,7 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'جمع کردن نوار هوشمند' }));
     expect(screen.getByRole('button', { name: 'باز کردن نوار هوشمند' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'باز کردن نوار هوشمند' }));
-    expect(screen.getByRole('button', { name: 'همکار هوشمند زمینه‌ای' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'گفتگو و تاریخچه' })).toBeTruthy();
   });
 
   it('hides Quick Create button completely for restricted read-only users', () => {

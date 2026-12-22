@@ -82,6 +82,7 @@ import type {
   AdvisorSuggestedAction,
   PersistedAdvisorConversation,
 } from './components/AiAdvisorDrawer.tsx';
+import type { AgentDraftPreview } from './components/AssistantWorkspaceView.tsx';
 import { OsShellLayout, type OsPillarId } from './components/OsShellLayout.tsx';
 import { QuickCreateMenu } from './components/QuickCreateMenu.tsx';
 import { SourceTraceTimelineSheet } from './components/os/GlassPrimitives.tsx';
@@ -120,8 +121,8 @@ const EnterpriseOpsView = lazy(() =>
 const CommandPaletteModal = lazy(() =>
   import('./components/CommandPaletteModal.tsx').then((m) => ({ default: m.CommandPaletteModal }))
 );
-const ContextualAiPanel = lazy(() =>
-  import('./components/ContextualAiPanel.tsx').then((m) => ({ default: m.ContextualAiPanel }))
+const AiInlineConversationPanel = lazy(() =>
+  import('./components/os/AiInlineConversationPanel.tsx').then((m) => ({ default: m.AiInlineConversationPanel }))
 );
 const MyDeskView = lazy(() =>
   import('./components/MyDeskView.tsx').then((m) => ({ default: m.MyDeskView }))
@@ -261,7 +262,18 @@ export default function App() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [workNotifications, setWorkNotifications] = useState<WorkNotification[]>([]);
   const [notificationError, setNotificationError] = useState<string | null>(null);
-  const [contextualAiOpen, setContextualAiOpen] = useState(false);
+  const [inlineAiOpen, setInlineAiOpen] = useState(false);
+  const [pendingInlineQuestion, setPendingInlineQuestion] = useState<{ id: string; text: string } | null>(null);
+  const inlineAssistantScopeRef = useRef(`${workspace?.business.id ?? ''}:${currentUser?.id ?? ''}`);
+  useEffect(() => {
+    if (!workspace || !currentUser) return;
+    const nextScope = `${workspace.business.id}:${currentUser.id}`;
+    if (inlineAssistantScopeRef.current !== nextScope) {
+      inlineAssistantScopeRef.current = nextScope;
+      setPendingInlineQuestion(null);
+      setInlineAiOpen(false);
+    }
+  }, [workspace?.business.id, currentUser?.id]);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
@@ -1012,6 +1024,31 @@ export default function App() {
     await safeReadJson<{ deleted: boolean }>(res, 'حذف حافظه ناموفق بود');
   };
 
+  const handleSaveDraftFromAgent = async (draft: AgentDraftPreview, confirmNow: boolean) => {
+    const res = await apiMutate(
+      '/api/invoices',
+      'POST',
+      {
+        type: draft.invoiceType,
+        docKind: draft.docKind,
+        partyId: draft.partyId,
+        issueDateIso: draft.issueDateIso,
+        dueDateIso: draft.dueDateIso,
+        lines: draft.lines,
+        notes: draft.notes,
+        // Quotes, proformas and orders always remain drafts; final confirmation is invoice-only.
+        confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
+      },
+      'ثبت سند از دستیار هوشمند'
+    );
+    showToast(
+      confirmNow && draft.docKind === 'invoice'
+        ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
+        : i18n.t('پیش‌نویس ذخیره شد ✓', 'Draft saved ✓'),
+      confirmNow && draft.docKind === 'invoice' ? res?.invoice?.id : undefined
+    );
+  };
+
   const handleAskAdvisor = async (
     question: string,
     history: AdvisorConversationTurn[] = [],
@@ -1060,8 +1097,8 @@ export default function App() {
       onTranscript: (transcript) => {
         setIsRecordingVoice(false);
         speechHandleRef.current = null;
-        setCommandInput(transcript);
-        handleRunCommand(transcript);
+        setCommandInput('');
+        handleDynamicCommandSubmit(transcript);
       },
       onError: (msg) => {
         setIsRecordingVoice(false);
@@ -1138,21 +1175,20 @@ export default function App() {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token}`,
               },
-              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang }),
+              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang, transcribeOnly: true }),
             });
             const data = await safeReadJson<{
               transcript?: string;
               aiStatus?: typeof aiStatus;
-              parsed?: Parameters<typeof applyCommandPayload>[1]['parsed'];
-              draftPreview?: Parameters<typeof applyCommandPayload>[1]['draftPreview'];
             }>(res, 'تبدیل صدا انجام نشد');
             if (data.aiStatus) {
               setAiStatus(data.aiStatus);
             }
-            if (data.transcript) {
-              setCommandInput(data.transcript);
+            if (!data.transcript?.trim()) {
+              throw new Error(i18n.t('متن قابل تشخیصی از صدا دریافت نشد.', 'No speech transcript was detected.'));
             }
-            await applyCommandPayload(data.transcript || '', data);
+            setCommandInput('');
+            handleDynamicCommandSubmit(data.transcript);
           } catch (err) {
             if (err instanceof HttpJsonError && err.payload && typeof err.payload === 'object' && 'aiStatus' in err.payload) {
               setAiStatus((err.payload as { aiStatus: typeof aiStatus }).aiStatus);
@@ -1446,7 +1482,12 @@ export default function App() {
       showToast('پیش‌نمایش سیاست دسترسی آماده است — لطفاً بررسی و تأیید کنید');
       return;
     }
-    handleRunCommand(trimmed);
+    setCommandInput('');
+    setPendingInlineQuestion({
+      id: `dock_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      text: trimmed,
+    });
+    setInlineAiOpen(true);
   };
 
   return (
@@ -1487,7 +1528,7 @@ export default function App() {
           financeBadgeCount={dueSoonChecksCount}
           notificationCount={unreadNotificationCount + syncConflicts.length}
           onOpenNotifications={() => setNotifOpen(true)}
-          onOpenContextualAi={() => setContextualAiOpen(true)}
+          onOpenAiConversation={() => setInlineAiOpen(true)}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           language={i18n.lang}
@@ -2296,29 +2337,7 @@ export default function App() {
                     }}
                     onNavigate={navigateTo}
                     onAiStatusChange={setAiStatus}
-                    onSaveDraftFromAgent={async (draft, confirmNow) => {
-                      const res = await apiMutate(
-                        '/api/invoices',
-                        'POST',
-                        {
-                          type: draft.invoiceType,
-                          docKind: draft.docKind,
-                          partyId: draft.partyId,
-                          issueDateIso: draft.issueDateIso,
-                          dueDateIso: draft.dueDateIso,
-                          lines: draft.lines,
-                          notes: draft.notes,
-                          confirmNow: draft.docKind === 'invoice' ? confirmNow : false,
-                        },
-                        'ثبت سند از دستیار هوشمند'
-                      );
-                      showToast(
-                        confirmNow && draft.docKind === 'invoice'
-                          ? i18n.t('سند با موفقیت ثبت قطعی شد ✓', 'Invoice confirmed ✓')
-                          : i18n.t('پیش‌نویس ذخیره شد ✓', 'Draft saved ✓'),
-                        confirmNow && draft.docKind === 'invoice' ? res?.invoice?.id : undefined
-                      );
-                    }}
+                    onSaveDraftFromAgent={handleSaveDraftFromAgent}
                   />
                   </div>
                 )}
@@ -2491,27 +2510,46 @@ export default function App() {
           </Suspense>
         </OsShellLayout>
 
-        {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
+        <Suspense fallback={null}>
+          <AiInlineConversationPanel
+            open={inlineAiOpen}
+            queuedQuestion={pendingInlineQuestion}
+            onQuestionConsumed={(id) =>
+              setPendingInlineQuestion((current) => current?.id === id ? null : current)
+            }
+            token={token ?? ''}
+            businessId={`${workspace.business.id}:${currentUser.id}`}
+            aiProviderMode={aiProviderMode}
+            lang={i18n.lang}
+            activeWorkspace={activePillar}
+            activeSubTab={activeSubTarget}
+            onAiStatusChange={setAiStatus}
+            onAssistantBusyChange={setAssistantBusy}
+            onSaveDraftFromAgent={handleSaveDraftFromAgent}
+            onNavigate={navigateTo}
+            onNavigateHub={handleSelectPillar}
+            onTriggerScan={() => fileInputRef.current?.click()}
+            onOpenHistoricalDocuments={
+              currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                ? () => setHistoricalDocumentOpen(true)
+                : undefined
+            }
+            onRefreshWorkspace={async () => {
+              if (token) await fetchWorkspace(token);
+            }}
+            onOpenFullAssistant={() => {
+              setInlineAiOpen(false);
+              navigateTo('assistant');
+            }}
+            onClose={() => setInlineAiOpen(false)}
+          />
+        </Suspense>
+
+                {/* ONE-TAP VERTICAL SOURCE-TRACE TIMELINE SHEET */}
         <SourceTraceTimelineSheet
           trace={detailItem?.kind === 'trace' ? detailItem.trace : null}
           onClose={() => setDetailItem(null)}
         />
-
-        {/* Contextual AI Side Panel (available from every hub) */}
-        <Suspense fallback={null}>
-          <ContextualAiPanel
-            open={contextualAiOpen}
-            onClose={() => setContextualAiOpen(false)}
-            workspace={workspace}
-            activePillar={activePillar}
-            activeSubTarget={activeSubTarget}
-            activeRoleId={effectiveRoleId}
-            commandBusy={assistantBusy}
-            onSubmitCommand={handleDynamicCommandSubmit}
-            onTriggerScan={() => fileInputRef.current?.click()}
-            onNavigateHub={handleSelectPillar}
-          />
-        </Suspense>
 
         {/* DETAIL PANEL (Checks & Invoices only; traces use SourceTraceTimelineSheet) */}
         <DetailPanel

@@ -26,7 +26,7 @@ import {
 import type { BusinessSubTab, FinanceSubTab, NavSection, WorkspaceSnapshot } from '../types/workspace.ts';
 import { AiCommandCenterPanel } from './ai/AiCommandCenterPanel.tsx';
 
-interface AgentDraftPreview {
+export interface AgentDraftPreview {
   docKind: 'invoice' | 'quote' | 'proforma' | 'order';
   invoiceType: 'sale' | 'purchase' | 'sale_return' | 'purchase_return';
   partyId: string;

@@ -106,8 +106,10 @@ import {
   createAiAssistantConversation,
   isAiAssistantConversationOwned,
   loadAiAssistantHistory,
+  loadAiAssistantConversation,
   loadAiAssistantResponseForRequest,
   loadLatestAiAssistantConversation,
+  listAiAssistantConversations,
 } from './server/services/aiConversationService.ts';
 import { attachRequestContext, getRequestContext } from './server/services/requestContext.ts';
 import { executeIdempotentMutation, runInTransaction } from './server/services/transaction.ts';
@@ -1865,6 +1867,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
 app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { audioDataUrl, transcript: providedTranscript, providerMode, lang } = req.body ?? {};
+  const transcribeOnly = req.body?.transcribeOnly === true;
   const cleanLang: 'fa' | 'en' = lang === 'en' ? 'en' : 'fa';
 
   let transcript = typeof providedTranscript === 'string' ? providedTranscript.trim() : '';
@@ -1914,6 +1917,13 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
       });
       return;
     }
+  }
+
+  // Voice in the conversational assistant needs transcription only. Running the old
+  // command parser here would call a second model before the actual agent answers.
+  if (transcribeOnly) {
+    res.json({ transcript });
+    return;
   }
 
   const parties = db
@@ -2369,6 +2379,34 @@ app.post('/api/ai/ocr-check', requireAuth, aiRateLimiter, async (req: Authentica
 });
 
 // AI conversation APIs are strictly scoped to the authenticated business and user.
+app.get('/api/ai/advisor/conversations', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const requestedLimit = Number(req.query.limit);
+  const limit = Number.isFinite(requestedLimit) ? requestedLimit : 20;
+  const conversations = listAiAssistantConversations(
+    db,
+    { businessId: s.businessId, userId: s.userId },
+    limit
+  );
+  res.json({ conversations });
+});
+
+app.get('/api/ai/advisor/conversations/:id', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
+  const s = req.session!;
+  const conversationId = String(req.params.id ?? '').slice(0, 100);
+  const conversation = loadAiAssistantConversation(
+    db,
+    { businessId: s.businessId, userId: s.userId },
+    conversationId,
+    80
+  );
+  if (!conversation) {
+    res.status(404).json({ error: 'گفتگو در حساب فعلی پیدا نشد.' });
+    return;
+  }
+  res.json({ conversation });
+});
+
 app.get('/api/ai/advisor/conversation/latest', requireAuth, aiRateLimiter, (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const conversation = loadLatestAiAssistantConversation(db, { businessId: s.businessId, userId: s.userId }, 50);
@@ -2414,6 +2452,7 @@ app.delete('/api/ai/advisor/memories/:id', requireAuth, aiRateLimiter, (req: Aut
 
 // AI Business Advisor / Copilot (uses ONLY deterministic numbers computed on server)
 app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
+  const requestStartedAt = performance.now();
   const s = req.session!;
   const { question, providerMode, lang } = req.body ?? {};
   if (typeof question !== 'string' || question.trim().length < 2) {
@@ -2465,6 +2504,9 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
       memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
       aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
+      processingMs: typeof savedResponse.responseMetadata?.processingMs === 'number'
+        ? savedResponse.responseMetadata.processingMs
+        : Math.max(0, Math.round(performance.now() - requestStartedAt)),
       replayed: true,
     });
     return;
@@ -2501,6 +2543,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
       },
     });
+    const processingMs = Math.max(0, Math.round(performance.now() - requestStartedAt));
     const assistantSaved = appendAiAssistantMessage(db, {
       ...owner,
       conversationId,
@@ -2514,6 +2557,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         preparedDraft: result.preparedDraft ?? null,
         memorySaved: result.memorySaved ?? null,
         aiStatus: result.aiStatus ?? null,
+        processingMs,
       },
     });
     if (!assistantSaved) {
@@ -2528,6 +2572,9 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
           preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
           memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
           aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
+          processingMs: typeof replay.responseMetadata?.processingMs === 'number'
+            ? replay.responseMetadata.processingMs
+            : Math.max(0, Math.round(performance.now() - requestStartedAt)),
           replayed: true,
         });
         return;
@@ -2546,6 +2593,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       toolsUsed: result.toolsUsed,
       preparedDraft: result.preparedDraft,
       memorySaved: result.memorySaved,
+      processingMs,
     });
   } catch (err) {
     appendAiAssistantMessage(db, {

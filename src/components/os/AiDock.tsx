@@ -7,6 +7,7 @@ import {
   FileUp,
   LayoutGrid,
   Loader2,
+  History,
   Mic,
   Send,
   ShieldCheck,
@@ -29,7 +30,7 @@ interface AiDockProps {
   onToggleVoice: () => void;
   onTriggerScanCamera: () => void;
   onTriggerUploadFile?: () => void;
-  onOpenContextualAi?: () => void;
+  onOpenAiConversation?: () => void;
   onOpenAiWorkspace?: () => void;
   sidebarCollapsed?: boolean;
   isEn?: boolean;
@@ -133,18 +134,13 @@ export function AiDock({
   onToggleVoice,
   onTriggerScanCamera,
   onTriggerUploadFile,
-  onOpenContextualAi,
+  onOpenAiConversation,
   onOpenAiWorkspace,
   sidebarCollapsed = false,
   isEn = false,
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
-  const [minimized, setMinimized] = useState(
-    () =>
-      typeof window !== 'undefined' &&
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(max-width: 767px)').matches
-  );
+  const [minimized, setMinimized] = useState(false);
   const [trayOpen, setTrayOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -207,13 +203,6 @@ export function AiDock({
     }
   };
 
-  const intentBadgeColor =
-    intent === 'policy'
-      ? 'bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] border-[var(--brand-gold)]/25'
-      : intent === 'transaction'
-        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] border-[var(--brand-primary)]/25'
-        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
-
   return (
     <div
       data-testid="beris-ai-dock"
@@ -236,8 +225,8 @@ export function AiDock({
           aria-label={tr('باز کردن نوار هوشمند', 'Expand AI dock')}
           className="ai-console-pill rounded-full h-11 px-4 flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)] hover:border-[var(--brand-primary)]/40 cursor-pointer transition-all"
         >
-          <span className="ai-orb-pulse w-1.5 h-1.5 rounded-full bg-[var(--brand-primary)]" />
-          <span>{tr('دستیار بریس', 'Beris AI')}</span>
+          <History className="w-4 h-4 text-[var(--text-secondary)]" />
+          <span>{tr('گفتگو', 'Conversation')}</span>
           <ChevronUp className="w-3.5 h-3.5 text-[var(--text-secondary)]" />
         </button>
       ) : (
@@ -300,21 +289,21 @@ export function AiDock({
                     </div>
                   </button>
                 )}
-                {onOpenContextualAi && (
+                {onOpenAiConversation && (
                   <button
                     type="button"
                     onClick={() => {
                       setTrayOpen(false);
-                      onOpenContextualAi();
+                      onOpenAiConversation();
                     }}
                     className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]/80 hover:bg-[var(--brand-primary-soft)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/30 text-start transition-colors cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4 text-[var(--brand-primary)] mb-1.5" />
+                    <History className="w-4 h-4 text-[var(--brand-primary)] mb-1.5" />
                     <div className="text-[11px] font-semibold text-[var(--text-primary)]">
-                      {tr('گفت‌وگوی زمینه‌ای', 'Contextual Chat')}
+                      {tr('گفتگو و تاریخچه', 'Conversation & History')}
                     </div>
                     <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                      {tr('پرسش از صفحه فعلی', 'Ask current view')}
+                      {tr('پاسخ و مکالمات قبلی', 'Answers & past chats')}
                     </div>
                   </button>
                 )}
@@ -380,25 +369,35 @@ export function AiDock({
             </div>
           )}
 
-          {/* Compact Live Intent / Context Pill floating subtly above console when typing or processing */}
-          {!isRecordingVoice && (commandBusy || (hasText && intentLabel && intent !== 'idle')) && (
+          {/* Minimal Dynamic Island-style status, visible only while the assistant is active. */}
+          {(isRecordingVoice || commandBusy) && (
             <div
-              className={`px-3 py-1 rounded-full text-[10.5px] font-medium border backdrop-blur-xl shadow-xs flex items-center gap-1.5 ${
-                commandBusy
-                  ? 'bg-[var(--bg-glass-strong)] text-[var(--brand-primary)] border-[var(--brand-primary)]/25'
-                  : intentBadgeColor
-              }`}
+              data-testid="ai-dynamic-island"
+              data-state={isRecordingVoice ? 'listening' : 'thinking'}
+              aria-live="polite"
+              className="ai-dynamic-island inline-flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-full text-[10.5px] font-medium"
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full bg-current ${
-                  commandBusy ? 'ai-orb-pulse' : 'opacity-70'
-                }`}
-              />
-              <span>
-                {commandBusy
-                  ? tr('در حال درک و اجرای دستور…', 'Understanding & executing…')
-                  : tr(`${intentLabel}`, `${intentLabel}`)}
-              </span>
+              {isRecordingVoice ? (
+                <>
+                  <span className="ai-dynamic-island-dot" />
+                  <span>{tr('در حال شنیدن', 'Listening')}</span>
+                  <span aria-hidden="true" className="flex items-center gap-[3px] h-3">
+                    {WAVE_BARS.slice(0, 5).map((bar, idx) => (
+                      <span
+                        key={idx}
+                        style={{ animationDelay: bar.delay }}
+                        className="ai-wave-bar w-[2px] h-3 rounded-full bg-current"
+                      />
+                    ))}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="ai-dynamic-island-dot" />
+                  <span>{tr('در حال بررسی درخواست', 'Working on your request')}</span>
+                  <span aria-hidden="true" className="ai-dynamic-island-loader" />
+                </>
+              )}
             </div>
           )}
 
@@ -466,19 +465,16 @@ export function AiDock({
                   <FileUp className="w-4 h-4" strokeWidth={1.75} />
                 </button>
 
-                {/* 4. Contextual AI Side Panel */}
-                {onOpenContextualAi && (
+                {/* 4. Open the persistent conversation and recent history. */}
+                {onOpenAiConversation && (
                   <button
                     type="button"
-                    onClick={onOpenContextualAi}
-                    aria-label={tr('همکار هوشمند زمینه‌ای', 'Contextual AI panel')}
-                    title={tr('همکار هوشمند زمینه‌ای', 'Contextual AI panel')}
-                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--brand-primary)] hover:bg-[var(--brand-primary-soft)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+                    onClick={onOpenAiConversation}
+                    aria-label={tr('گفتگو و تاریخچه', 'Conversation and history')}
+                    title={tr('گفتگو و تاریخچه', 'Conversation and history')}
+                    className="w-8 h-8 sm:w-9 sm:h-9 rounded-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0 cursor-pointer transition-colors"
                   >
-                    <Sparkles
-                      className={`w-4 h-4 ${commandBusy ? 'ai-orb-pulse' : ''}`}
-                      strokeWidth={1.85}
-                    />
+                    <History className="w-4 h-4" strokeWidth={1.8} />
                   </button>
                 )}
 
@@ -545,9 +541,6 @@ export function AiDock({
                   </div>
                 ) : (
                   <div className="w-full flex items-center gap-2 min-w-0">
-                    <span className="ai-dock-orb shrink-0" aria-hidden="true">
-                      <Sparkles className="w-3.5 h-3.5 ai-dock-orb-icon" />
-                    </span>
                     <input
                       ref={inputRef}
                       type="text"
@@ -563,8 +556,8 @@ export function AiDock({
                         'AI command console'
                       )}
                       placeholder={tr(
-                        'از بریس بخواه تحلیل کند، پیش‌نویس بسازد یا یک کار را بررسی کند…',
-                        'Ask Beris to analyze, prepare a draft, or review an operation…'
+                        'پیام، سؤال یا کاری که می‌خواهید انجام دهید…',
+                        'Ask a question or tell Beris what you need done…'
                       )}
                       className="w-full min-w-0 bg-transparent text-xs sm:text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/80 py-2 focus:outline-none"
                     />

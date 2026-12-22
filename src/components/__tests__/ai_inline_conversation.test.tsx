@@ -1,0 +1,182 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AiInlineConversationPanel } from '../os/AiInlineConversationPanel.tsx';
+
+function jsonResponse(payload: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => 'application/json' },
+    json: async () => payload,
+  } as unknown as Response;
+}
+
+function makeProps(overrides: Record<string, unknown> = {}) {
+  return {
+    open: true,
+    queuedQuestion: null,
+    onQuestionConsumed: vi.fn(),
+    token: 'test-token',
+    businessId: 'biz_1',
+    aiProviderMode: 'gemini' as const,
+    lang: 'fa' as const,
+    activeWorkspace: 'business_space',
+    activeSubTab: 'sales',
+    onAiStatusChange: vi.fn(),
+    onAssistantBusyChange: vi.fn(),
+    onSaveDraftFromAgent: vi.fn(async () => undefined),
+    onNavigate: vi.fn(),
+    onNavigateHub: vi.fn(),
+    onTriggerScan: vi.fn(),
+    onRefreshWorkspace: vi.fn(async () => undefined),
+    onOpenFullAssistant: vi.fn(),
+    onClose: vi.fn(),
+    ...overrides,
+  };
+}
+
+describe('inline AI conversation', () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('loads the saved thread before sending a dock question and renders the answer inline', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) {
+        return jsonResponse({ conversation: null });
+      }
+      if (url === '/api/ai/advisor') {
+        return jsonResponse({
+          conversationId: 'conversation_1',
+          answer: {
+            providerName: 'Beris Agent',
+            reply: 'فروش این ماه بر اساس اسناد ثبت‌شده بررسی شد.',
+            suggestedActions: [{ label: 'مشاهده فروش', targetSection: 'business', targetSubTab: 'sales' }],
+          },
+          aiStatus: { mode: 'online', model: 'test-model', fallbackUsed: false },
+          toolsUsed: ['get_financial_snapshot'],
+          processingMs: 850,
+        });
+      }
+      if (url.includes('/api/ai/advisor/conversations?')) {
+        return jsonResponse({ conversations: [] });
+      }
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const consumed = vi.fn();
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({
+          queuedQuestion: { id: 'dock_1', text: 'وضعیت فروش این ماه را بررسی کن' },
+          onQuestionConsumed: consumed,
+        })}
+      />
+    );
+
+    expect(await screen.findByText('فروش این ماه بر اساس اسناد ثبت‌شده بررسی شد.')).toBeTruthy();
+    expect(screen.getByText('وضعیت فروش این ماه را بررسی کن')).toBeTruthy();
+    expect(screen.getByText('Beris Agent')).toBeTruthy();
+    expect(screen.getByText('get_financial_snapshot')).toBeTruthy();
+    expect(screen.getByText('0.9s')).toBeTruthy();
+    expect(consumed).toHaveBeenCalledWith('dock_1');
+
+    const advisorCall = fetchMock.mock.calls.find(([input]) => String(input) === '/api/ai/advisor');
+    expect(advisorCall).toBeTruthy();
+    const body = JSON.parse(String(advisorCall?.[1]?.body));
+    expect(body.question).toBe('وضعیت فروش این ماه را بررسی کن');
+    expect(body.activeWorkspace).toBeUndefined();
+    expect(body.uiContext).toMatchObject({ activeWorkspace: 'business_space', activeSubTab: 'sales' });
+  });
+
+  it('searches owner-scoped conversation history and opens a selected thread', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) return jsonResponse({ conversation: null });
+      if (url.includes('/conversations?')) {
+        return jsonResponse({
+          conversations: [{
+            id: 'conversation_2',
+            title: 'گفتگوی خرید دیروز',
+            createdAtIso: '2026-12-21T10:00:00.000Z',
+            updatedAtIso: '2026-12-21T10:10:00.000Z',
+            messageCount: 2,
+            lastMessage: 'پیش‌نویس خرید آماده است.',
+          }],
+        });
+      }
+      if (url.endsWith('/conversations/conversation_2')) {
+        return jsonResponse({
+          conversation: {
+            id: 'conversation_2',
+            title: 'گفتگوی خرید دیروز',
+            messages: [
+              { id: 'm1', role: 'user', content: 'فاکتور خرید را بررسی کن.' },
+              { id: 'm2', role: 'assistant', content: 'پیش‌نویس خرید آماده است.', providerName: 'Beris Agent' },
+            ],
+          },
+        });
+      }
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<AiInlineConversationPanel {...makeProps()} />);
+    await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+
+    fireEvent.click(screen.getByRole('button', { name: 'تاریخچه گفتگوها' }));
+    expect(await screen.findByTestId('ai-conversation-history')).toBeTruthy();
+    const search = screen.getByRole('searchbox', { name: 'جستجو در تاریخچه گفتگو' });
+    fireEvent.change(search, { target: { value: 'خرید' } });
+    expect(await screen.findByText('گفتگوی خرید دیروز')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /گفتگوی خرید دیروز/ }));
+    expect(await screen.findByText('پیش‌نویس خرید آماده است.')).toBeTruthy();
+    expect(screen.getByText('فاکتور خرید را بررسی کن.')).toBeTruthy();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
+      '/api/ai/advisor/conversations/conversation_2',
+      expect.objectContaining({ headers: { Authorization: 'Bearer test-token' } })
+    ));
+  });
+
+  it('offers warehouse receipt and handoff destinations from inventory context', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ conversation: null })));
+    const onNavigate = vi.fn();
+    const onNavigateHub = vi.fn();
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({
+          activeSubTab: 'inventory',
+          onNavigate,
+          onNavigateHub,
+        })}
+      />
+    );
+
+    await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید کالا (GRN)' }));
+    expect(onNavigate).toHaveBeenCalledWith('settings', 'enterprise');
+
+    fireEvent.click(screen.getByRole('button', { name: 'میز تحویل بین تیمی' }));
+    expect(onNavigateHub).toHaveBeenCalledWith('work_center', 'pods');
+  });
+
+  it('shows a readable error instead of leaving a blank blurred surface', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: 'سرویس هوش مصنوعی موقتاً در دسترس نیست.' }),
+    } as unknown as Response)));
+
+    render(<AiInlineConversationPanel {...makeProps()} />);
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: 'پیام به دستیار' })).toBeTruthy();
+  });
+});

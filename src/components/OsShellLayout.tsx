@@ -202,6 +202,8 @@ interface OsShellLayoutProps {
   financeBadgeCount: number;
   notificationCount?: number;
   onOpenNotifications?: () => void;
+  onOpenAiConversation?: () => void;
+  /** Backward-compatible alias for older callers; now opens the unified conversation. */
   onOpenContextualAi?: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
@@ -249,6 +251,7 @@ export function OsShellLayout({
   financeBadgeCount,
   notificationCount = 0,
   onOpenNotifications,
+  onOpenAiConversation,
   onOpenContextualAi,
   darkMode,
   onToggleDarkMode,
@@ -1145,7 +1148,7 @@ export function OsShellLayout({
           onToggleVoice={onToggleVoice}
           onTriggerScanCamera={onTriggerScanCamera}
           onTriggerUploadFile={onTriggerUploadFile}
-          onOpenContextualAi={onOpenContextualAi}
+          onOpenAiConversation={onOpenAiConversation ?? onOpenContextualAi}
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}

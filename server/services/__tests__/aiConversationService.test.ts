@@ -5,6 +5,7 @@ import {
   createAiAssistantConversation,
   ensureAiAssistantConversationSchema,
   loadAiAssistantConversation,
+  listAiAssistantConversations,
   loadAiAssistantResponseForRequest,
   loadAiAssistantHistory,
   loadLatestAiAssistantConversation,
@@ -40,6 +41,7 @@ describe('persistent AI assistant conversations', () => {
       responseMetadata: {
         toolsUsed: ['search_products_and_stock'],
         preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
+        processingMs: 845,
       },
     })).toBe(true);
 
@@ -54,11 +56,49 @@ describe('persistent AI assistant conversations', () => {
     expect(restored?.messages[1].responseMetadata).toEqual({
       toolsUsed: ['search_products_and_stock'],
       preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
+      processingMs: 845,
     });
     expect(loadAiAssistantHistory(db, owner, conversationId)).toEqual([
       { role: 'user', text: 'وضعیت موجودی انبار چیست؟' },
       { role: 'assistant', text: 'برای بررسی موجودی انبار، از داده‌های مجاز استفاده می‌کنم.' },
     ]);
+  });
+
+  it('lists recent conversations with short previews and strict business/user ownership', () => {
+    const db = makeDatabase();
+    const owner = { businessId: 'biz_1', userId: 'user_1' };
+    const otherUser = { businessId: 'biz_1', userId: 'user_2' };
+    const firstId = createAiAssistantConversation(db, owner);
+    const secondId = createAiAssistantConversation(db, owner);
+    const otherId = createAiAssistantConversation(db, otherUser);
+
+    appendAiAssistantMessage(db, {
+      ...owner, conversationId: firstId, role: 'user', requestId: 'hist_1',
+      content: 'فاکتور خرید امروز را بررسی کن',
+    });
+    appendAiAssistantMessage(db, {
+      ...owner, conversationId: firstId, role: 'assistant', requestId: 'hist_1',
+      content: 'فاکتور در صف بازبینی قرار گرفت.',
+    });
+    appendAiAssistantMessage(db, {
+      ...owner, conversationId: secondId, role: 'user', requestId: 'hist_2',
+      content: 'موجودی دستکش نیتریل چقدر است؟',
+    });
+    appendAiAssistantMessage(db, {
+      ...otherUser, conversationId: otherId, role: 'user', requestId: 'other_1',
+      content: 'اطلاعات محرمانه کاربر دیگر',
+    });
+
+    const history = listAiAssistantConversations(db, owner, 20);
+    expect(history).toHaveLength(2);
+    expect(history[0].id).toBe(secondId);
+    expect(history[0].title).toBe('موجودی دستکش نیتریل چقدر است؟');
+    expect(history[0].messageCount).toBe(1);
+    expect(history[1].id).toBe(firstId);
+    expect(history[1].lastMessage).toBe('فاکتور در صف بازبینی قرار گرفت.');
+    expect(history.some((item) => item.id === otherId)).toBe(false);
+    expect(listAiAssistantConversations(db, owner, 500)).toHaveLength(2);
+    expect(listAiAssistantConversations(db, { businessId: 'biz_2', userId: 'user_1' })).toEqual([]);
   });
 
   it('can recover the stored assistant response for a retried request', () => {
