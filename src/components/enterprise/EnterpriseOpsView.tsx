@@ -188,10 +188,10 @@ export function EnterpriseOpsView({
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
   const canQueuePurchaseRequisitionOffline = Boolean(
     isOffline &&
-    offlineScope?.businessId === workspace.business.id &&
+    offlineScope?.businessId &&
     offlineScope.userId &&
     workspace.authContext?.active === true &&
-    workspace.authContext.businessId === workspace.business.id &&
+    workspace.authContext.businessId === offlineScope.businessId &&
     workspace.authContext.userId === offlineScope.userId &&
     workspace.authContext.permissions.includes('procurement.request.create') &&
     onQueueOfflineMutation
