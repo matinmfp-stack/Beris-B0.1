@@ -931,10 +931,10 @@ export function runThreeWayMatchTx(
 
   return runInTransaction(db, () => {
     const existing = db
-      .prepare('SELECT id FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?')
-      .get(actor.businessId, params.invoiceId);
-    if (existing) {
-      throw new HttpServiceError(409, 'برای این فاکتور تأمین‌کننده قبلاً کنترل سه‌طرفه ثبت شده است.');
+      .prepare('SELECT id, status FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?')
+      .get(actor.businessId, params.invoiceId) as { id: string; status: string } | undefined;
+    if (existing?.status === 'matched') {
+      throw new HttpServiceError(409, 'این فاکتور قبلاً با موفقیت تطبیق داده شده است.');
     }
 
     const po = db
@@ -948,6 +948,7 @@ export function runThreeWayMatchTx(
           status: string;
           lines_json: string;
           total_amount_rial: number;
+          updated_at_iso: string;
         }
       | undefined;
     if (!po) throw new HttpServiceError(404, 'سفارش خرید (PO) یافت نشد.');
@@ -965,6 +966,7 @@ export function runThreeWayMatchTx(
           status: string;
           lines_json: string;
           total_received_value_rial: number;
+          updated_at_iso: string;
         }
       | undefined;
     if (!grn) throw new HttpServiceError(404, 'رسید کالا (GRN) یافت نشد.');
@@ -1182,7 +1184,7 @@ export function runThreeWayMatchTx(
     }
 
     const status = discrepancies.length === 0 ? 'matched' : 'discrepancy';
-    const id = genId('3wm');
+    const id = existing?.id ?? genId('3wm');
     const nowIso = new Date().toISOString();
     const summary = {
       poNumber: po.number,
@@ -1192,37 +1194,66 @@ export function runThreeWayMatchTx(
       grnValueRial: grn.total_received_value_rial,
       invoiceSubtotalRial: Number(invData.subtotalRial ?? invData.grandTotalRial ?? 0),
       discrepancyCount: discrepancies.length,
+      invoiceFingerprint: JSON.stringify(
+        [...invoiceByProduct.entries()]
+          .sort(([left], [right]) => left.localeCompare(right))
+          .map(([productId, line]) => [productId, line.qty, line.value])
+      ),
+      invoicePartyId: inv.party_id,
+      poUpdatedAtIso: po.updated_at_iso,
+      grnUpdatedAtIso: grn.updated_at_iso,
       orderRemainingQty: [...poByProduct.entries()].reduce(
         (sum, [productId, line]) => sum + Math.max(0, line.qty - (grnByProduct.get(productId)?.physicalQty ?? 0)),
         0
       ),
     };
 
-    db.prepare(
-      `INSERT INTO three_way_match_records (
-        id, business_id, po_id, grn_id, invoice_id, status, tolerance_bps,
-        discrepancy_json, summary_json, matched_by_user_id, created_at_iso
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      id,
-      actor.businessId,
-      po.id,
-      grn.id,
-      inv.id,
-      status,
-      rawTolerance,
-      JSON.stringify(discrepancies),
-      JSON.stringify(summary),
-      actor.userId,
-      nowIso
-    );
+    if (existing) {
+      db.prepare(
+        `UPDATE three_way_match_records
+         SET po_id = ?, grn_id = ?, status = ?, tolerance_bps = ?,
+             discrepancy_json = ?, summary_json = ?, matched_by_user_id = ?, created_at_iso = ?
+         WHERE id = ? AND business_id = ? AND invoice_id = ?`
+      ).run(
+        po.id,
+        grn.id,
+        status,
+        rawTolerance,
+        JSON.stringify(discrepancies),
+        JSON.stringify(summary),
+        actor.userId,
+        nowIso,
+        existing.id,
+        actor.businessId,
+        inv.id
+      );
+    } else {
+      db.prepare(
+        `INSERT INTO three_way_match_records (
+          id, business_id, po_id, grn_id, invoice_id, status, tolerance_bps,
+          discrepancy_json, summary_json, matched_by_user_id, created_at_iso
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        id,
+        actor.businessId,
+        po.id,
+        grn.id,
+        inv.id,
+        status,
+        rawTolerance,
+        JSON.stringify(discrepancies),
+        JSON.stringify(summary),
+        actor.userId,
+        nowIso
+      );
+    }
 
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
       userName: actor.name,
       userRole: actor.role,
-      action: 'کنترل سه‌طرفه تدارکات (3-Way Match)',
+      action: existing ? 'بازبینی مجدد کنترل سه‌طرفه تدارکات' : 'کنترل سه‌طرفه تدارکات (3-Way Match)',
       targetType: 'three_way_match',
       targetId: id,
       summary: `${po.number} / ${grn.number} / ${inv.number} -> ${status === 'matched' ? 'مطابق' : `${discrepancies.length} مغایرت`}`,
