@@ -368,6 +368,22 @@ describe('purchase order goods receipt integrity', () => {
     expect(result.discrepancies.map((item) => item.kind)).toEqual(
       expect.arrayContaining(['qty_mismatch', 'price_mismatch', 'receipt_invoice_price_mismatch'])
     );
+
+    const stored = db.prepare('SELECT data_json FROM invoices WHERE id = ?').get('inv_mismatch') as { data_json: string };
+    const corrected = JSON.parse(stored.data_json) as { lines: Array<{ qty: number; unitPriceRial: number }> };
+    corrected.lines[0].qty = 4;
+    corrected.lines[0].unitPriceRial = 100_000;
+    db.prepare('UPDATE invoices SET data_json = ? WHERE id = ?').run(JSON.stringify(corrected), 'inv_mismatch');
+
+    const rerun = runThreeWayMatchTx(db!, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: 'inv_mismatch',
+      toleranceBps: 100,
+    });
+    expect(rerun.status).toBe('matched');
+    const recordCount = db.prepare('SELECT COUNT(*) AS count FROM three_way_match_records WHERE invoice_id = ?').get('inv_mismatch') as { count: number };
+    expect(recordCount.count).toBe(1);
   });
 
   it('marks a GRN as posted after its final quality inspection is resolved', () => {

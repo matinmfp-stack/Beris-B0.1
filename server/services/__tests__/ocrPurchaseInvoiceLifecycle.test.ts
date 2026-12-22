@@ -144,6 +144,33 @@ describe('OCR supplier purchase invoice lifecycle', () => {
     expect(journal.count).toBe(0);
   });
 
+  it('requires re-matching when a purchase invoice changes after the last successful match', () => {
+    db = makeDatabase();
+    const { po, grn } = receiveGoods(db);
+    addReview(db);
+    const draft = resolveReviewItemTx(db, {
+      actor,
+      reviewId: 'rev_purchase_1',
+      decision: 'approve',
+    }).invoice!;
+    const match = runThreeWayMatchTx(db!, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: draft.id,
+    });
+    expect(match.status).toBe('matched');
+
+    const stored = db!.prepare('SELECT data_json FROM invoices WHERE id = ?').get(draft.id) as { data_json: string };
+    const changed = JSON.parse(stored.data_json) as { lines: Array<{ qty: number }> };
+    changed.lines[0].qty = 3;
+    db!.prepare('UPDATE invoices SET data_json = ? WHERE id = ?').run(JSON.stringify(changed), draft.id);
+
+    expect(() => confirmDraftInvoiceTx(db!, { actor, invoiceId: draft.id }))
+      .toThrow('اسناد پس از آخرین تطبیق تغییر کرده‌اند؛ برای تأیید مالی، کنترل سه‌طرفه را دوباره اجرا کنید.');
+    const journal = db!.prepare('SELECT COUNT(*) AS count FROM journal_entries').get() as { count: number };
+    expect(journal.count).toBe(0);
+  });
+
   it('keeps a supplier invoice with three-way discrepancies from financial confirmation', () => {
     db = makeDatabase();
     const { po, grn } = receiveGoods(db);
