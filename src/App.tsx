@@ -2514,6 +2514,7 @@ export default function App() {
             activeWorkspace={activePillar}
             activeSubTab={activeSubTarget}
             onAiStatusChange={setAiStatus}
+            onAssistantBusyChange={setAssistantBusy}
             onSaveDraftFromAgent={handleSaveDraftFromAgent}
             onNavigate={navigateTo}
             onRefreshWorkspace={async () => {
