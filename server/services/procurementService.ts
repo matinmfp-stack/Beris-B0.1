@@ -813,6 +813,7 @@ export function resolveQualityInspectionTx(
           quarantined_qty: number;
           status: string;
           source_id: string;
+          source_type: string;
         }
       | undefined;
     if (!qc) throw new HttpServiceError(404, 'رکورد کنترل کیفیت یافت نشد.');
@@ -880,6 +881,17 @@ export function resolveQualityInspectionTx(
       actor.businessId
     );
 
+    if (qc.source_type === 'grn') {
+      const pendingInspections = db.prepare(
+        "SELECT COUNT(*) AS count FROM quality_inspections WHERE business_id = ? AND source_type = 'grn' AND source_id = ? AND status = 'pending'"
+      ).get(actor.businessId, qc.source_id) as { count: number };
+      if (Number(pendingInspections.count) === 0) {
+        db.prepare(
+          "UPDATE goods_receipt_notes SET status = 'posted', updated_at_iso = ? WHERE id = ? AND business_id = ?"
+        ).run(nowIso, qc.source_id, actor.businessId);
+      }
+    }
+
     insertAuditLogRow(db, {
       businessId: actor.businessId,
       userId: actor.userId,
@@ -909,6 +921,14 @@ export function runThreeWayMatchTx(
     throw new HttpServiceError(403, 'مجوز اجرای کنترل سه‌طرفه (PO/GRN/فاکتور) ندارید.');
   }
 
+  if (!params.poId || !params.grnId || !params.invoiceId) {
+    throw new HttpServiceError(400, 'سفارش خرید، رسید کالا و فاکتور تأمین‌کننده را انتخاب کنید.');
+  }
+  const rawTolerance = params.toleranceBps === undefined ? 100 : Number(params.toleranceBps);
+  if (!Number.isSafeInteger(rawTolerance) || rawTolerance < 0 || rawTolerance > 2000) {
+    throw new HttpServiceError(400, 'دامنه مجاز تلورانس قیمت از صفر تا ۲۰ درصد است.');
+  }
+
   return runInTransaction(db, () => {
     const existing = db
       .prepare('SELECT id FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?')
@@ -920,70 +940,243 @@ export function runThreeWayMatchTx(
     const po = db
       .prepare('SELECT * FROM purchase_orders WHERE id = ? AND business_id = ?')
       .get(params.poId, actor.businessId) as
-      | { id: string; number: string; lines_json: string; total_amount_rial: number }
+      | {
+          id: string;
+          number: string;
+          supplier_id: string;
+          warehouse_id: string;
+          status: string;
+          lines_json: string;
+          total_amount_rial: number;
+        }
       | undefined;
     if (!po) throw new HttpServiceError(404, 'سفارش خرید (PO) یافت نشد.');
+    if (po.status === 'cancelled') throw new HttpServiceError(409, 'سفارش خرید لغوشده قابل تطبیق نیست.');
 
     const grn = db
       .prepare('SELECT * FROM goods_receipt_notes WHERE id = ? AND business_id = ?')
       .get(params.grnId, actor.businessId) as
-      | { id: string; number: string; po_id: string | null; lines_json: string; total_received_value_rial: number }
+      | {
+          id: string;
+          number: string;
+          po_id: string | null;
+          supplier_id: string;
+          warehouse_id: string;
+          status: string;
+          lines_json: string;
+          total_received_value_rial: number;
+        }
       | undefined;
     if (!grn) throw new HttpServiceError(404, 'رسید کالا (GRN) یافت نشد.');
+    if (grn.po_id !== po.id) {
+      throw new HttpServiceError(400, 'این رسید کالا متعلق به سفارش خرید انتخاب‌شده نیست.');
+    }
+    if (grn.supplier_id !== po.supplier_id) {
+      throw new HttpServiceError(400, 'تأمین‌کننده رسید با تأمین‌کننده سفارش خرید یکسان نیست.');
+    }
+    if (grn.warehouse_id !== po.warehouse_id) {
+      throw new HttpServiceError(400, 'انبار رسید با انبار مقصد سفارش خرید یکسان نیست.');
+    }
+
+    const pendingQc = db.prepare(
+      "SELECT COUNT(*) AS count FROM quality_inspections WHERE business_id = ? AND source_type = 'grn' AND source_id = ? AND status = 'pending'"
+    ).get(actor.businessId, grn.id) as { count: number };
+    if (Number(pendingQc.count) > 0 || grn.status === 'qc_pending') {
+      throw new HttpServiceError(409, 'تا تعیین تکلیف تمام اقلام قرنطینه، تطبیق سه‌طرفه ممکن نیست.');
+    }
 
     const inv = db
-      .prepare('SELECT id, number, type, data_json FROM invoices WHERE id = ? AND business_id = ?')
+      .prepare('SELECT id, number, type, status, party_id, data_json FROM invoices WHERE id = ? AND business_id = ?')
       .get(params.invoiceId, actor.businessId) as
-      | { id: string; number: string; type: string; data_json: string }
+      | { id: string; number: string; type: string; status: string; party_id: string; data_json: string }
       | undefined;
     if (!inv || inv.type !== 'purchase') {
       throw new HttpServiceError(404, 'فاکتور خرید معتبر یافت نشد.');
     }
+    if (inv.status === 'reversed') {
+      throw new HttpServiceError(409, 'فاکتور برگردان‌شده قابل تطبیق نیست.');
+    }
+    if (inv.party_id !== po.supplier_id) {
+      throw new HttpServiceError(400, 'تأمین‌کننده فاکتور با تأمین‌کننده سفارش خرید یکسان نیست.');
+    }
 
     const invData = safeParse<{
-      lines?: Array<{ productId: string; qty: number; unitPriceRial: number; productName?: string }>;
+      lines?: Array<{ productId?: string; qty: number; unitPriceRial: number; description?: string; productName?: string }>;
       subtotalRial?: number;
       grandTotalRial?: number;
     }>(inv.data_json, {});
-
-    const toleranceBps = Math.max(0, Math.min(2000, Math.trunc(Number(params.toleranceBps ?? 100))));
     const poLines = safeParse<ProcurementLineItem[]>(po.lines_json, []);
     const grnLines = safeParse<GrnLineItem[]>(grn.lines_json, []);
     const invLines = Array.isArray(invData.lines) ? invData.lines : [];
+    if (poLines.length === 0 || grnLines.length === 0 || invLines.length === 0) {
+      throw new HttpServiceError(409, 'برای تطبیق، هر سه سند باید حداقل یک ردیف معتبر داشته باشند.');
+    }
 
-    const discrepancies: Array<{ productId: string; kind: string; detailFa: string; poVal: number; grnVal: number; invVal: number }> = [];
+    const assertQty = (value: unknown, label: string): number => {
+      const n = Number(value);
+      if (!Number.isSafeInteger(n) || n < 0) {
+        throw new HttpServiceError(409, `مقدار تعداد در ${label} معتبر نیست.`);
+      }
+      return n;
+    };
+    const assertMoney = (value: unknown, label: string): number => {
+      const n = Number(value);
+      if (!Number.isSafeInteger(n) || n < 0) {
+        throw new HttpServiceError(409, `مبلغ واحد در ${label} معتبر نیست.`);
+      }
+      return n;
+    };
 
-    for (const il of invLines) {
-      const poLine = poLines.find((p) => p.productId === il.productId);
-      const grnLine = grnLines.find((g) => g.productId === il.productId);
+    const poByProduct = new Map<string, { qty: number; value: number; name: string }>();
+    const grnByProduct = new Map<string, { physicalQty: number; acceptedQty: number; quarantinedQty: number; damagedQty: number; value: number; name: string }>();
+    const invoiceByProduct = new Map<string, { qty: number; value: number; name: string }>();
+
+    for (const line of poLines) {
+      if (!line.productId) throw new HttpServiceError(409, 'سفارش خرید دارای شناسه کالای نامعتبر است.');
+      const qty = assertQty(line.qty, 'سفارش خرید');
+      const price = assertMoney(line.unitPriceRial, 'سفارش خرید');
+      if (qty <= 0) throw new HttpServiceError(409, 'تعداد سفارش باید مثبت باشد.');
+      const current = poByProduct.get(line.productId) ?? { qty: 0, value: 0, name: line.productName || line.productId };
+      current.qty += qty;
+      current.value += qty * price;
+      if (!Number.isSafeInteger(current.qty) || !Number.isSafeInteger(current.value)) {
+        throw new HttpServiceError(409, 'مقادیر سفارش از محدوده مجاز بیشتر است.');
+      }
+      poByProduct.set(line.productId, current);
+    }
+
+    for (const line of grnLines) {
+      if (!line.productId) throw new HttpServiceError(409, 'رسید کالا دارای شناسه کالای نامعتبر است.');
+      const acceptedQty = assertQty(line.acceptedQty, 'رسید کالا');
+      const quarantinedQty = assertQty(line.quarantinedQty, 'رسید کالا');
+      const damagedQty = assertQty(line.damagedQty, 'رسید کالا');
+      const unitCostRial = assertMoney(line.unitCostRial, 'رسید کالا');
+      const physicalQty = acceptedQty + quarantinedQty + damagedQty;
+      if (!Number.isSafeInteger(physicalQty)) throw new HttpServiceError(409, 'تعداد دریافتی از محدوده مجاز بیشتر است.');
+      const current = grnByProduct.get(line.productId) ?? {
+        physicalQty: 0, acceptedQty: 0, quarantinedQty: 0, damagedQty: 0, value: 0,
+        name: line.productName || line.productId,
+      };
+      current.physicalQty += physicalQty;
+      current.acceptedQty += acceptedQty;
+      current.quarantinedQty += quarantinedQty;
+      current.damagedQty += damagedQty;
+      current.value += physicalQty * unitCostRial;
+      if (![current.physicalQty, current.acceptedQty, current.quarantinedQty, current.damagedQty, current.value].every(Number.isSafeInteger)) {
+        throw new HttpServiceError(409, 'مقادیر رسید از محدوده مجاز بیشتر است.');
+      }
+      grnByProduct.set(line.productId, current);
+    }
+
+    for (const line of invLines) {
+      const productId = String(line.productId ?? '').trim();
+      if (!productId) throw new HttpServiceError(409, 'هر ردیف فاکتور خرید باید به کالای کاتالوگ متصل باشد.');
+      const qty = assertQty(line.qty, 'فاکتور تأمین‌کننده');
+      const unitPriceRial = assertMoney(line.unitPriceRial, 'فاکتور تأمین‌کننده');
+      if (qty <= 0) throw new HttpServiceError(409, 'تعداد ردیف فاکتور باید مثبت باشد.');
+      const current = invoiceByProduct.get(productId) ?? { qty: 0, value: 0, name: line.productName || line.description || productId };
+      current.qty += qty;
+      current.value += qty * unitPriceRial;
+      if (!Number.isSafeInteger(current.qty) || !Number.isSafeInteger(current.value)) {
+        throw new HttpServiceError(409, 'مقادیر فاکتور از محدوده مجاز بیشتر است.');
+      }
+      invoiceByProduct.set(productId, current);
+    }
+
+    const discrepancies: Array<{
+      productId: string;
+      kind: string;
+      detailFa: string;
+      poVal: number;
+      grnVal: number;
+      invVal: number;
+    }> = [];
+    const productIds = new Set([
+      ...poByProduct.keys(),
+      ...grnByProduct.keys(),
+      ...invoiceByProduct.keys(),
+    ]);
+
+    const addDiscrepancy = (
+      productId: string,
+      kind: string,
+      detailFa: string,
+      poVal: number,
+      grnVal: number,
+      invVal: number
+    ) => discrepancies.push({ productId, kind, detailFa, poVal, grnVal, invVal });
+
+    for (const productId of productIds) {
+      const poLine = poByProduct.get(productId);
+      const grnLine = grnByProduct.get(productId);
+      const invoiceLine = invoiceByProduct.get(productId);
       const poQty = poLine?.qty ?? 0;
-      const grnQty = (grnLine?.acceptedQty ?? 0);
-      const invQty = Number(il.qty ?? 0);
+      const grnQty = grnLine?.physicalQty ?? 0;
+      const invoiceQty = invoiceLine?.qty ?? 0;
+      const productName = invoiceLine?.name ?? grnLine?.name ?? poLine?.name ?? productId;
 
-      if (invQty !== grnQty) {
-        discrepancies.push({
-          productId: il.productId,
-          kind: 'qty_mismatch',
-          detailFa: `اختلاف تعداد برای «${il.productName ?? il.productId}»: سفارش ${poQty}، رسید سالم ${grnQty}، فاکتور ${invQty}`,
-          poVal: poQty,
-          grnVal: grnQty,
-          invVal: invQty,
-        });
+      if (!poLine && (grnLine || invoiceLine)) {
+        addDiscrepancy(
+          productId,
+          'item_not_ordered',
+          `کالای «${productName}» در سفارش خرید ${po.number} وجود ندارد.`,
+          0,
+          grnQty,
+          invoiceQty
+        );
+      }
+      if (grnQty > poQty) {
+        addDiscrepancy(
+          productId,
+          'receipt_over_order',
+          `مقدار فیزیکی دریافتی «${productName}» از مقدار سفارش بیشتر است: سفارش ${poQty}، رسید ${grnQty}.`,
+          poQty,
+          grnQty,
+          invoiceQty
+        );
+      }
+      if (invoiceQty !== grnQty) {
+        addDiscrepancy(
+          productId,
+          'qty_mismatch',
+          `اختلاف تعداد برای «${productName}»: سفارش ${poQty}، دریافت فیزیکی ${grnQty}، فاکتور ${invoiceQty}.`,
+          poQty,
+          grnQty,
+          invoiceQty
+        );
       }
 
-      const poPrice = poLine?.unitPriceRial ?? 0;
-      const invPrice = Number(il.unitPriceRial ?? 0);
-      if (poPrice > 0) {
-        const diffBps = Math.round((Math.abs(invPrice - poPrice) / poPrice) * 10000);
-        if (diffBps > toleranceBps) {
-          discrepancies.push({
-            productId: il.productId,
-            kind: 'price_mismatch',
-            detailFa: `اختلاف قیمت واحد برای «${il.productName ?? il.productId}»: سفارش ${formatToman(poPrice)}، فاکتور ${formatToman(invPrice)} (${(diffBps / 100).toFixed(1)}٪)`,
-            poVal: poPrice,
-            grnVal: grnLine?.unitCostRial ?? 0,
-            invVal: invPrice,
-          });
+      if (poLine && invoiceLine && poQty > 0 && invoiceQty > 0) {
+        const poPrice = Math.round(poLine.value / poQty);
+        const invoicePrice = Math.round(invoiceLine.value / invoiceQty);
+        const diffBps = Math.round((Math.abs(invoicePrice - poPrice) / poPrice) * 10000);
+        if (diffBps > rawTolerance) {
+          addDiscrepancy(
+            productId,
+            'price_mismatch',
+            `اختلاف قیمت واحد «${productName}»: سفارش ${formatToman(poPrice)}، فاکتور ${formatToman(invoicePrice)}؛ اختلاف ${(diffBps / 100).toFixed(1)}٪.`,
+            poPrice,
+            grnLine ? Math.round(grnLine.value / Math.max(1, grnQty)) : 0,
+            invoicePrice
+          );
+        }
+      }
+
+      if (grnLine && invoiceLine && grnQty > 0 && invoiceQty > 0) {
+        const grnUnitCost = Math.round(grnLine.value / grnQty);
+        const invoicePrice = Math.round(invoiceLine.value / invoiceQty);
+        const diffBps = grnUnitCost > 0
+          ? Math.round((Math.abs(invoicePrice - grnUnitCost) / grnUnitCost) * 10000)
+          : invoicePrice === 0 ? 0 : 20001;
+        if (diffBps > rawTolerance) {
+          addDiscrepancy(
+            productId,
+            'receipt_invoice_price_mismatch',
+            `بهای ثبت‌شده در رسید و فاکتور برای «${productName}» اختلاف دارد: رسید ${formatToman(grnUnitCost)}، فاکتور ${formatToman(invoicePrice)}.`,
+            poLine ? Math.round(poLine.value / Math.max(1, poQty)) : 0,
+            grnUnitCost,
+            invoicePrice
+          );
         }
       }
     }
@@ -999,6 +1192,10 @@ export function runThreeWayMatchTx(
       grnValueRial: grn.total_received_value_rial,
       invoiceSubtotalRial: Number(invData.subtotalRial ?? invData.grandTotalRial ?? 0),
       discrepancyCount: discrepancies.length,
+      orderRemainingQty: [...poByProduct.entries()].reduce(
+        (sum, [productId, line]) => sum + Math.max(0, line.qty - (grnByProduct.get(productId)?.physicalQty ?? 0)),
+        0
+      ),
     };
 
     db.prepare(
@@ -1013,7 +1210,7 @@ export function runThreeWayMatchTx(
       grn.id,
       inv.id,
       status,
-      toleranceBps,
+      rawTolerance,
       JSON.stringify(discrepancies),
       JSON.stringify(summary),
       actor.userId,
@@ -1031,6 +1228,6 @@ export function runThreeWayMatchTx(
       summary: `${po.number} / ${grn.number} / ${inv.number} -> ${status === 'matched' ? 'مطابق' : `${discrepancies.length} مغایرت`}`,
     });
 
-    return { id, status, toleranceBps, discrepancies, summary };
+    return { id, status, toleranceBps: rawTolerance, discrepancies, summary };
   });
 }

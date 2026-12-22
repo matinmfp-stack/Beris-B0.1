@@ -4,6 +4,7 @@ import { runMigrations } from '../../migrations.ts';
 import {
   createPurchaseOrderTx,
   postGoodsReceiptTx,
+  runThreeWayMatchTx,
 } from '../procurementService.ts';
 import { HttpServiceError } from '../invoiceLifecycleService.ts';
 
@@ -92,6 +93,32 @@ function receipt(overrides: Partial<ReceiptParams> = {}): ReceiptParams {
     }],
     ...overrides,
   };
+}
+
+
+function insertSupplierInvoice(
+  db: DatabaseSync,
+  id: string,
+  partyId: string,
+  lines: Array<{ productId: string; productName: string; qty: number; unitPriceRial: number }>
+) {
+  const now = '2026-12-22T08:00:00.000Z';
+  const subtotalRial = lines.reduce((sum, line) => sum + line.qty * line.unitPriceRial, 0);
+  const invoiceData = {
+    lines,
+    subtotalRial,
+    grandTotalRial: subtotalRial,
+  };
+  db.prepare(
+    `INSERT INTO invoices (
+      id, business_id, number, type, status, party_id, party_name,
+      issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at
+    ) VALUES (?, ?, ?, 'purchase', 'draft', ?, ?, ?, ?, ?, ?, ?, NULL)`
+  ).run(
+    id, 'biz_test', id.toUpperCase(), partyId,
+    partyId === 'pty_supplier' ? 'تأمین‌کننده اصلی' : 'تأمین‌کننده دیگر',
+    '2026-12-22', '2026-12-22', JSON.stringify(invoiceData), actor.userId, now
+  );
 }
 
 describe('purchase order goods receipt integrity', () => {
@@ -269,6 +296,111 @@ describe('purchase order goods receipt integrity', () => {
     expect(glove.stock_qty).toBe(10);
     expect(mask.stock_qty).toBe(10);
     expect(count.count).toBe(0);
+  });
+
+  it('requires the GRN to belong to the selected PO and match its supplier and warehouse', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const otherPo = createPurchaseOrderTx(db, actor, {
+      supplierId: 'pty_supplier', warehouseId: 'wh_other',
+      lines: [{ productId: 'prd_glove', qty: 4, unitPriceRial: 100_000 }],
+    });
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: otherPo.id,
+      warehouseId: 'wh_other',
+      lines: [{ productId: 'prd_glove', acceptedQty: 4, quarantinedQty: 0, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_match_1', 'pty_supplier', [{
+      productId: 'prd_glove', productName: 'دستکش', qty: 4, unitPriceRial: 100_000,
+    }]);
+    expect(() => runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_match_1',
+    })).toThrow(HttpServiceError);
+  });
+
+  it('rejects a supplier invoice that belongs to a different party', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 4, quarantinedQty: 0, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_wrong_party', 'pty_other_supplier', [{
+      productId: 'prd_glove', productName: 'دستکش', qty: 4, unitPriceRial: 100_000,
+    }]);
+    expect(() => runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_wrong_party',
+    })).toThrow(HttpServiceError);
+  });
+
+  it('marks products outside the PO as discrepancies instead of matching them silently', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 4, quarantinedQty: 0, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_extra_item', 'pty_supplier', [{
+      productId: 'prd_mask', productName: 'ماسک', qty: 4, unitPriceRial: 100_000,
+    }]);
+    const result = runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_extra_item',
+    });
+    expect(result.status).toBe('discrepancy');
+    expect(result.discrepancies.some((item) => item.kind === 'item_not_ordered')).toBe(true);
+  });
+
+  it('reports quantity and price deviations, including supplier over-billing', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 4, quarantinedQty: 0, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_mismatch', 'pty_supplier', [{
+      productId: 'prd_glove', productName: 'دستکش', qty: 5, unitPriceRial: 120_000,
+    }]);
+    const result = runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_mismatch', toleranceBps: 100,
+    });
+    expect(result.status).toBe('discrepancy');
+    expect(result.discrepancies.map((item) => item.kind)).toEqual(
+      expect.arrayContaining(['qty_mismatch', 'price_mismatch', 'receipt_invoice_price_mismatch'])
+    );
+  });
+
+  it('blocks matching while the selected GRN still has pending quality inspections', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 3, quarantinedQty: 1, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_pending_qc', 'pty_supplier', [{
+      productId: 'prd_glove', productName: 'دستکش', qty: 4, unitPriceRial: 100_000,
+    }]);
+    expect(() => runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_pending_qc',
+    })).toThrow(HttpServiceError);
+  });
+
+  it('creates a matched record for aligned documents and prevents re-matching the invoice', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 4, quarantinedQty: 0, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    insertSupplierInvoice(db, 'inv_match_clean', 'pty_supplier', [{
+      productId: 'prd_glove', productName: 'دستکش', qty: 4, unitPriceRial: 100_000,
+    }]);
+    const result = runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_match_clean',
+    });
+    expect(result.status).toBe('matched');
+    expect(() => runThreeWayMatchTx(db!, actor, {
+      poId: po.id, grnId: grn.id, invoiceId: 'inv_match_clean',
+    })).toThrow(HttpServiceError);
   });
 
 });
