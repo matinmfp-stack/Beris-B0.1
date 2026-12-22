@@ -289,21 +289,21 @@ export function AiDock({
                     </div>
                   </button>
                 )}
-                {onOpenContextualAi && (
+                {onOpenAiConversation && (
                   <button
                     type="button"
                     onClick={() => {
                       setTrayOpen(false);
-                      onOpenContextualAi();
+                      onOpenAiConversation();
                     }}
                     className="p-2.5 rounded-2xl bg-[var(--bg-canvas)]/80 hover:bg-[var(--brand-primary-soft)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/30 text-start transition-colors cursor-pointer"
                   >
-                    <Sparkles className="w-4 h-4 text-[var(--brand-primary)] mb-1.5" />
+                    <History className="w-4 h-4 text-[var(--brand-primary)] mb-1.5" />
                     <div className="text-[11px] font-semibold text-[var(--text-primary)]">
-                      {tr('گفت‌وگوی زمینه‌ای', 'Contextual Chat')}
+                      {tr('گفتگو و تاریخچه', 'Conversation & History')}
                     </div>
                     <div className="text-[10px] text-[var(--text-secondary)] truncate">
-                      {tr('پرسش از صفحه فعلی', 'Ask current view')}
+                      {tr('پاسخ و مکالمات قبلی', 'Answers & past chats')}
                     </div>
                   </button>
                 )}
