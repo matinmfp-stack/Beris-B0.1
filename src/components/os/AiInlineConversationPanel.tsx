@@ -145,6 +145,7 @@ export function AiInlineConversationPanel({
   const handledQuestionRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const busyRef = useRef(false);
+  const loadedScopeRef = useRef<string | null>(null);
   const conversationHydratingRef = useRef(true);
 
   const welcomeMessage = useCallback((): InlineMessage => ({
@@ -318,6 +319,7 @@ export function AiInlineConversationPanel({
   // Load the latest persistent conversation whenever the small surface is opened.
   useEffect(() => {
     if (!open || !token) return;
+    if (loadedScopeRef.current === businessId) return;
     let active = true;
     const controller = new AbortController();
     conversationHydratingRef.current = true;
@@ -333,6 +335,7 @@ export function AiInlineConversationPanel({
       ))
       .then(({ conversation }) => {
         if (!active) return;
+        loadedScopeRef.current = businessId;
         if (conversation?.messages?.length) {
           setConversationId(conversation.id);
           setConversationTitle(conversation.title);
@@ -345,6 +348,7 @@ export function AiInlineConversationPanel({
       })
       .catch((err) => {
         if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
+        loadedScopeRef.current = businessId;
         setError(err instanceof Error ? err.message : t('بازیابی گفتگو ناموفق بود.', 'Could not load the previous conversation.'));
         setMessages([welcomeMessage()]);
       })
