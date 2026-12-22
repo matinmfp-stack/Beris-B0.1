@@ -668,3 +668,66 @@ body {
     min-height: 118px;
   }
 }
+
+
+/* Minimal Siri / Dynamic Island-inspired feedback for the assistant. */
+.ai-dynamic-island {
+  min-height: 28px;
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--bg-glass-strong) 88%, var(--brand-primary) 12%);
+  border: 1px solid color-mix(in srgb, var(--brand-primary) 22%, var(--border-hairline));
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+}
+.ai-dynamic-island-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex: 0 0 7px;
+  border-radius: 9999px;
+  background: var(--brand-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-primary) 16%, transparent);
+  animation: aiIslandPulse 1.8s ease-in-out infinite;
+}
+.ai-dynamic-island-loader {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  border: 1.5px solid color-mix(in srgb, var(--brand-primary) 24%, transparent);
+  border-top-color: var(--brand-primary);
+  border-radius: 50%;
+  animation: aiIslandSpin 0.8s linear infinite;
+}
+@keyframes aiIslandPulse {
+  50% { opacity: 0.48; transform: scale(0.82); }
+}
+@keyframes aiIslandSpin {
+  to { transform: rotate(360deg); }
+}
+.ai-inline-panel {
+  background: color-mix(in srgb, var(--bg-glass-strong) 94%, transparent);
+  -webkit-backdrop-filter: blur(24px) saturate(1.25);
+  backdrop-filter: blur(24px) saturate(1.25);
+  isolation: isolate;
+}
+.ai-inline-status-mark {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  color: var(--brand-primary);
+  background: color-mix(in srgb, var(--brand-primary) 12%, var(--bg-canvas));
+}
+.ai-inline-thread,
+.ai-inline-history {
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-dynamic-island-dot,
+  .ai-dynamic-island-loader { animation: none !important; }
+}
