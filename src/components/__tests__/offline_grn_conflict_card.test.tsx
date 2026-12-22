@@ -34,12 +34,13 @@ const conflict: SyncConflictItem = {
   detectedAt: '2026-12-22T10:05:00.000Z',
 };
 
-function renderCard(onRetry = vi.fn(async () => undefined), onDiscard = vi.fn()) {
+function renderCard(onRetry = vi.fn(async () => undefined), onDiscard = vi.fn(), canRetry = true, currentConflict = conflict) {
   return render(
     <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
       <OfflineGrnConflictCard
-        conflict={conflict}
+        conflict={currentConflict}
         products={[{ id: 'prd_glove', name: 'دستکش نیتریل' }]}
+        canRetry={canRetry}
         onRetry={onRetry}
         onDiscard={onDiscard}
       />
@@ -91,6 +92,17 @@ describe('offline GRN conflict review', () => {
 
     fireEvent.change(screen.getByLabelText('آسیب‌دیده دستکش نیتریل'), { target: { value: '1.5' } });
     expect((retry as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('shows the HTTP status and prevents retry when the current permission is missing', () => {
+    const onRetry = vi.fn(async () => undefined);
+    const permissionConflict = { ...conflict, statusCode: 403 };
+    renderCard(onRetry, vi.fn(), false, permissionConflict);
+
+    expect(screen.getByText(/HTTP 403/)).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'ارسال مجدد پس از اصلاح' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'صرف‌نظر و حفظ نسخه سرور' }) as HTMLButtonElement).disabled).toBe(false);
+    expect(onRetry).not.toHaveBeenCalled();
   });
 
   it('lets the user discard the local receipt and keep the server record', () => {
