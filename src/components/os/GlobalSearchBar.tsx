@@ -171,10 +171,16 @@ export function GlobalSearchBar({
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [recent, setRecent] = useState<string[]>(() => loadRecentSearches(scopeKey));
 
-  // Refresh recent list when tenant/user switches
+  // Clear result data immediately when the authenticated scope changes.
+  // Search results from a previous business/user must never remain on screen.
   useEffect(() => {
     setRecent(loadRecentSearches(scopeKey));
-  }, [scopeKey]);
+    setData(null);
+    setError(null);
+    setLoading(false);
+    setActiveIndex(-1);
+    setOpen(false);
+  }, [scopeKey, authToken]);
 
   // Global keyboard shortcut: '/' focuses Global Search when not typing in an input
   useEffect(() => {
@@ -212,18 +218,20 @@ export function GlobalSearchBar({
   useEffect(() => {
     const trimmed = value.trim();
     if (!open || !authToken || trimmed.length < 2) {
-      if (trimmed.length < 2) {
-        setData(null);
-        setError(null);
-        setLoading(false);
-      }
+      setData(null);
+      setError(null);
+      setLoading(false);
+      setActiveIndex(-1);
       return;
     }
 
+    // Never show the previous query's hits while the new request is debouncing.
+    setData(null);
+    setError(null);
+    setActiveIndex(-1);
+    setLoading(true);
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
-      setLoading(true);
-      setError(null);
       try {
         const payload = await fetchApiJson<GlobalSearchResponse>({
           url: `/api/search?q=${encodeURIComponent(trimmed)}&limit=28`,
