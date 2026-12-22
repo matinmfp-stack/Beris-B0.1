@@ -1326,6 +1326,20 @@ export function confirmDraftInvoiceTx(
       throw new HttpServiceError(400, 'فقط فاکتورهای پیش‌نویس قابل تأیید هستند.');
     }
 
+    if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
+      const match = db
+        .prepare('SELECT status, discrepancy_json FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?')
+        .get(actor.businessId, inv.id) as { status: string; discrepancy_json: string } | undefined;
+      if (!match) {
+        throw new HttpServiceError(409, 'پیش از تأیید مالی فاکتور خرید، کنترل سه‌طرفه PO/GRN/فاکتور را اجرا کنید.');
+      }
+      if (match.status !== 'matched') {
+        throw new HttpServiceError(409, 'فاکتور خرید دارای مغایرت است و تا رفع مغایرت یا ثبت استثنای مجاز قابل تأیید نیست.', {
+          discrepancyCount: safeParse<Array<unknown>>(match.discrepancy_json, []).length,
+        });
+      }
+    }
+
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);
     if (inv.salesOrderId) loadSalesOrderInvoiceSource(db, actor.businessId, inv.salesOrderId);
 
