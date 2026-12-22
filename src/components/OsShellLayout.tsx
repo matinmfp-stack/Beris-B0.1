@@ -203,6 +203,8 @@ interface OsShellLayoutProps {
   notificationCount?: number;
   onOpenNotifications?: () => void;
   onOpenAiConversation?: () => void;
+  /** Backward-compatible alias for older callers; now opens the unified conversation. */
+  onOpenContextualAi?: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   language?: 'fa' | 'en';
@@ -250,6 +252,7 @@ export function OsShellLayout({
   notificationCount = 0,
   onOpenNotifications,
   onOpenAiConversation,
+  onOpenContextualAi,
   darkMode,
   onToggleDarkMode,
   language = 'fa',
@@ -1145,7 +1148,7 @@ export function OsShellLayout({
           onToggleVoice={onToggleVoice}
           onTriggerScanCamera={onTriggerScanCamera}
           onTriggerUploadFile={onTriggerUploadFile}
-          onOpenAiConversation={onOpenAiConversation}
+          onOpenAiConversation={onOpenAiConversation ?? onOpenContextualAi}
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
