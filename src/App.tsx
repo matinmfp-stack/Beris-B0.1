@@ -594,6 +594,11 @@ export default function App() {
           setPendingQueueCount(remaining);
           setConflictModalOpen(true);
         },
+        onAuthExpired: () => {
+          setLoginPassword('');
+          setLoginError(i18n.t('نشست شما منقضی شده است؛ برای همگام‌سازی تغییرات آفلاین دوباره وارد شوید.', 'Your session has expired. Sign in again to sync offline changes.'));
+          setLoginRequiredBiz({ id: workspace.business.id, name: workspace.business.name });
+        },
       });
       if (token) await fetchWorkspace(token);
       if (syncedCount > 0) {
