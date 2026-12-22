@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { EnterpriseOpsView } from '../enterprise/EnterpriseOpsView.tsx';
+import { loadOfflineReadCache, type OfflineScope } from '../../lib/offline.ts';
 
 const workspace = {
   products: [{
@@ -88,6 +89,8 @@ interface OfflineQueueMutation {
 
 interface ProcurementViewOverrides {
   isOffline?: boolean;
+  authToken?: string | null;
+  offlineScope?: OfflineScope;
   pendingQueueCount?: number;
   onQueueOfflineMutation?: (mutation: OfflineQueueMutation) => number;
 }
@@ -120,6 +123,34 @@ afterEach(() => {
 });
 
 describe('procurement goods receipt UI', () => {
+  it('restores only the current user’s last authorized procurement snapshot while offline', async () => {
+    localStorage.clear();
+    const scope: OfflineScope = { businessId: 'biz_1', userId: 'usr_warehouse_1' };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/enterprise/procurement') return mockResponse(procurement);
+      throw new Error('Unexpected offline network request.');
+    });
+    const view = renderProcurement(fetchMock, { offlineScope: scope });
+
+    expect(await screen.findByText('PO-1001')).toBeTruthy();
+    expect(loadOfflineReadCache< typeof procurement >('enterprise_procurement', scope)?.data.orders[0].id).toBe('po_1');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    view.rerender(procurementView({ isOffline: true, authToken: null, offlineScope: scope }));
+    expect(await screen.findByTestId('offline-procurement-snapshot')).toBeTruthy();
+    expect(screen.getByText('PO-1001')).toBeTruthy();
+    expect(screen.getByText(/آخرین نسخه ذخیره‌شده/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    view.rerender(procurementView({
+      isOffline: true,
+      authToken: null,
+      offlineScope: { businessId: 'biz_1', userId: 'usr_different' },
+    }));
+    expect(await screen.findByText(/نسخه ذخیره‌شده‌ای از تدارکات برای این کاربر وجود ندارد/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it('opens the PO receipt sheet, edits accepted and quarantined quantities, then posts the exact scoped payload', async () => {
     let submittedBody: Record<string, unknown> | null = null;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
