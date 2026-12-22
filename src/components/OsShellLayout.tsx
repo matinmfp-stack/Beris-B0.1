@@ -55,6 +55,7 @@ import {
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
 import { AiDock } from './os/AiDock.tsx';
+import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import {
   GlobalSearchBar,
@@ -289,6 +290,7 @@ export function OsShellLayout({
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
+  const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
   const activeUiMode: 'simple' | 'pro' = hasProvider
@@ -850,13 +852,7 @@ export function OsShellLayout({
                     value={commandInput}
                     onChange={handleSearchInputChange}
                     onSearchQueryChange={onSearchQueryChange}
-                    onOpenResult={(item) => {
-                      if (onOpenSearchResult) {
-                        onOpenSearchResult(item);
-                      } else {
-                        handleNavClick(item.pillar, item.subTarget);
-                      }
-                    }}
+                    onOpenResult={(item) => setSelectedSearchResult(item)}
                     authToken={authToken}
                     businessId={activeBusinessId}
                     userId={hasProvider ? ctx.activeUser?.id : userName}
@@ -1356,6 +1352,32 @@ export function OsShellLayout({
         onClose={() => setPersonalizeOpen(false)}
         darkMode={darkMode}
         isEn={isEn}
+      />
+
+      <UniversalContextInspector
+        item={selectedSearchResult}
+        isEn={isEn}
+        onClose={() => setSelectedSearchResult(null)}
+        onOpenRecord={(item) => {
+          setSelectedSearchResult(null);
+          if (onOpenSearchResult) onOpenSearchResult(item);
+          else handleNavClick(item.pillar, item.subTarget);
+        }}
+        onAskAboutRecord={(item) => {
+          const prompt = [
+            'فقط تحلیل و توضیح انجام بده؛ هیچ تغییری در اطلاعات ثبت نکن.',
+            'بر اساس اطلاعات مجاز موجود، این رکورد را بررسی کن و هر داده ناموجود را صریح اعلام کن.',
+            `نوع رکورد: ${item.categoryLabelFa}`,
+            `عنوان: ${item.title}`,
+            `شناسه رکورد: ${item.recordId}`,
+            `توضیح: ${item.subtitle}`,
+            `اطلاعات تکمیلی: ${item.meta ?? 'در نتیجه جست‌وجو موجود نیست'}`,
+          ].join('\\n');
+          setSelectedSearchResult(null);
+          onCommandInputChange(prompt);
+          onCommandInputChange('');
+          onSubmitCommand(prompt);
+        }}
       />
     </div>
   );
