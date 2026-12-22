@@ -74,9 +74,20 @@ describe('offline purchase requisition conflict review', () => {
   });
 
   it('prevents zero, fractional or negative values and disables retry while offline', () => {
-    const offlineView = renderCard(undefined, undefined, true);
+    const offlineView = render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <OfflinePurchaseRequisitionConflictCard
+          conflict={conflict}
+          products={products}
+          canRetry={false}
+          onRetry={vi.fn(async () => undefined)}
+          onDiscard={vi.fn()}
+        />
+      </I18nContext.Provider>
+    );
     const retry = screen.getByRole('button', { name: 'ارسال مجدد پس از اصلاح' });
     expect((retry as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'صرف‌نظر و حفظ نسخه سرور' }) as HTMLButtonElement).disabled).toBe(false);
     offlineView.unmount();
 
     const view = renderCard();
