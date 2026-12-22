@@ -61,7 +61,7 @@ function makeDatabase() {
     db.prepare(
       `INSERT INTO products (id, business_id, sku, name, unit, unit_price_rial, cost_price_rial, stock_qty, min_stock_threshold, track_batches)
        VALUES (?, ?, ?, ?, 'بسته', ?, ?, 10, 2, 1)`
-    ).run(id, 'biz_test', sku, name, cost * 2, cost);
+    ).run(id, 'biz_test', sku, name, Number(cost) * 2, Number(cost));
   }
 
   return db;
@@ -75,7 +75,9 @@ function createOrder(db: DatabaseSync, qty = 10) {
   });
 }
 
-function receipt(overrides: Record<string, unknown> = {}) {
+type ReceiptParams = Parameters<typeof postGoodsReceiptTx>[2];
+
+function receipt(overrides: Partial<ReceiptParams> = {}): ReceiptParams {
   return {
     poId: 'unused',
     supplierId: 'pty_supplier',
