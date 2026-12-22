@@ -1,3 +1,30 @@
+import type { UserAccount } from '../engine/types.ts';
+import type { WorkspaceSnapshot } from '../types/workspace.ts';
+
+/**
+ * Resolve only the last authenticated user recorded in the cached workspace.
+ * This is a read-only offline identity hint, never a server credential.
+ */
+export function resolveCachedOfflineUser(
+  snapshot: WorkspaceSnapshot | null | undefined,
+  requestedBusinessId: string
+): UserAccount | null {
+  if (!snapshot || snapshot.business?.id !== requestedBusinessId) return null;
+  const authContext = snapshot.authContext;
+  if (
+    !authContext ||
+    authContext.active !== true ||
+    authContext.businessId !== requestedBusinessId ||
+    !authContext.userId
+  ) {
+    return null;
+  }
+  const cachedUser = snapshot.users?.find((user) => user.id === authContext.userId);
+  if (!cachedUser || cachedUser.businessId !== requestedBusinessId) return null;
+  if (cachedUser.role !== authContext.baseUserRole) return null;
+  return cachedUser;
+}
+
 export interface OfflineScope {
   businessId: string;
   userId: string;
