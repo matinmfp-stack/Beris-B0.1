@@ -365,7 +365,7 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
       expect(screen.queryByText('نمای حرفه‌ای')).toBeNull();
     } finally {
       if (previousDescriptor) Object.defineProperty(window, 'matchMedia', previousDescriptor);
-      else delete (window as Window & { matchMedia?: typeof window.matchMedia }).matchMedia;
+      else Reflect.deleteProperty(window, 'matchMedia');
     }
   });
 
