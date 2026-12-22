@@ -1754,7 +1754,7 @@ export default function App() {
                           else navigateTo('business', target);
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) if (token) await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                         onToast={(msg) => showToast(msg)}
                       />
@@ -2438,6 +2438,7 @@ export default function App() {
                         workspace={workspace}
                         authToken={token}
                         isOffline={isOffline}
+                        offlineScope={offlineScope}
                         pendingQueueCount={pendingQueueCount}
                         onQueueOfflineMutation={(mutation) => {
                           const nextQueue = enqueueOfflineMutation(mutation, offlineScope);
@@ -2450,7 +2451,7 @@ export default function App() {
                           return nextQueue.length;
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) if (token) await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                         onToast={showToast}
                       />
@@ -2592,7 +2593,7 @@ export default function App() {
                 : undefined
             }
             onRefreshWorkspace={async () => {
-              if (token) if (token) await fetchWorkspace(token);
+              if (token) await fetchWorkspace(token);
             }}
             onOpenFullAssistant={() => {
               setInlineAiOpen(false);
@@ -2966,7 +2967,7 @@ export default function App() {
                 else navigateTo('settings', subTarget ?? 'settings');
               }}
               onRefreshWorkspace={async () => {
-                if (token) if (token) await fetchWorkspace(token);
+                if (token) await fetchWorkspace(token);
               }}
               onToast={(msg) => showToast(msg)}
             />
