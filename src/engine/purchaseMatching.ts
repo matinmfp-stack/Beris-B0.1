@@ -76,6 +76,6 @@ export function suggestPurchaseProductMatches(
 
   return candidates
     .filter((candidate) => candidate.score >= 0.35)
-    .sort((a, b) => b.score - a.score || a.productName.localeCompare(b.productName))
+    .sort((a, b) => b.score - a.score || a.productId.localeCompare(b.productId))
     .slice(0, Math.max(0, Math.min(10, Math.trunc(limit))));
 }

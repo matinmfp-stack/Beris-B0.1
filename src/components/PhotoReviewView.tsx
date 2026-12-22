@@ -25,7 +25,7 @@ interface PhotoReviewViewProps {
     edited?: {
       editedPartyId?: string;
       editedIssueDateIso?: string;
-      editedLines?: Array<{ description: string; qty: number; unit: string; unitPriceRial: number }>;
+      editedLines?: Array<{ description: string; qty: number; unit: string; unitPriceRial: number; productId?: string }>;
       verifiedFieldKeys?: string[];
     }
   ) => Promise<void>;
