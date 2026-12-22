@@ -67,6 +67,7 @@ import type {
 } from './engine/types.ts';
 import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
+import { OfflineGrnConflictCard } from './components/OfflineGrnConflictCard.tsx';
 import {
   type AssistantDraftPreview,
   type CheckPrefill,
@@ -2832,50 +2833,78 @@ export default function App() {
                 </div>
                 <div className="space-y-3 max-h-80 overflow-y-auto">
                   {syncConflicts.map((c) => (
-                    <div
-                      key={c.mutation.id}
-                      className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2 text-xs"
-                    >
-                      <div className="font-bold">{c.mutation.description}</div>
-                      <div className="text-[var(--status-danger)]">{c.errorMessage}</div>
-                      <div className="text-[var(--text-secondary)]">
-                        {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
-                      </div>
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await apiMutate(
-                                c.mutation.url,
-                                c.mutation.method,
-                                c.mutation.body,
-                                c.mutation.description,
-                                c.serverVersion
-                              );
-                              const next = dismissSyncConflict(c.mutation.id, offlineScope);
-                              setSyncConflicts(next);
-                              showToast(i18n.t('تغییر با نسخه جدید ادغام شد ✓', 'Merged with latest server state ✓'));
-                            } catch (err) {
-                              showToast(err instanceof Error ? err.message : 'خطا');
-                            }
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
-                        >
-                          {i18n.t('اعمال روی آخرین نسخه سرور', 'Apply on Latest Server Version')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
+                    c.mutation.url === '/api/enterprise/procurement/grns' ? (
+                      <OfflineGrnConflictCard
+                        key={c.mutation.id}
+                        conflict={c}
+                        products={workspace.products}
+                        onRetry={async (body) => {
+                          try {
+                            // A revised receipt is a new user-confirmed request with a fresh idempotency key.
+                            // The old payload is never replayed blindly after a stock/order conflict.
+                            await apiMutate(c.mutation.url, c.mutation.method, body, c.mutation.description);
                             const next = dismissSyncConflict(c.mutation.id, offlineScope);
                             setSyncConflicts(next);
-                          }}
-                          className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer"
-                        >
-                          {i18n.t('صرف‌نظر (حفظ نسخه سرور)', 'Discard Local Change')}
-                        </button>
+                            if (next.length === 0) setConflictModalOpen(false);
+                            showToast(i18n.t('رسید اصلاح‌شده با موفقیت ارسال شد ✓', 'Revised goods receipt submitted ✓'));
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : 'خطا در ارسال رسید اصلاح‌شده');
+                          }
+                        }}
+                        onDiscard={() => {
+                          const next = dismissSyncConflict(c.mutation.id, offlineScope);
+                          setSyncConflicts(next);
+                          if (next.length === 0) setConflictModalOpen(false);
+                        }}
+                      />
+                    ) : (
+                      <div
+                        key={c.mutation.id}
+                        className="p-3.5 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] space-y-2 text-xs"
+                      >
+                        <div className="font-bold">{c.mutation.description}</div>
+                        <div className="text-[var(--status-danger)]">{c.errorMessage}</div>
+                        <div className="text-[var(--text-secondary)]">
+                          {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await apiMutate(
+                                  c.mutation.url,
+                                  c.mutation.method,
+                                  c.mutation.body,
+                                  c.mutation.description,
+                                  c.serverVersion
+                                );
+                                const next = dismissSyncConflict(c.mutation.id, offlineScope);
+                                setSyncConflicts(next);
+                                if (next.length === 0) setConflictModalOpen(false);
+                                showToast(i18n.t('تغییر با نسخه جدید سرور اعمال شد ✓', 'Change applied on latest server version ✓'));
+                              } catch (err) {
+                                showToast(err instanceof Error ? err.message : 'خطا');
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[var(--brand-primary)] text-white font-medium cursor-pointer"
+                          >
+                            {i18n.t('اعمال روی آخرین نسخه سرور', 'Apply on Latest Server Version')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const next = dismissSyncConflict(c.mutation.id, offlineScope);
+                              setSyncConflicts(next);
+                              if (next.length === 0) setConflictModalOpen(false);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-hairline)] cursor-pointer"
+                          >
+                            {i18n.t('صرف‌نظر (حفظ نسخه سرور)', 'Discard Local Change')}
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    )
                   ))}
                 </div>
               </div>
