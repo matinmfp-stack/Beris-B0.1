@@ -467,7 +467,7 @@ export function AiInlineConversationPanel({
       data-testid="ai-inline-conversation"
       data-phase={panelPhase}
       role="region"
-      aria-busy={busy || loadingConversation}
+      aria-busy={isThinking}
       aria-label={t('پاسخ شناور دستیار بریس', 'Beris floating assistant response')}
       className={
         'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden ' +
