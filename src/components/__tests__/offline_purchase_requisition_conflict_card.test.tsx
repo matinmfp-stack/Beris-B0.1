@@ -74,9 +74,10 @@ describe('offline purchase requisition conflict review', () => {
   });
 
   it('prevents zero, fractional or negative values and disables retry while offline', () => {
-    renderCard(undefined, undefined, true);
+    const offlineView = renderCard(undefined, undefined, true);
     const retry = screen.getByRole('button', { name: 'ارسال مجدد پس از اصلاح' });
     expect((retry as HTMLButtonElement).disabled).toBe(true);
+    offlineView.unmount();
 
     const view = renderCard();
     fireEvent.change(screen.getByLabelText('تعداد ردیف 1'), { target: { value: '0' } });
