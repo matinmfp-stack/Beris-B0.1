@@ -57,7 +57,6 @@ import {
 import { BerisCommandSurface } from './os/BerisCommandSurface.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import {
-  GlobalSearchBar,
   type GlobalSearchResultItem,
 } from './os/GlobalSearchBar.tsx';
 import { IdentityAvatar } from './os/IdentityAvatar.tsx';
@@ -334,7 +333,6 @@ export function OsShellLayout({
   const fmtNum = (val: number) => (isEn ? String(val) : toPersianDigits(val));
 
   const effectiveWorkBadge = approvalBadgeCount ?? workflowBadgeCount;
-  const intent = useMemo(() => detectCommandIntent(commandInput), [commandInput]);
   const mobileTabs = useMemo(
     () => getMobileTabsForRole(activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn),
     [activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn]
@@ -1105,7 +1103,7 @@ export function OsShellLayout({
         </header>
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1840px] w-full mx-auto min-w-0 pb-36 md:pb-32">
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1840px] w-full mx-auto min-w-0 pb-20 md:pb-12">
           {children}
         </main>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Camera,
@@ -84,7 +84,7 @@ export function BerisCommandSurface({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  const submitCommand = (event: React.FormEvent<HTMLFormElement>) => {
+  const submitCommand = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmed = commandInput.trim();
     if (!trimmed || commandBusy) return;
