@@ -137,8 +137,8 @@ describe('inline AI conversation', () => {
     expect(screen.getByTestId('ai-execution-metrics')).toBeTruthy();
     expect(screen.getByTestId('ai-model-execution-time').textContent).toContain('1.4s');
     expect(screen.getByTestId('ai-tool-execution-time').textContent).toContain('0.1s');
-    expect(screen.getByText('رفت‌وبرگشت مدل 2')).toBeTruthy();
-    expect(screen.getByText('فراخوانی ابزار 1')).toBeTruthy();
+    expect(screen.getByTestId('ai-model-roundtrips').textContent).toContain('2');
+    expect(screen.getByTestId('ai-tool-calls').textContent).toContain('1');
     expect(consumed).toHaveBeenCalledWith('dock_1');
 
     const advisorCall = fetchMock.mock.calls.find(([input]) => String(input) === '/api/ai/advisor');
