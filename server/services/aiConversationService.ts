@@ -298,7 +298,7 @@ export function listAiAssistantConversations(
          LIMIT 1) AS last_message
      FROM ai_assistant_conversations c
      WHERE c.business_id = ? AND c.user_id = ?
-     ORDER BY c.updated_at_iso DESC
+     ORDER BY c.updated_at_iso DESC, c.rowid DESC
      LIMIT ?`
   ).all(owner.businessId, owner.userId, boundedLimit) as Array<{
     id: string;
