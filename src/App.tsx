@@ -2517,6 +2517,13 @@ export default function App() {
             onAssistantBusyChange={setAssistantBusy}
             onSaveDraftFromAgent={handleSaveDraftFromAgent}
             onNavigate={navigateTo}
+            onNavigateHub={handleSelectPillar}
+            onTriggerScan={() => fileInputRef.current?.click()}
+            onOpenHistoricalDocuments={
+              currentUser?.role === 'owner' || currentUser?.role === 'accountant'
+                ? () => setHistoricalDocumentOpen(true)
+                : undefined
+            }
             onRefreshWorkspace={async () => {
               if (token) await fetchWorkspace(token);
             }}
