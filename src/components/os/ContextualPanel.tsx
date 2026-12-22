@@ -95,8 +95,9 @@ export function ContextualPanel({
             initial={{ opacity: 0, x: enterX, y: 16 }}
             animate={{ opacity: 1, x: 0, y: 0 }}
             exit={{ opacity: 0, x: enterX, y: 16 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
-            className={`relative z-10 pointer-events-auto w-full ${
+            transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }}
+            style={{ willChange: 'transform, opacity' }}
+            className={`mac-glass-window relative z-10 pointer-events-auto w-full ${
               expanded ? 'sm:max-w-3xl' : widthClass
             } max-h-[88vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[24px] flex flex-col shadow-2xl overflow-hidden outline-none transition-[max-width] duration-200`}
           >

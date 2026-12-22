@@ -67,7 +67,8 @@ export function DetailPanel({
             exit={{ x: -340, opacity: 0 }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
             aria-label="جزئیات انتخاب‌شده"
-            className="fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 xl:static xl:w-[340px] xl:shrink-0 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto shadow-xl xl:shadow-none"
+            style={{ willChange: 'transform, opacity' }}
+            className="mac-glass-window fixed top-0 left-0 bottom-0 w-full max-w-[360px] z-50 xl:static xl:w-[340px] xl:shrink-0 frosted-surface border-r border-[var(--border-hairline)] p-5 overflow-y-auto shadow-xl xl:shadow-none"
           >
             <div className="flex items-center justify-between pb-3 mb-4 border-b border-[var(--border-hairline)]">
               <div className="font-semibold text-sm flex items-center gap-2">
@@ -364,7 +365,8 @@ export function CommandDraftSheet({
             animate={{ y: 0 }}
             exit={{ y: '100%' }}
             transition={{ type: 'spring', stiffness: 300, damping: 30 }}
-            className="fixed bottom-0 left-0 right-0 sm:max-w-xl sm:mx-auto sm:bottom-6 sm:rounded-3xl rounded-t-3xl frosted-surface border border-[var(--border-hairline)] p-5 z-50 shadow-2xl"
+            style={{ willChange: 'transform, opacity' }}
+            className="mac-glass-window fixed bottom-0 left-0 right-0 sm:max-w-xl sm:mx-auto sm:bottom-6 sm:rounded-3xl rounded-t-3xl frosted-surface border border-[var(--border-hairline)] p-5 z-50 shadow-2xl"
           >
             <div className="w-10 h-1.5 bg-black/15 dark:bg-white/20 rounded-full mx-auto mb-4 sm:hidden" />
 

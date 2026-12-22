@@ -55,6 +55,7 @@ import {
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
 import { AiDock } from './os/AiDock.tsx';
+import { UniversalContextInspector } from './os/UniversalContextInspector.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import {
   GlobalSearchBar,
@@ -289,6 +290,7 @@ export function OsShellLayout({
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
+  const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
   const [searchInput, setSearchInput] = useState('');
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
@@ -424,9 +426,7 @@ export function OsShellLayout({
 
   const handleSearchInputChange = (val: string) => {
     setSearchInput(val);
-    if (onSearchQueryChange) {
-      onSearchQueryChange(val);
-    }
+    onSearchQueryChange?.(val);
   };
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
@@ -853,13 +853,7 @@ export function OsShellLayout({
                     value={searchInput}
                     onChange={handleSearchInputChange}
                     onSearchQueryChange={onSearchQueryChange}
-                    onOpenResult={(item) => {
-                      if (onOpenSearchResult) {
-                        onOpenSearchResult(item);
-                      } else {
-                        handleNavClick(item.pillar, item.subTarget);
-                      }
-                    }}
+                    onOpenResult={(item) => setSelectedSearchResult(item)}
                     authToken={authToken}
                     businessId={activeBusinessId}
                     userId={hasProvider ? ctx.activeUser?.id : userName}
@@ -1089,7 +1083,7 @@ export function OsShellLayout({
         </header>
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1840px] w-full mx-auto min-w-0 pb-36 md:pb-32">
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1920px] w-full mx-auto min-w-0 pb-36 md:pb-32">
           {children}
         </main>
 
@@ -1356,6 +1350,30 @@ export function OsShellLayout({
         onClose={() => setPersonalizeOpen(false)}
         darkMode={darkMode}
         isEn={isEn}
+      />
+
+      <UniversalContextInspector
+        item={selectedSearchResult}
+        isEn={isEn}
+        onClose={() => setSelectedSearchResult(null)}
+        onOpenRecord={(item) => {
+          setSelectedSearchResult(null);
+          if (onOpenSearchResult) onOpenSearchResult(item);
+          else handleNavClick(item.pillar, item.subTarget);
+        }}
+        onAskAboutRecord={(item) => {
+          const prompt = [
+            'فقط تحلیل و توضیح انجام بده؛ هیچ تغییری در اطلاعات ثبت نکن.',
+            'بر اساس اطلاعات مجاز موجود، این رکورد را بررسی کن و هر داده ناموجود را صریح اعلام کن.',
+            `نوع رکورد: ${item.categoryLabelFa}`,
+            `عنوان: ${item.title}`,
+            `شناسه رکورد: ${item.recordId}`,
+            `توضیح: ${item.subtitle}`,
+            `اطلاعات تکمیلی: ${item.meta ?? 'در نتیجه جست‌وجو موجود نیست'}`,
+          ].join('\\n');
+          setSelectedSearchResult(null);
+          onSubmitCommand(prompt);
+        }}
       />
     </div>
   );

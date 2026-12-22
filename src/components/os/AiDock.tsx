@@ -167,7 +167,8 @@ export function AiDock({
     };
   }, [trayOpen]);
 
-  // Dedicated shortcut Alt+A or Ctrl+J focuses the bottom AI Command Console
+  // Ctrl+J focuses the floating AI command dock.
+  // Alt+A opens the dock for quick access to voice, camera and prompt shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const wantsFocus =
@@ -218,7 +219,8 @@ export function AiDock({
     >
       <div
         ref={containerRef}
-        className={`pointer-events-auto ${
+        data-ai-state={isRecordingVoice ? 'listening' : commandBusy ? 'thinking' : hasText ? 'ready' : 'idle'}
+        className={`pointer-events-auto ai-dock-shell ${
           minimized ? 'w-auto' : 'w-full max-w-[780px]'
         }`}
       >
@@ -537,7 +539,10 @@ export function AiDock({
                     </div>
                   </div>
                 ) : (
-                  <div className="w-full flex items-center gap-1.5 min-w-0">
+                  <div className="w-full flex items-center gap-2 min-w-0">
+                    <span className="ai-dock-orb shrink-0" aria-hidden="true">
+                      <Sparkles className="w-3.5 h-3.5 ai-dock-orb-icon" />
+                    </span>
                     <input
                       ref={inputRef}
                       type="text"
@@ -553,8 +558,8 @@ export function AiDock({
                         'AI command console'
                       )}
                       placeholder={tr(
-                        'دستور سریع یا عکس بگیرید… (مثلاً: به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش)',
-                        'Type an AI command or scan… (e.g., sell 10 gloves to Rezaei)'
+                        'از بریس بخواه تحلیل کند، پیش‌نویس بسازد یا یک کار را بررسی کند…',
+                        'Ask Beris to analyze, prepare a draft, or review an operation…'
                       )}
                       className="w-full min-w-0 bg-transparent text-xs sm:text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/80 py-2 focus:outline-none"
                     />
