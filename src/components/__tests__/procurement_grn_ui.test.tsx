@@ -77,17 +77,40 @@ function mockResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
   } as Response;
 }
 
-function renderProcurement(fetchMock: ReturnType<typeof vi.fn>) {
-  vi.stubGlobal('fetch', fetchMock);
-  return render(
+interface OfflineQueueMutation {
+  url: string;
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  body?: unknown;
+  expectedVersion?: number;
+  idempotencyKey: string;
+  description: string;
+}
+
+interface ProcurementViewOverrides {
+  isOffline?: boolean;
+  pendingQueueCount?: number;
+  onQueueOfflineMutation?: (mutation: OfflineQueueMutation) => number;
+}
+
+function procurementView(overrides: ProcurementViewOverrides = {}) {
+  return (
     <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
       <EnterpriseOpsView
         workspace={workspace}
         authToken="test-token"
         onRefreshWorkspace={async () => undefined}
+        {...overrides}
       />
     </I18nContext.Provider>
   );
+}
+
+function renderProcurement(
+  fetchMock: ReturnType<typeof vi.fn>,
+  overrides: ProcurementViewOverrides = {}
+) {
+  vi.stubGlobal('fetch', fetchMock);
+  return render(procurementView(overrides));
 }
 
 afterEach(() => {
@@ -165,6 +188,97 @@ describe('procurement goods receipt UI', () => {
     expect(await screen.findByRole('alert')).toBeTruthy();
     expect(screen.getByRole('alert').textContent).toContain('مقدار دریافتی از مانده سفارش بیشتر است');
     expect(screen.getByRole('dialog', { name: 'ثبت رسید کالا برای PO-1001' })).toBeTruthy();
+  });
+
+  it('queues a GRN offline with a stable idempotency key and refreshes procurement when the queue drains', async () => {
+    let procurementReads = 0;
+    const synced = {
+      ...procurement,
+      grns: [{
+        id: 'grn_queued_1',
+        number: 'GRN-1001',
+        poId: 'po_1',
+        supplierName: 'تأمین تجهیزات پارس',
+        status: 'posted',
+        totalReceivedValueRial: 300_000,
+        receivedDateIso: '2026-12-22',
+        lines: [{
+          productId: 'prd_glove',
+          productName: 'دستکش نیتریل',
+          orderedQty: 10,
+          acceptedQty: 3,
+          quarantinedQty: 1,
+          damagedQty: 0,
+          unitCostRial: 100_000,
+        }],
+      }],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
+        procurementReads += 1;
+        return mockResponse(procurementReads > 1 ? synced : procurement);
+      }
+      if (url === '/api/enterprise/procurement/grns' && init?.method === 'POST') {
+        throw new Error('A queued offline receipt must not be posted before reconnection.');
+      }
+      throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
+    });
+    const queueMutation = vi.fn((_mutation: OfflineQueueMutation) => 1);
+    const view = renderProcurement(fetchMock);
+
+    await screen.findByText('PO-1001');
+    view.rerender(procurementView({
+      isOffline: true,
+      pendingQueueCount: 0,
+      onQueueOfflineMutation: queueMutation,
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید' }));
+    await screen.findByRole('dialog', { name: 'ثبت رسید کالا برای PO-1001' });
+    fireEvent.change(screen.getByLabelText('سالم'), { target: { value: '3' } });
+    fireEvent.change(screen.getByLabelText('قرنطینه'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('آسیب‌دیده'), { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت نهایی رسید کالا' }));
+
+    await waitFor(() => expect(queueMutation).toHaveBeenCalledTimes(1));
+    const queued = queueMutation.mock.calls[0][0];
+    expect(queued).toMatchObject({
+      url: '/api/enterprise/procurement/grns',
+      method: 'POST',
+      idempotencyKey: expect.stringMatching(/^idem_/),
+      description: 'ثبت رسید کالا برای سفارش PO-1001',
+      body: {
+        poId: 'po_1',
+        supplierId: 'supplier_1',
+        warehouseId: 'wh_main',
+        lines: [{
+          productId: 'prd_glove',
+          acceptedQty: 3,
+          quarantinedQty: 1,
+          damagedQty: 0,
+          unitCostRial: 100_000,
+        }],
+      },
+    });
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === '/api/enterprise/procurement/grns' && init?.method === 'POST'
+    )).toHaveLength(0);
+    expect(await screen.findByText(/رسید کالا برای سفارش PO-1001 در صف آفلاین ذخیره شد/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    view.rerender(procurementView({
+      isOffline: true,
+      pendingQueueCount: 1,
+      onQueueOfflineMutation: queueMutation,
+    }));
+    view.rerender(procurementView({
+      isOffline: false,
+      pendingQueueCount: 0,
+      onQueueOfflineMutation: queueMutation,
+    }));
+    expect(await screen.findByText('GRN-1001')).toBeTruthy();
+    expect(procurementReads).toBeGreaterThan(1);
   });
 
   it('does not expose a receipt action when the server says the current user cannot receive goods', async () => {

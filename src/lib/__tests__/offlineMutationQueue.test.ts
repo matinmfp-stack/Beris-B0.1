@@ -1,0 +1,115 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flushOfflineMutationQueue } from '../apiClient.ts';
+import {
+  clearOfflineQueueItem,
+  enqueueOfflineMutation,
+  getOfflineQueue,
+  getSyncConflicts,
+  type OfflineScope,
+} from '../offline.ts';
+
+const scope: OfflineScope = { businessId: 'biz_grn', userId: 'usr_warehouse' };
+
+function response(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: () => 'application/json' },
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as unknown as Response;
+}
+
+describe('offline mutation queue replay', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it('replays a queued GRN with the original idempotency key and clears it only after success', async () => {
+    const body = {
+      poId: 'po_1',
+      supplierId: 'supplier_1',
+      warehouseId: 'wh_main',
+      lines: [{ productId: 'prd_glove', acceptedQty: 3, quarantinedQty: 1, damagedQty: 0, unitCostRial: 100_000 }],
+    };
+    const item = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/grns',
+      method: 'POST',
+      body,
+      idempotencyKey: 'idem_grn_001',
+      description: 'ثبت رسید کالا برای سفارش PO-1001',
+    }, scope);
+    const fetchMock = vi.fn(async () => response({ id: 'grn_1', number: 'GRN-1001' }));
+    vi.stubGlobal('fetch', fetchMock);
+    const onSyncedItem = vi.fn();
+
+    const synced = await flushOfflineMutationQueue({ token: 'session-token', scope, onSyncedItem });
+
+    expect(synced).toBe(1);
+    expect(fetchMock).toHaveBeenCalledWith('/api/enterprise/procurement/grns', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer session-token',
+        'Idempotency-Key': 'idem_grn_001',
+      },
+      body: JSON.stringify(body),
+    });
+    expect(onSyncedItem).toHaveBeenCalledWith(item, 0);
+    expect(getOfflineQueue(scope)).toHaveLength(0);
+    expect(getOfflineQueue({ businessId: 'another_business', userId: 'usr_warehouse' })).toHaveLength(0);
+  });
+
+  it('moves a 409 replay into the user-scoped conflict list', async () => {
+    const item = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/grns',
+      method: 'POST',
+      body: { poId: 'po_1' },
+      idempotencyKey: 'idem_grn_conflict',
+      description: 'رسید آفلاین دارای تعارض',
+    }, scope);
+    vi.stubGlobal('fetch', vi.fn(async () => response({
+      error: 'مانده سفارش تغییر کرده است.',
+      serverVersion: 4,
+      serverRecord: { id: 'po_1', version: 4 },
+    }, 409)));
+    const onConflictItem = vi.fn();
+
+    const synced = await flushOfflineMutationQueue({ token: 'session-token', scope, onConflictItem });
+
+    expect(synced).toBe(0);
+    expect(getOfflineQueue(scope)).toHaveLength(0);
+    expect(getSyncConflicts(scope)).toMatchObject([{
+      mutation: { id: item.id, idempotencyKey: 'idem_grn_conflict' },
+      errorMessage: 'مانده سفارش تغییر کرده است.',
+      serverVersion: 4,
+      serverRecord: { id: 'po_1', version: 4 },
+    }]);
+    expect(getSyncConflicts({ businessId: 'another_business', userId: 'usr_warehouse' })).toHaveLength(0);
+    expect(onConflictItem.mock.calls[0][0]).toHaveLength(1);
+  });
+
+  it('retains the queued mutation after a retryable server failure', async () => {
+    const item = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/grns',
+      method: 'POST',
+      body: { poId: 'po_1' },
+      idempotencyKey: 'idem_grn_retry',
+      description: 'رسید نیازمند تلاش دوباره',
+    }, scope);
+    vi.stubGlobal('fetch', vi.fn(async () => response({ error: 'موقتاً در دسترس نیست' }, 503)));
+
+    const synced = await flushOfflineMutationQueue({ token: 'session-token', scope });
+
+    expect(synced).toBe(0);
+    expect(getOfflineQueue(scope)).toMatchObject([{ id: item.id, retries: 1 }]);
+    clearOfflineQueueItem(item.id, scope);
+  });
+});
