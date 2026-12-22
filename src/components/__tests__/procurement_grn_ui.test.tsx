@@ -44,6 +44,40 @@ const workspace = {
   }],
 } as unknown as WorkspaceSnapshot;
 
+const offlineBuyerWorkspace = {
+  ...workspace,
+  authContext: {
+    userId: 'usr_buyer_1',
+    businessId: 'biz_1',
+    baseUserRole: 'buyer',
+    effectiveRoleId: 'buyer',
+    activeRoles: ['buyer'],
+    active: true,
+    isOwnerOrAdmin: false,
+    permissions: ['procurement.request.create'],
+    scopes: {
+      warehouseScope: 'all',
+      allowedWarehouseIds: [],
+      customerScope: 'all',
+      allowedCustomerGroupIds: [],
+      payrollAllowed: false,
+      costPriceAllowed: false,
+    },
+    limits: {
+      approvalLimitRial: 0,
+      requiresSecondApproverAboveRial: null,
+      canOverrideAfterHours: false,
+    },
+    moduleEntitlements: [],
+    resolvedAtIso: '2026-12-22T08:00:00.000Z',
+  },
+} as unknown as WorkspaceSnapshot;
+
+const offlineReadOnlyWorkspace = {
+  ...offlineBuyerWorkspace,
+  authContext: { ...offlineBuyerWorkspace.authContext!, permissions: [] },
+} as unknown as WorkspaceSnapshot;
+
 const procurement = {
   requisitions: [],
   orders: [{
@@ -88,6 +122,7 @@ interface OfflineQueueMutation {
 }
 
 interface ProcurementViewOverrides {
+  workspace?: WorkspaceSnapshot;
   isOffline?: boolean;
   authToken?: string | null;
   offlineScope?: OfflineScope;
@@ -149,6 +184,84 @@ describe('procurement goods receipt UI', () => {
     }));
     expect(await screen.findByText(/نسخه ذخیره‌شده‌ای از تدارکات برای این کاربر وجود ندارد/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('queues an authorized purchase requisition offline without posting it to the server', async () => {
+    localStorage.clear();
+    const scope: OfflineScope = { businessId: 'biz_1', userId: 'usr_buyer_1' };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
+        return mockResponse(procurement);
+      }
+      if (String(input) === '/api/enterprise/procurement/requisitions' && init?.method === 'POST') {
+        throw new Error('An offline purchase requisition must not be posted before reconnection.');
+      }
+      throw new Error('Unexpected request: ' + String(input));
+    });
+    const queueMutation = vi.fn((_mutation: OfflineQueueMutation) => 1);
+    const view = renderProcurement(fetchMock, {
+      workspace: offlineBuyerWorkspace,
+      offlineScope: scope,
+    });
+
+    await screen.findByText('PO-1001');
+    view.rerender(procurementView({
+      workspace: offlineBuyerWorkspace,
+      isOffline: true,
+      authToken: null,
+      offlineScope: scope,
+      pendingQueueCount: 0,
+      onQueueOfflineMutation: queueMutation,
+    }));
+
+    expect(await screen.findByTestId('offline-procurement-snapshot')).toBeTruthy();
+    const submit = screen.getByRole('button', { name: 'ثبت درخواست خرید' });
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.change(screen.getByPlaceholderText('تعداد'), { target: { value: '4' } });
+    fireEvent.change(screen.getByPlaceholderText('قیمت واحد برآوردی (ریال)'), { target: { value: '110000' } });
+    fireEvent.click(submit);
+
+    await waitFor(() => expect(queueMutation).toHaveBeenCalledTimes(1));
+    expect(queueMutation.mock.calls[0][0]).toMatchObject({
+      url: '/api/enterprise/procurement/requisitions',
+      method: 'POST',
+      idempotencyKey: expect.stringMatching(/^idem_/),
+      description: 'ثبت درخواست خرید برای دستکش نیتریل',
+      body: {
+        lines: [{ productId: 'prd_glove', qty: 4, unitPriceRial: 110_000 }],
+      },
+    });
+    expect(fetchMock.mock.calls.filter(([url, init]) =>
+      String(url) === '/api/enterprise/procurement/requisitions' && init?.method === 'POST'
+    )).toHaveLength(0);
+    expect(await screen.findByText(/درخواست خرید برای «دستکش نیتریل» در صف امن ذخیره شد/)).toBeTruthy();
+  });
+
+  it('does not allow an offline purchase requisition without the cached server permission', async () => {
+    localStorage.clear();
+    const scope: OfflineScope = { businessId: 'biz_1', userId: 'usr_buyer_1' };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input) === '/api/enterprise/procurement') return mockResponse(procurement);
+      throw new Error('Unexpected request: ' + String(input));
+    });
+    const queueMutation = vi.fn((_mutation: OfflineQueueMutation) => 1);
+    const view = renderProcurement(fetchMock, {
+      workspace: offlineReadOnlyWorkspace,
+      offlineScope: scope,
+    });
+
+    await screen.findByText('PO-1001');
+    view.rerender(procurementView({
+      workspace: offlineReadOnlyWorkspace,
+      isOffline: true,
+      authToken: null,
+      offlineScope: scope,
+      onQueueOfflineMutation: queueMutation,
+    }));
+
+    expect(await screen.findByTestId('offline-procurement-snapshot')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'ثبت درخواست خرید' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(queueMutation).not.toHaveBeenCalled();
   });
 
   it('opens the PO receipt sheet, edits accepted and quarantined quantities, then posts the exact scoped payload', async () => {

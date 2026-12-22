@@ -2442,14 +2442,29 @@ export default function App() {
                         offlineScope={offlineScope}
                         pendingQueueCount={pendingQueueCount}
                         onQueueOfflineMutation={(mutation) => {
-                          const nextQueue = enqueueOfflineMutation(mutation, offlineScope);
-                          setPendingQueueCount(nextQueue.length);
-                          const message = i18n.t(
-                            'رسید کالا به صف امن آفلاین اضافه شد؛ تا همگام‌سازی، موجودی تغییر نمی‌کند.',
-                            'Goods receipt saved to the secure offline queue; stock will not change until sync.'
-                          );
+                          enqueueOfflineMutation(mutation, offlineScope);
+                          const persistedQueue = getOfflineQueue(offlineScope);
+                          const persisted = persistedQueue.some((item) => item.idempotencyKey === mutation.idempotencyKey);
+                          if (!persisted) {
+                            showToast(i18n.t(
+                              'ذخیره در صف آفلاین ناموفق بود؛ فضای ذخیره‌سازی دستگاه را بررسی کنید.',
+                              'Could not persist the offline operation; check this device’s storage.'
+                            ));
+                            return -1;
+                          }
+                          setPendingQueueCount(persistedQueue.length);
+                          const isGrn = mutation.url === '/api/enterprise/procurement/grns';
+                          const message = isGrn
+                            ? i18n.t(
+                                'رسید کالا به صف امن آفلاین اضافه شد؛ تا همگام‌سازی، موجودی تغییر نمی‌کند.',
+                                'Goods receipt saved to the secure offline queue; stock will not change until sync.'
+                              )
+                            : i18n.t(
+                                mutation.description + ' به صف امن آفلاین اضافه شد؛ تا تأیید سرور سندی ثبت نمی‌شود.',
+                                mutation.description + ' was added to the secure offline queue; no document is posted until the server accepts it.'
+                              );
                           showToast(message);
-                          return nextQueue.length;
+                          return persistedQueue.length;
                         }}
                         onRefreshWorkspace={async () => {
                           if (token) if (token) await fetchWorkspace(token);
