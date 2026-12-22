@@ -228,7 +228,7 @@ export function AiInlineConversationPanel({
       }>(response, t('پاسخ دستیار دریافت نشد.', 'The assistant response could not be loaded.'));
 
       setConversationId(data.conversationId);
-      setConversationTitle((current) => current || question.slice(0, 80));
+      // Keep the header calm and generic; the user's question already appears in the thread.
       if (data.aiStatus) onAiStatusChange(data.aiStatus);
       setMessages((current) => current.concat([{
         id: 'assistant_' + Date.now(),
