@@ -180,9 +180,13 @@ export function TodayPulseView({
         : null,
     [workspace, currentUserId, userName, activeRoleId, today]
   );
-  const personalTodayItems = (personalBundle?.myDay ?? [])
-    .filter((item) => item.source === 'work_task' || item.source === 'pod_handoff' || item.source === 'draft_invoice')
-    .slice(0, 4);
+  const personalTodayItems = useMemo(
+    () =>
+      (personalBundle?.myDay ?? [])
+        .filter((item) => item.source === 'work_task' || item.source === 'pod_handoff' || item.source === 'draft_invoice')
+        .slice(0, 4),
+    [personalBundle]
+  );
 
   const liquidity = useMemo(
     () => computeLiquiditySummary(workspace.journalEntries, workspace.invoices, workspace.checks, today),
@@ -204,29 +208,63 @@ export function TodayPulseView({
     [workspace.invoices, workspace.products]
   );
 
-  const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced');
-  const overdueParties = partyBalances.filter((p) => p.maxOverdueDays > 0);
-  const draftInvoices = workspace.invoices.filter((i) => i.status === 'draft');
-  const recentConfirmed = workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3);
+  const bouncedChecks = useMemo(
+    () => workspace.checks.filter((c) => c.status === 'bounced'),
+    [workspace.checks]
+  );
+  const overdueParties = useMemo(
+    () => partyBalances.filter((p) => p.maxOverdueDays > 0),
+    [partyBalances]
+  );
+  const draftInvoices = useMemo(
+    () => workspace.invoices.filter((i) => i.status === 'draft'),
+    [workspace.invoices]
+  );
+  const recentConfirmed = useMemo(
+    () => workspace.invoices.filter((i) => i.status === 'confirmed').slice(0, 3),
+    [workspace.invoices]
+  );
 
-  const activePolicy = currentUserId
-    ? (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
-      workspace.userPolicies?.find((p) => p.userId === currentUserId)
-    : undefined;
+  const activePolicy = useMemo(
+    () =>
+      currentUserId
+        ? (workspace.activeUserPolicy?.userId === currentUserId ? workspace.activeUserPolicy : undefined) ??
+          workspace.userPolicies?.find((p) => p.userId === currentUserId)
+        : undefined,
+    [currentUserId, workspace.activeUserPolicy, workspace.userPolicies]
+  );
   const inShift = activePolicy ? isWithinShiftWindow(activePolicy.shift) : true;
   const roleTitle = ROLE_WORKSPACES[activeRoleId]?.titleFa ?? 'میز کار';
 
   const myTargetRial = activePolicy?.monthlyTargetRial ?? 0;
   const myCommissionPct = activePolicy?.commissionRatePct ?? 0;
-  const totalConfirmedSalesRial = currentUserId
-    ? workspace.invoices
-        .filter((i) => i.status === 'confirmed' && i.type === 'sale' && i.createdBy === currentUserId)
-        .reduce((s, i) => s + i.grandTotalRial, 0)
-    : 0;
+  const totalConfirmedSalesRial = useMemo(
+    () =>
+      currentUserId
+        ? workspace.invoices.reduce(
+            (sum, invoice) =>
+              invoice.status === 'confirmed' &&
+              invoice.type === 'sale' &&
+              invoice.createdBy === currentUserId
+                ? sum + invoice.grandTotalRial
+                : sum,
+            0
+          )
+        : 0,
+    [currentUserId, workspace.invoices]
+  );
   const targetPct =
     myTargetRial > 0 ? Math.min(100, Math.round((totalConfirmedSalesRial / myTargetRial) * 100)) : 0;
 
-  const majorDraft = [...draftInvoices].sort((a, b) => b.grandTotalRial - a.grandTotalRial)[0] ?? null;
+  const majorDraft = useMemo(
+    () =>
+      draftInvoices.reduce<InvoiceRecord | null>(
+        (highest, invoice) =>
+          !highest || invoice.grandTotalRial > highest.grandTotalRial ? invoice : highest,
+        null
+      ),
+    [draftInvoices]
+  );
   const quickActions = useMemo(() => getQuickActionsForRole(activeRoleId), [activeRoleId]);
 
   const handleTriggerQuickAction = (kind: QuickActionKind) => {
