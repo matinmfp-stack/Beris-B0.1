@@ -33,6 +33,8 @@ interface AiDockProps {
   onOpenAiWorkspace?: () => void;
   sidebarCollapsed?: boolean;
   isEn?: boolean;
+  /** Hides duplicate text entry when the global command surface owns input. */
+  commandEntryInHeader?: boolean;
 }
 
 const WAVE_BARS = [
@@ -137,6 +139,7 @@ export function AiDock({
   onOpenAiWorkspace,
   sidebarCollapsed = false,
   isEn = false,
+  commandEntryInHeader = false,
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const [minimized, setMinimized] = useState(false);
@@ -167,11 +170,12 @@ export function AiDock({
     };
   }, [trayOpen]);
 
-  // Dedicated shortcut Alt+A or Ctrl+J focuses the bottom AI Command Console
+  // When the header owns command entry, Ctrl+J is handled by GlobalSearchBar.
+  // Keep Alt+A available for the bottom capability tray.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const wantsFocus =
-        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') ||
+        (!commandEntryInHeader && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') ||
         (e.altKey && e.key.toLowerCase() === 'a');
       if (wantsFocus) {
         e.preventDefault();
@@ -181,7 +185,7 @@ export function AiDock({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [commandEntryInHeader]);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -536,6 +540,11 @@ export function AiDock({
                       </div>
                     </div>
                   </div>
+                ) : commandEntryInHeader ? (
+                  <div className="w-full flex items-center gap-2 py-1 min-w-0 text-[11px] text-[var(--text-secondary)]">
+                    <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
+                    <span className="truncate">{tr('فرمان‌ها از کادر واحد بالای صفحه ارسال می‌شوند', 'Commands are sent from the unified field above')}</span>
+                  </div>
                 ) : (
                   <div className="w-full flex items-center gap-1.5 min-w-0">
                     <input
@@ -577,6 +586,7 @@ export function AiDock({
 
               {/* RTL END (Left side): Prominent rounded teal 'اجرا' + Send icon button (matches screenshot) */}
               <div className="flex items-center gap-1 shrink-0">
+                {!commandEntryInHeader && (
                 <button
                   type="submit"
                   disabled={!hasText || commandBusy || isRecordingVoice}
@@ -599,6 +609,7 @@ export function AiDock({
                   )}
                   <span>{tr('اجرا', 'Run')}</span>
                 </button>
+                )}
 
                 {/* Subtle Minimize toggle */}
                 <button

@@ -289,7 +289,6 @@ export function OsShellLayout({
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
-  const [searchInput, setSearchInput] = useState('');
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
   const activeUiMode: 'simple' | 'pro' = hasProvider
@@ -423,10 +422,8 @@ export function OsShellLayout({
           : null;
 
   const handleSearchInputChange = (val: string) => {
-    setSearchInput(val);
-    if (onSearchQueryChange) {
-      onSearchQueryChange(val);
-    }
+    onCommandInputChange(val);
+    onSearchQueryChange?.(val);
   };
 
   const handleNavClick = (pillar: OsPillarId, subTarget?: string) => {
@@ -850,7 +847,7 @@ export function OsShellLayout({
               <div className="flex-1 min-w-0 w-full max-w-[540px] mx-auto">
                 <div className="glass-pill rounded-full h-[46px] sm:h-[48px] px-3 sm:px-4 flex items-center w-full">
                   <GlobalSearchBar
-                    value={searchInput}
+                    value={commandInput}
                     onChange={handleSearchInputChange}
                     onSearchQueryChange={onSearchQueryChange}
                     onOpenResult={(item) => {
@@ -864,6 +861,8 @@ export function OsShellLayout({
                     businessId={activeBusinessId}
                     userId={hasProvider ? ctx.activeUser?.id : userName}
                     isEn={isEn}
+                    commandBusy={commandBusy}
+                    onSubmitCommand={onSubmitCommand}
                   />
                 </div>
               </div>
@@ -1116,6 +1115,7 @@ export function OsShellLayout({
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
+          commandEntryInHeader
         />
       </div>
 
