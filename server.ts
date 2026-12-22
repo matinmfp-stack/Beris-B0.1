@@ -20,6 +20,7 @@ import {
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
 import { persianMatch } from './src/engine/persian.ts';
+import { normalizePersianTight } from './src/engine/persian.ts';
 import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import type {
   CheckRecord,
@@ -2224,9 +2225,15 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
         ? 'supplier'
         : 'customer';
-    const matchedParty = parties.find(
-      (p) => (p.type === expectedPartyType || p.type === 'both') && persianMatch(p.name, extracted.partyName)
-    );
+    const normalizedPartyName = normalizePersianTight(String(extracted.partyName ?? ''));
+    const matchingPartyCandidates = normalizedPartyName
+      ? parties.filter(
+          (p) =>
+            (p.type === expectedPartyType || p.type === 'both') &&
+            normalizePersianTight(p.name) === normalizedPartyName
+        )
+      : [];
+    const matchedParty = matchingPartyCandidates.length === 1 ? matchingPartyCandidates[0] : undefined;
     const reviewedLines = extracted.lines.map((line) => ({
       ...line,
       ...(extracted.invoiceType === 'purchase'
@@ -2245,7 +2252,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
             partyId: matchedParty?.id ?? 'unknown',
             issueDateIso: extracted.issueDateIso,
             dueDateIso: extracted.issueDateIso,
-            lines: reviewedLines.map((l) => ({
+            lines: extracted.lines.map((l) => ({
               description: l.description,
               qty: l.qty,
               unit: l.unit,

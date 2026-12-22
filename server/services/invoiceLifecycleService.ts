@@ -1998,7 +1998,7 @@ export function resolveReviewItemTx(
       `INSERT INTO invoices (
         id, business_id, number, type, status, party_id, party_name,
         issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at, doc_kind, version, updated_at
-      ) VALUES (?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
     ).run(
       inv.id,
       inv.businessId,
