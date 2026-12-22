@@ -387,6 +387,7 @@ export function AiInlineConversationPanel({
     subTarget?: string;
     scan?: boolean;
     historical?: boolean;
+    settings?: string;
   }> = activeWorkspace === 'business_space' && activeSubTab === 'purchases'
     ? [
         { label: t('عکس فوری فاکتور خرید', 'Capture supplier invoice'), scan: true },
@@ -394,6 +395,7 @@ export function AiInlineConversationPanel({
       ]
     : activeWorkspace === 'business_space' && activeSubTab === 'inventory'
       ? [
+          { label: t('ثبت رسید کالا (GRN)', 'Post goods receipt (GRN)'), settings: 'enterprise' },
           { label: t('میز تحویل بین تیمی', 'Warehouse handoff desk'), hub: 'work_center', subTarget: 'pods' },
           { label: t('تحلیل کمبود و انقضا', 'Stock and expiry review'), prompt: t('موجودی زیر نقطه سفارش، بچ‌های نزدیک انقضا و اقلام دارای مغایرت را بر اساس داده قطعی انبار مرتب کن.', 'Review low-stock items, batches near expiry and stock discrepancies using verified inventory data.') },
         ]
@@ -409,8 +411,13 @@ export function AiInlineConversationPanel({
                 : []),
               { label: t('بررسی مغایرت‌های مالی', 'Review financial discrepancies'), prompt: t('مغایرت‌های مالی، اسناد تکراری و موارد نیازمند تطبیق را با شواهد و مسیر سند گزارش کن؛ هیچ عددی را حدس نزن.', 'Review financial discrepancies, duplicate documents and reconciliation issues with evidence and source trace. Never guess any figures.') },
             ]
-          : activeWorkspace === 'work_center' && activeSubTab === 'ocr'
+          : activeWorkspace === 'business_space' && activeSubTab === 'review'
             ? [
+                { label: t('ارجاع سند خرید به انبار', 'Handoff purchase document to warehouse'), hub: 'work_center', subTarget: 'pods' },
+                { label: t('بازبینی OCR و اسناد استخراج‌شده', 'Review OCR documents'), hub: 'work_center', subTarget: 'approvals' },
+              ]
+            : activeWorkspace === 'work_center' && activeSubTab === 'ocr'
+              ? [
                 { label: t('بازبینی اسناد استخراج‌شده', 'Review extracted documents'), hub: 'work_center', subTarget: 'approvals' },
                 { label: t('ارجاع به انبار', 'Handoff to warehouse'), hub: 'work_center', subTarget: 'pods' },
               ]
@@ -553,6 +560,7 @@ export function AiInlineConversationPanel({
                     else if (action.scan) onTriggerScan();
                     else if (action.historical) onOpenHistoricalDocuments?.();
                     else if (action.hub) onNavigateHub(action.hub, action.subTarget);
+                    else if (action.settings) onNavigate('settings', action.settings);
                   }}
                   className="min-h-[32px] px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/35 text-[10px] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
                 >
