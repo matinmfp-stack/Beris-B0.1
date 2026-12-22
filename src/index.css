@@ -632,3 +632,39 @@ body {
 .beris-deferred-content { content-visibility: auto; contain-intrinsic-size: auto 380px; }
 @media (prefers-reduced-motion: reduce) { .ai-dock-orb::after { animation: none !important; } }
 
+
+
+/* Field Mode: high-clarity, touch-first workflows shared by mobile and desktop Simple mode. */
+.field-mode-home {
+  width: 100%;
+  max-width: 1120px;
+  margin-inline: auto;
+}
+.field-mode-action {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+.field-mode-action:active {
+  transform: translateY(1px) scale(0.99);
+}
+.field-mode-step {
+  min-width: 0;
+}
+.field-mode-step button {
+  touch-action: manipulation;
+}
+@media (max-width: 767px) {
+  .field-mode-home {
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  }
+  .field-mode-home .field-mode-action {
+    min-height: 82px;
+    padding: 12px;
+  }
+  .field-mode-guide {
+    border-radius: 20px;
+  }
+  .field-mode-guide .field-mode-step {
+    min-height: 118px;
+  }
+}

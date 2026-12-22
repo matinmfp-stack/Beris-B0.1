@@ -308,6 +308,67 @@ describe('Phase 2B: Intelligent Home & Role-Aware Personal Workspace', () => {
     expect(buyerBundle.kpis.some((k) => k.id === 'kpi_match_issues')).toBe(true);
   });
 
+  it('uses the compact role-based field home on mobile even when desktop mode is Pro', async () => {
+    const ws = createFixture();
+    window.localStorage.clear();
+    const previousDescriptor = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: query === '(max-width: 767px)',
+        media: query,
+        onchange: null,
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      })),
+    });
+
+    try {
+      render(
+        <WorkspaceProvider
+          activeUser={{ id: 'u_owner', name: 'مدیر آریا', role: 'owner' }}
+          activeRoleId="admin"
+          canSwitchDemoRole={false}
+          activeOrganization={{ id: 'biz_2b', name: ws.business.name }}
+          warehouses={ws.warehouses}
+          enabledModules={['medical_supplies']}
+        >
+          <TodayPulseView
+            workspace={ws}
+            userName="مدیر آریا"
+            activeRoleId="admin"
+            uiMode="pro"
+            onOpenPillar={vi.fn()}
+            onOpenQuickScan={vi.fn()}
+            onOpenNewSale={vi.fn()}
+            onOpenAdvisor={vi.fn()}
+            onConfirmDraft={vi.fn()}
+            onDiscardDraft={vi.fn()}
+            onReverseInvoice={vi.fn()}
+            onInspectTrace={vi.fn()}
+            onSelectInvoice={vi.fn()}
+            showBriefing={false}
+          />
+        </WorkspaceProvider>
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId('beris-field-mode-home').getAttribute('data-experience-mode')).toBe('mobile-field');
+      });
+      expect(screen.getByTestId('simple-workspace-guide-ceo')).toBeTruthy();
+      expect(screen.getByRole('region', { name: 'عملیات سریع' })).toBeTruthy();
+      expect(screen.queryByLabelText('نبض کسب‌وکار')).toBeNull();
+      expect(screen.queryByText('نمای حرفه‌ای')).toBeNull();
+    } finally {
+      if (previousDescriptor) Object.defineProperty(window, 'matchMedia', previousDescriptor);
+      else Reflect.deleteProperty(window, 'matchMedia');
+    }
+  });
+
   it('opens ContextualPanel with formula and source trace when clicking a Home KPI', () => {
     const ws = createFixture();
     render(

@@ -199,9 +199,11 @@ describe('Phase 2A: Production Shell, Registry, Context, Palette, Quick Create &
     const saved = window.localStorage.getItem('beris.shell.prefs.biz_test.u1.admin');
     expect(saved).toContain('"sidebarCollapsed":true');
 
-    // Open mobile navigation drawer and verify all permitted sections are accessible
+    // Mobile drawer is a focused field menu, not the full professional module directory.
     fireEvent.click(screen.getByRole('button', { name: 'باز کردن منوی ناوبری' }));
-    expect(screen.getByRole('navigation', { name: 'منوی کامل موبایل' })).toBeTruthy();
+    expect(screen.getByRole('navigation', { name: 'منوی عملیات سریع' })).toBeTruthy();
+    expect(screen.queryByRole('navigation', { name: 'منوی کامل موبایل' })).toBeNull();
+    expect(screen.getByText('فقط مسیرهای اصلی و مجاز نقش شما در موبایل نمایش داده می‌شود.')).toBeTruthy();
 
     unmount();
 
