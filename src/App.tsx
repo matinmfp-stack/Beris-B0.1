@@ -68,6 +68,7 @@ import type {
 import type { WorkNotification } from './types/workCenter.ts';
 import { buildI18nValue, I18nContext } from './i18n/index.tsx';
 import { OfflineGrnConflictCard } from './components/OfflineGrnConflictCard.tsx';
+import { OfflinePurchaseRequisitionConflictCard } from './components/OfflinePurchaseRequisitionConflictCard.tsx';
 import {
   type AssistantDraftPreview,
   type CheckPrefill,
@@ -2848,7 +2849,32 @@ export default function App() {
                 </div>
                 <div className="space-y-3 max-h-80 overflow-y-auto">
                   {syncConflicts.map((c) => (
-                    c.mutation.url === '/api/enterprise/procurement/grns' ? (
+                    c.mutation.url === '/api/enterprise/procurement/requisitions' ? (
+                      <OfflinePurchaseRequisitionConflictCard
+                        key={c.mutation.id}
+                        conflict={c}
+                        products={workspace.products.map((product) => ({ id: product.id, name: product.name }))}
+                        canRetry={!isOffline}
+                        onRetry={async (body) => {
+                          try {
+                            // Re-submit a user-reviewed requisition with a fresh idempotency key.
+                            // Server-side permissions and validation remain authoritative.
+                            await apiMutate(c.mutation.url, c.mutation.method, body, c.mutation.description);
+                            const next = dismissSyncConflict(c.mutation.id, offlineScope);
+                            setSyncConflicts(next);
+                            if (next.length === 0) setConflictModalOpen(false);
+                            showToast(i18n.t('درخواست خرید اصلاح‌شده با موفقیت ارسال شد ✓', 'Revised purchase requisition submitted ✓'));
+                          } catch (err) {
+                            showToast(err instanceof Error ? err.message : i18n.t('خطا در ارسال درخواست خرید اصلاح‌شده.', 'Could not submit the revised purchase requisition.'));
+                          }
+                        }}
+                        onDiscard={() => {
+                          const next = dismissSyncConflict(c.mutation.id, offlineScope);
+                          setSyncConflicts(next);
+                          if (next.length === 0) setConflictModalOpen(false);
+                        }}
+                      />
+                    ) : c.mutation.url === '/api/enterprise/procurement/grns' ? (
                       <OfflineGrnConflictCard
                         key={c.mutation.id}
                         conflict={c}
