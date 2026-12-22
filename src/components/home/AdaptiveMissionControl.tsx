@@ -46,7 +46,9 @@ export function AdaptiveMissionControl({
   onInspectTrace,
 }: AdaptiveMissionControlProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
-  const topPriorities = priorities.slice(0, 3);
+  // Expiry has a dedicated FEFO widget and may also appear in personal work.
+  // Keep the same operational signal from being repeated in the new overview.
+  const topPriorities = priorities.filter((item) => item.kind !== 'expiry').slice(0, 3);
   const topAlerts = alerts.slice(0, 2);
   const leadInsight = insights[0];
   const recentActivities = activities.slice(0, 2);

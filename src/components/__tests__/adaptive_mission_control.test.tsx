@@ -126,6 +126,28 @@ describe('Adaptive Mission Control', () => {
     expect(onInspectTrace).toHaveBeenCalledWith(trace);
   });
 
+  it('does not repeat FEFO expiry items already shown in the specialist inventory feed', () => {
+    const expiryPriority = {
+      ...priority,
+      id: 'priority-expiry-1',
+      kind: 'expiry',
+      titleFa: '۱ بچ نزدیک به انقضا',
+      titleEn: '1 batch nearing expiry',
+    } as unknown as HomePriorityItem;
+    render(
+      <AdaptiveMissionControl
+        priorities={[expiryPriority]}
+        alerts={[]}
+        insights={[]}
+        activities={[]}
+        isEn={false}
+        onOpenTarget={vi.fn()}
+        onInspectTrace={vi.fn()}
+      />
+    );
+    expect(screen.queryByText('۱ بچ نزدیک به انقضا')).toBeNull();
+  });
+
   it('uses an honest empty state when there are no visible signals', () => {
     render(
       <AdaptiveMissionControl
