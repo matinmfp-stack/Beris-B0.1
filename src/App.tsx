@@ -2885,6 +2885,13 @@ export default function App() {
                         key={c.mutation.id}
                         conflict={c}
                         products={workspace.products}
+                        canRetry={Boolean(
+                          !isOffline &&
+                          workspace.authContext?.active === true &&
+                          workspace.authContext.businessId === offlineScope?.businessId &&
+                          workspace.authContext.userId === offlineScope?.userId &&
+                          workspace.authContext.permissions.includes('inventory.receipt.confirm')
+                        )}
                         onRetry={async (body) => {
                           try {
                             // A revised receipt is a new user-confirmed request with a fresh idempotency key.
