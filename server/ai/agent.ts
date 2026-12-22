@@ -75,6 +75,12 @@ export interface BusinessAgentResponse {
   aiStatus?: AiRuntimeStatus;
   reply: string;
   toolsUsed: string[];
+  executionMetrics?: {
+    modelRoundTrips: number;
+    modelExecutionMs: number;
+    toolExecutionMs: number;
+    toolCalls: number;
+  };
   preparedDraft?: AgentDraftPreview;
   memorySaved?: AiMemoryItem;
   suggestedActions: Array<{
@@ -842,6 +848,8 @@ export async function runBusinessAgent(params: {
     };
   }
 
+  const executionMetrics = { modelRoundTrips: 0, modelExecutionMs: 0, toolExecutionMs: 0, toolCalls: 0 };
+
   try {
     const client = createGeminiClient(apiKey);
 
@@ -908,6 +916,7 @@ export async function runBusinessAgent(params: {
 
     let finalReply = '';
     for (let step = 0; step < 4; step++) {
+      const modelStartedAt = performance.now();
       const interaction = await client.interactions.create({
         model: AI_MODELS.agent,
         input: currentInput as Parameters<typeof client.interactions.create>[0]['input'],
@@ -926,16 +935,20 @@ export async function runBusinessAgent(params: {
         }) as Parameters<typeof client.interactions.create>[0]['tools'],
         store: false,
       });
+      executionMetrics.modelRoundTrips += 1;
+      executionMetrics.modelExecutionMs += Math.max(0, Math.round(performance.now() - modelStartedAt));
 
       const functionCalls = (interaction.steps ?? []).filter(
         (s): s is Extract<typeof s, { type: 'function_call' }> => s.type === 'function_call'
       );
 
+      executionMetrics.toolCalls += functionCalls.length;
       if (functionCalls.length === 0) {
         finalReply = (interaction.output_text ?? '').trim();
         break;
       }
 
+      const toolsStartedAt = performance.now();
       const resultSteps = functionCalls.map((call) => {
         const name = call.name ?? 'unknown';
         toolsUsed.push(name);
@@ -979,6 +992,7 @@ export async function runBusinessAgent(params: {
           result: JSON.stringify(output),
         };
       });
+      executionMetrics.toolExecutionMs += Math.max(0, Math.round(performance.now() - toolsStartedAt));
 
       accumulatedHistory.push(...(interaction.steps ?? []), ...resultSteps);
       currentInput = accumulatedHistory;
@@ -1042,6 +1056,7 @@ export async function runBusinessAgent(params: {
       aiStatus,
       reply: finalReply,
       toolsUsed: Array.from(new Set(toolsUsed)),
+      executionMetrics,
       preparedDraft: state.preparedDraft,
       memorySaved: state.memorySaved,
       suggestedActions:
