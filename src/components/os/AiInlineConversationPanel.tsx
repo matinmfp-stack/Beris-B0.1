@@ -590,7 +590,7 @@ export function AiInlineConversationPanel({
                     {typeof message.processingMs === 'number' && (
                       <span className="inline-flex items-center gap-1">
                         <Clock3 className="w-3 h-3" />
-                        {(message.processingMs / 1000).toFixed(1)}s
+                        {(Math.round(message.processingMs / 100) / 10).toFixed(1)}s
                       </span>
                     )}
                   </div>
