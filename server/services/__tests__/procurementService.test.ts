@@ -5,6 +5,7 @@ import {
   createPurchaseOrderTx,
   postGoodsReceiptTx,
   runThreeWayMatchTx,
+  resolveQualityInspectionTx,
 } from '../procurementService.ts';
 import { HttpServiceError } from '../invoiceLifecycleService.ts';
 
@@ -367,6 +368,26 @@ describe('purchase order goods receipt integrity', () => {
     expect(result.discrepancies.map((item) => item.kind)).toEqual(
       expect.arrayContaining(['qty_mismatch', 'price_mismatch', 'receipt_invoice_price_mismatch'])
     );
+  });
+
+  it('marks a GRN as posted after its final quality inspection is resolved', () => {
+    db = makeDatabase();
+    const po = createOrder(db, 4);
+    const grn = postGoodsReceiptTx(db, actor, receipt({
+      poId: po.id,
+      lines: [{ productId: 'prd_glove', acceptedQty: 3, quarantinedQty: 1, damagedQty: 0, unitCostRial: 100_000 }],
+    }));
+    expect(grn.status).toBe('qc_pending');
+    const inspection = db.prepare(
+      "SELECT id FROM quality_inspections WHERE source_type = 'grn' AND source_id = ? AND status = 'pending'"
+    ).get(grn.id) as { id: string };
+    resolveQualityInspectionTx(db!, actor, {
+      inspectionId: inspection.id,
+      acceptedQty: 1,
+      damagedQty: 0,
+    });
+    const storedGrn = db.prepare('SELECT status FROM goods_receipt_notes WHERE id = ?').get(grn.id) as { status: string };
+    expect(storedGrn.status).toBe('posted');
   });
 
   it('blocks matching while the selected GRN still has pending quality inspections', () => {
