@@ -365,7 +365,7 @@ export function AiInlineConversationPanel({
   useEffect(() => {
     if (!open) return;
     const node = scrollRef.current;
-    if (node) node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
+    if (node && typeof node.scrollTo === 'function') node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
   }, [messages, busy, open, historyOpen]);
 
   const filteredHistory = historyItems.filter((item) => {
