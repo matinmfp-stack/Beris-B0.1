@@ -543,7 +543,7 @@ export function AiInlineConversationPanel({
         <>
           {messages.length <= 1 && quickActions.length > 0 && (
             <div className="px-3.5 pt-3 flex flex-wrap gap-1.5" data-testid="ai-context-actions">
-              {quickActions.map((action, index) => (
+              {quickActions.map((action) => (
                 <button
                   key={action.label}
                   type="button"
