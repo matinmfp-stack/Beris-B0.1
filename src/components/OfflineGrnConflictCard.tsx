@@ -130,6 +130,7 @@ export function OfflineGrnConflictCard({
           <div className="mt-1 text-[var(--status-danger)]">{conflict.errorMessage}</div>
           <div className="mt-1 text-[10px] text-[var(--text-secondary)]">
             {t('نسخه فعلی سرور:', 'Current server version:')} v{conflict.serverVersion ?? '?'}
+            {conflict.statusCode ? ' · HTTP ' + conflict.statusCode : ''}
             {' · '}
             {new Date(conflict.detectedAt).toLocaleString(t('fa-IR', 'en-US'))}
           </div>
