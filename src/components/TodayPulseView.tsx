@@ -52,6 +52,7 @@ import {
 import { OnboardingGuideCard } from './experience/OnboardingGuideCard.tsx';
 import { GlassCard, GlassSheet, InlineDecisionTwin } from './os/GlassPrimitives.tsx';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
+import { AdaptiveMissionControl } from './home/AdaptiveMissionControl.tsx';
 
 export type QuickActionKind =
   | 'sale'
@@ -374,6 +375,16 @@ export function TodayPulseView({
           </div>
         </div>
       </GlassCard>
+
+      <AdaptiveMissionControl
+        priorities={bundle.priorities}
+        alerts={bundle.alerts}
+        insights={bundle.insights}
+        activities={bundle.activities}
+        isEn={isEn}
+        onOpenTarget={onOpenPillar}
+        onInspectTrace={onInspectTrace}
+      />
 
       {/* Business Pulse: Role-Scoped KPIs (Click opens ContextualPanel with full Source Trace) */}
       <section aria-label={t('نبض کسب‌وکار', 'Business Pulse')} className="space-y-2.5">
