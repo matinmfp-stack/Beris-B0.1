@@ -25,6 +25,7 @@ interface OfflineGrnConflictCardProps {
   conflict: SyncConflictItem;
   products: Array<{ id: string; name: string }>;
   busy?: boolean;
+  canRetry?: boolean;
   onRetry: (body: OfflineGrnPayload) => Promise<void>;
   onDiscard: () => void;
 }
@@ -73,6 +74,7 @@ export function OfflineGrnConflictCard({
   conflict,
   products,
   busy = false,
+  canRetry = true,
   onRetry,
   onDiscard,
 }: OfflineGrnConflictCardProps) {
@@ -186,7 +188,7 @@ export function OfflineGrnConflictCard({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              disabled={!valid || isBusy}
+              disabled={!valid || isBusy || !canRetry}
               onClick={() => void handleRetry()}
               className="min-h-[36px] px-3 rounded-xl bg-[var(--brand-primary)] text-white font-semibold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
             >
