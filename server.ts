@@ -2541,6 +2541,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         selectedEntityId: typeof rawUi.selectedEntityId === 'string' ? rawUi.selectedEntityId.slice(0, 80) : undefined,
       },
     });
+    const processingMs = Math.max(0, Math.round(performance.now() - requestStartedAt));
     const assistantSaved = appendAiAssistantMessage(db, {
       ...owner,
       conversationId,
@@ -2554,6 +2555,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         preparedDraft: result.preparedDraft ?? null,
         memorySaved: result.memorySaved ?? null,
         aiStatus: result.aiStatus ?? null,
+        processingMs,
       },
     });
     if (!assistantSaved) {
@@ -2587,7 +2589,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       toolsUsed: result.toolsUsed,
       preparedDraft: result.preparedDraft,
       memorySaved: result.memorySaved,
-      processingMs: Math.max(0, Math.round(performance.now() - requestStartedAt)),
+      processingMs,
     });
   } catch (err) {
     appendAiAssistantMessage(db, {
