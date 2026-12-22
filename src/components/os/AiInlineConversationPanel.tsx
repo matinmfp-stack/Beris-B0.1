@@ -120,6 +120,7 @@ export function AiInlineConversationPanel({
   onClose,
 }: AiInlineConversationPanelProps) {
   const { t, formatMoney, formatDate, formatNum } = useI18n();
+  const isEn = lang === 'en';
   const [messages, setMessages] = useState<InlineMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [conversationTitle, setConversationTitle] = useState('');
@@ -135,6 +136,7 @@ export function AiInlineConversationPanel({
   const handledQuestionRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const busyRef = useRef(false);
+  const conversationHydratingRef = useRef(true);
 
   const welcomeMessage = useCallback((): InlineMessage => ({
     id: 'beris-inline-welcome',
@@ -306,6 +308,7 @@ export function AiInlineConversationPanel({
     if (!open || !token) return;
     let active = true;
     const controller = new AbortController();
+    conversationHydratingRef.current = true;
     setLoadingConversation(true);
     setError(null);
     fetch('/api/ai/advisor/conversation/latest', {
@@ -334,7 +337,10 @@ export function AiInlineConversationPanel({
         setMessages([welcomeMessage()]);
       })
       .finally(() => {
-        if (active) setLoadingConversation(false);
+        if (active) {
+          conversationHydratingRef.current = false;
+          setLoadingConversation(false);
+        }
       });
     return () => {
       active = false;
@@ -344,7 +350,7 @@ export function AiInlineConversationPanel({
 
   // Open the user request from the dock only after the latest thread is ready.
   useEffect(() => {
-    if (!open || !queuedQuestion || loadingConversation || busy || !token) return;
+    if (!open || !queuedQuestion || conversationHydratingRef.current || loadingConversation || busy || !token) return;
     if (handledQuestionRef.current === queuedQuestion.id) return;
     handledQuestionRef.current = queuedQuestion.id;
     onQuestionConsumed(queuedQuestion.id);
