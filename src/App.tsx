@@ -2854,7 +2854,13 @@ export default function App() {
                         key={c.mutation.id}
                         conflict={c}
                         products={workspace.products.map((product) => ({ id: product.id, name: product.name }))}
-                        canRetry={!isOffline}
+                        canRetry={Boolean(
+                          !isOffline &&
+                          workspace.authContext?.active === true &&
+                          workspace.authContext.businessId === offlineScope?.businessId &&
+                          workspace.authContext.userId === offlineScope?.userId &&
+                          workspace.authContext.permissions.includes('procurement.request.create')
+                        )}
                         onRetry={async (body) => {
                           try {
                             // Re-submit a user-reviewed requisition with a fresh idempotency key.
@@ -2907,10 +2913,17 @@ export default function App() {
                         <div className="text-[var(--status-danger)]">{c.errorMessage}</div>
                         <div className="text-[var(--text-secondary)]">
                           {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
+                          {c.statusCode ? ' · HTTP ' + c.statusCode : ''}
                         </div>
+                        {c.statusCode && c.statusCode !== 409 && (
+                          <p className="text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                            {i18n.t('این درخواست با خطای اعتبارسنجی یا دسترسی رد شده است؛ payload قدیمی خودکار تکرار نمی‌شود. از فرم اصلی اصلاح کنید یا تغییر محلی را کنار بگذارید.', 'The server rejected this request for validation or permission reasons. The old payload will not be replayed automatically. Correct it in the original form or discard the local change.')}
+                          </p>
+                        )}
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
+                            disabled={Boolean(c.statusCode && c.statusCode !== 409)}
                             onClick={async () => {
                               try {
                                 await apiMutate(
