@@ -618,7 +618,8 @@ export function PhotoReviewView({
 
             {/* Approval / Reject buttons */}
             {activeItem.status === 'pending' && (
-              {activeItem.invoiceType === 'purchase' && (
+              <>
+                {activeItem.invoiceType === 'purchase' && (
                 <p className="text-[11px] text-[var(--text-secondary)]">
                   پس از تأیید، فاکتور به‌صورت پیش‌نویس مالی ذخیره می‌شود. ورود تعداد و ارزش موجودی فقط با رسید کالا (GRN) انجام خواهد شد.
                 </p>
@@ -659,7 +660,8 @@ export function PhotoReviewView({
                   <Trash2 className="w-4 h-4" />
                   <span>رد</span>
                 </button>
-              </div>
+                </div>
+              </>
             )}
 
             {/* Handoff verified OCR invoice straight to WorkPod (e.g. buyer -> warehouse) */}
