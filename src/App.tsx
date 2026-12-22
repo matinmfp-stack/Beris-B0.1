@@ -593,7 +593,7 @@ export default function App() {
           setConflictModalOpen(true);
         },
       });
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
       if (syncedCount > 0) {
         showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
       }
@@ -725,7 +725,7 @@ export default function App() {
       idempotencyKey,
     });
     if (token) {
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
     }
     return data;
   };
@@ -960,7 +960,7 @@ export default function App() {
       if (data.aiStatus) {
         setAiStatus(data.aiStatus);
       }
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
       navigateTo('business', 'review');
       showToast(i18n.t('تصویر فاکتور به صف بررسی اضافه شد.', 'Invoice photo added to review queue.'));
     } catch (err) {
@@ -1754,7 +1754,7 @@ export default function App() {
                           else navigateTo('business', target);
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) await fetchWorkspace(token);
+                          if (token) if (token) await fetchWorkspace(token);
                         }}
                         onToast={(msg) => showToast(msg)}
                       />
@@ -2087,7 +2087,7 @@ export default function App() {
                         />
                         <WarehouseAndMedicalView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         activeRoleId={effectiveRoleId}
                         searchQuery={searchQuery}
                         initialSelectedProductId={selectedProductIdForCatalog}
@@ -2151,7 +2151,7 @@ export default function App() {
                           showToast(i18n.t('سفارش خرید آماده و منتظر تأیید شماست ✓', 'Purchase order draft created ✓'));
                         }}
                         onRefreshWorkspace={async () => {
-                          await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                       />
                       </div>
@@ -2289,7 +2289,7 @@ export default function App() {
                     {financeSubTab === 'accountant' && (
                       <AccountantView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         onUpdatePeriodLock={async (lockedUntilIso) => {
                           await apiMutate('/api/settings', 'POST', { lockedUntilIso }, 'تغییر قفل دوره مالی');
                           showToast(lockedUntilIso ? 'دوره مالی قفل شد ✓' : 'قفل دوره باز شد ✓');
@@ -2304,9 +2304,9 @@ export default function App() {
                     {financeSubTab === 'hr_assets' && hrOrAssetsEnabled && (
                       <HrAndAssetsView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         onRefreshWorkspace={async () => {
-                          await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                         onToast={(msg) => showToast(msg)}
                         onCreatePayrollRun={async (periodJalali, adjustmentsByEmployee) => {
@@ -2339,14 +2339,18 @@ export default function App() {
                     <GovernanceIntelligencePanel mode="intelligence" workspace={workspace} />
                     <AnalyticsCenterView
                       workspace={workspace}
-                      token={token}
+                      token={token ?? ''}
                       activeSubTab={analyticsSubTab}
                       onChangeSubTab={setAnalyticsSubTab}
                       onInspectTrace={(trace) => setDetailItem({ kind: 'trace', trace })}
                       onRefreshWorkspace={async () => {
-                        await fetchWorkspace(token);
+                        if (token) await fetchWorkspace(token);
                       }}
                       onDownloadBackup={() => {
+                        if (!token) {
+                          showToast(i18n.t('برای دریافت نسخه پشتیبان دوباره متصل شوید.', 'Reconnect to download a backup.'));
+                          return;
+                        }
                         fetch('/api/backup/export', { headers: { Authorization: `Bearer ${token}` } })
                           .then((r) => r.blob())
                           .then((blob) => {
@@ -2368,13 +2372,13 @@ export default function App() {
                     <GovernanceIntelligencePanel mode="ai_workforce" workspace={workspace} />
                     <AssistantWorkspaceView
                       workspace={workspace}
-                      token={token}
+                      token={token ?? ''}
                       aiProviderMode={aiProviderMode}
                       aiStatus={aiStatus}
                       activeWorkspace={activePillar}
                       activeSubTab={activeSubTarget}
                     onRefreshWorkspace={async () => {
-                      await fetchWorkspace(token);
+                      if (token) await fetchWorkspace(token);
                     }}
                     onNavigate={navigateTo}
                     onAiStatusChange={setAiStatus}
@@ -2446,7 +2450,7 @@ export default function App() {
                           return nextQueue.length;
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) await fetchWorkspace(token);
+                          if (token) if (token) await fetchWorkspace(token);
                         }}
                         onToast={showToast}
                       />
@@ -2588,7 +2592,7 @@ export default function App() {
                 : undefined
             }
             onRefreshWorkspace={async () => {
-              if (token) await fetchWorkspace(token);
+              if (token) if (token) await fetchWorkspace(token);
             }}
             onOpenFullAssistant={() => {
               setInlineAiOpen(false);
@@ -2962,7 +2966,7 @@ export default function App() {
                 else navigateTo('settings', subTarget ?? 'settings');
               }}
               onRefreshWorkspace={async () => {
-                if (token) await fetchWorkspace(token);
+                if (token) if (token) await fetchWorkspace(token);
               }}
               onToast={(msg) => showToast(msg)}
             />
@@ -3203,7 +3207,7 @@ export default function App() {
           <Suspense fallback={null}>
             <HistoricalDocumentIntakeModal
               open={historicalDocumentOpen}
-              token={token}
+              token={token ?? ''}
               isOffline={isOffline}
               onClose={() => setHistoricalDocumentOpen(false)}
               onSuccess={async (message) => {
@@ -3217,7 +3221,7 @@ export default function App() {
           <Suspense fallback={null}>
             <WorkbookIntelligenceModal
               open={workbookIntelligenceOpen}
-              token={token}
+              token={token ?? ''}
               isOffline={isOffline}
               onClose={() => setWorkbookIntelligenceOpen(false)}
             />
