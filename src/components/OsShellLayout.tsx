@@ -333,6 +333,7 @@ export function OsShellLayout({
   const fmtNum = (val: number) => (isEn ? String(val) : toPersianDigits(val));
 
   const effectiveWorkBadge = approvalBadgeCount ?? workflowBadgeCount;
+  const intent = useMemo(() => detectCommandIntent(commandInput), [commandInput]);
   const mobileTabs = useMemo(
     () => getMobileTabsForRole(activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn),
     [activeRoleId, effectiveWorkBadge, financeBadgeCount, isEn]
