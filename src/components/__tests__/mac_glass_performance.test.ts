@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 describe('Beris glass and rendering performance guardrails', () => {
   const css = readFileSync(join(process.cwd(), 'src/index.css'), 'utf8');
   const panel = readFileSync(join(process.cwd(), 'src/components/os/ContextualPanel.tsx'), 'utf8');
+  const glassSheets = readFileSync(join(process.cwd(), 'src/components/os/GlassPrimitives.tsx'), 'utf8');
+  const modalPanels = readFileSync(join(process.cwd(), 'src/components/ModalsAndPanels.tsx'), 'utf8');
 
   it('reserves deep blur for floating surfaces rather than every content card', () => {
     const start = css.indexOf('.soft-card,');
@@ -20,6 +22,8 @@ describe('Beris glass and rendering performance guardrails', () => {
   it('uses a spring transition for floating windows and respects reduced motion', () => {
     expect(panel).toContain("type: 'spring'");
     expect(panel).toContain("willChange: 'transform, opacity'");
+    expect(glassSheets).toContain('mac-glass-window');
+    expect(modalPanels).toContain('mac-glass-window');
     expect(css).toContain('@media (prefers-reduced-motion: reduce)');
   });
 });

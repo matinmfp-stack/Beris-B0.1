@@ -147,8 +147,9 @@ export function GlassSheet({
             initial={{ y: 48, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 48, opacity: 0 }}
-            transition={{ type: 'spring', stiffness: 320, damping: 32 }}
-            className={`relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[28px] flex flex-col shadow-2xl overflow-hidden`}
+            transition={{ type: 'spring', stiffness: 340, damping: 32, mass: 0.9 }}
+            style={{ willChange: 'transform, opacity' }}
+            className={`mac-glass-window relative z-10 w-full ${maxWidthClass} max-h-[90vh] sm:max-h-full sm:h-full frosted-surface border-t sm:border-t-0 sm:border-s border-[var(--border-hairline)] rounded-t-[28px] sm:rounded-none sm:rounded-s-[28px] flex flex-col shadow-2xl overflow-hidden`}
           >
             {/* Mobile drag handle */}
             <div className="sm:hidden flex justify-center pt-2.5 pb-1">
