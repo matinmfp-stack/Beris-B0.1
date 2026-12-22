@@ -2438,6 +2438,7 @@ export default function App() {
                         workspace={workspace}
                         authToken={token}
                         isOffline={isOffline}
+                        offlineScope={offlineScope}
                         pendingQueueCount={pendingQueueCount}
                         onQueueOfflineMutation={(mutation) => {
                           const nextQueue = enqueueOfflineMutation(mutation, offlineScope);
