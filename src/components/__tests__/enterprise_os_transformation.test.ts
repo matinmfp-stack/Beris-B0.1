@@ -197,9 +197,11 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
         today,
         today,
         JSON.stringify({
-          lines: [{ productId: 'prd_1', productName: 'کیت تشخیصی A', qty: 7, unitPriceRial: 100_000 }],
-          subtotalRial: 700_000,
-          grandTotalRial: 700_000,
+          // Three-way matching compares the supplier invoice with all physical units received,
+          // including quarantined/damaged units after quality inspection has been resolved.
+          lines: [{ productId: 'prd_1', productName: 'کیت تشخیصی A', qty: 10, unitPriceRial: 100_000 }],
+          subtotalRial: 1_000_000,
+          grandTotalRial: 1_000_000,
           paidCashRial: 0,
           paidBankRial: 0,
           paidCheckRial: 0,
