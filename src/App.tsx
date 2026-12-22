@@ -2396,6 +2396,18 @@ export default function App() {
                       <EnterpriseOpsView
                         workspace={workspace}
                         authToken={token}
+                        isOffline={isOffline}
+                        pendingQueueCount={pendingQueueCount}
+                        onQueueOfflineMutation={(mutation) => {
+                          const nextQueue = enqueueOfflineMutation(mutation, offlineScope);
+                          setPendingQueueCount(nextQueue.length);
+                          const message = i18n.t(
+                            'رسید کالا به صف امن آفلاین اضافه شد؛ تا همگام‌سازی، موجودی تغییر نمی‌کند.',
+                            'Goods receipt saved to the secure offline queue; stock will not change until sync.'
+                          );
+                          showToast(message);
+                          return nextQueue.length;
+                        }}
                         onRefreshWorkspace={async () => {
                           if (token) await fetchWorkspace(token);
                         }}

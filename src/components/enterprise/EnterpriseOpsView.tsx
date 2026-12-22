@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Building2,
@@ -155,6 +155,16 @@ interface OrgOverview {
 interface EnterpriseOpsViewProps {
   workspace: WorkspaceSnapshot;
   authToken: string | null;
+  isOffline?: boolean;
+  pendingQueueCount?: number;
+  onQueueOfflineMutation?: (mutation: {
+    url: string;
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    expectedVersion?: number;
+    idempotencyKey: string;
+    description: string;
+  }) => number;
   onRefreshWorkspace?: () => Promise<void>;
   onToast?: (msg: string) => void;
   initialTab?: EnterpriseTab;
@@ -163,6 +173,9 @@ interface EnterpriseOpsViewProps {
 export function EnterpriseOpsView({
   workspace,
   authToken,
+  isOffline = false,
+  pendingQueueCount = 0,
+  onQueueOfflineMutation,
   onRefreshWorkspace,
   onToast,
   initialTab = 'procurement',
@@ -277,8 +290,21 @@ export function EnterpriseOpsView({
   );
 
   useEffect(() => {
+    if (isOffline) {
+      setLoading(false);
+      return;
+    }
     void loadTabData(tab);
-  }, [tab, loadTabData]);
+  }, [tab, loadTabData, isOffline]);
+
+  const previousQueueCountRef = useRef(pendingQueueCount);
+  useEffect(() => {
+    const queueWasDrained = pendingQueueCount < previousQueueCountRef.current;
+    previousQueueCountRef.current = pendingQueueCount;
+    if (queueWasDrained && !isOffline) {
+      void loadTabData(tab);
+    }
+  }, [pendingQueueCount, isOffline, tab, loadTabData]);
 
   const notifyOk = async (msg: string, reloadTab: EnterpriseTab) => {
     setSuccessMsg(msg);
@@ -378,24 +404,62 @@ export function EnterpriseOpsView({
     setGrnSubmitting(true);
     setGrnError(null);
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/procurement/grns',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: {
-          poId: selectedGrnOrder.id,
-          supplierId: selectedGrnOrder.supplierId,
-          warehouseId: selectedGrnOrder.warehouseId,
-          lines: receivedLines,
-        },
-      });
+      const url = '/api/enterprise/procurement/grns';
+      const method = 'POST' as const;
+      const idempotencyKey = createIdempotencyKey();
+      const body = {
+        poId: selectedGrnOrder.id,
+        supplierId: selectedGrnOrder.supplierId,
+        warehouseId: selectedGrnOrder.warehouseId,
+        lines: receivedLines,
+      };
+      const queueReceipt = () => {
+        if (!onQueueOfflineMutation) return false;
+        const remaining = onQueueOfflineMutation({
+          url,
+          method,
+          idempotencyKey,
+          body,
+          description: `ثبت رسید کالا برای سفارش ${selectedGrnOrder.number}`,
+        });
+        const queuedMessage = t(
+          `رسید کالا برای سفارش ${selectedGrnOrder.number} در صف آفلاین ذخیره شد. موجودی تا همگام‌سازی تغییر نمی‌کند. (${fmtNum(remaining)} عملیات در صف)`,
+          `Goods receipt for ${selectedGrnOrder.number} is queued offline. Stock remains unchanged until sync. (${remaining} queued operations)`
+        );
+        setGrnPoId(null);
+        setSuccessMsg(queuedMessage);
+        setErrorMsg(null);
+        onToast?.(queuedMessage);
+        return true;
+      };
+
+      const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (isOffline || browserOffline) {
+        if (!queueReceipt()) {
+          throw new Error(t('صف آفلاین در دسترس نیست؛ رسید ثبت نشد.', 'Offline queue is unavailable; the receipt was not submitted.'));
+        }
+        return;
+      }
+
+      try {
+        await mutateApiJson({
+          url,
+          method,
+          token: authToken,
+          idempotencyKey,
+          body,
+        });
+      } catch (requestError) {
+        const connectionDropped = typeof navigator !== 'undefined' && !navigator.onLine;
+        if (connectionDropped && queueReceipt()) return;
+        throw requestError;
+      }
+
       setGrnPoId(null);
       await notifyOk(
         t('رسید کالا ثبت شد؛ موجودی سالم به‌روزرسانی شد و اقلام قرنطینه در انتظار کنترل کیفیت هستند.', 'Goods receipt posted. Accepted stock was updated and quarantined items await quality review.'),
         'procurement'
-      );
-    } catch (err) {
+      );    } catch (err) {
       setGrnError(err instanceof Error ? err.message : t('ثبت رسید کالا ناموفق بود.', 'Goods receipt could not be posted.'));
     } finally {
       setGrnSubmitting(false);
