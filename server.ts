@@ -2504,7 +2504,9 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
       memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
       aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
-      processingMs: Math.max(0, Math.round(performance.now() - requestStartedAt)),
+      processingMs: typeof savedResponse.responseMetadata?.processingMs === 'number'
+        ? savedResponse.responseMetadata.processingMs
+        : Math.max(0, Math.round(performance.now() - requestStartedAt)),
       replayed: true,
     });
     return;
@@ -2570,7 +2572,9 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
           preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
           memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
           aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
-          processingMs: Math.max(0, Math.round(performance.now() - requestStartedAt)),
+          processingMs: typeof replay.responseMetadata?.processingMs === 'number'
+            ? replay.responseMetadata.processingMs
+            : Math.max(0, Math.round(performance.now() - requestStartedAt)),
           replayed: true,
         });
         return;
