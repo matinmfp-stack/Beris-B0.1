@@ -731,3 +731,31 @@ body {
   .ai-dynamic-island-dot,
   .ai-dynamic-island-loader { animation: none !important; }
 }
+
+
+/* Compact assistant response floats directly above the bottom command dock. */
+.ai-inline-panel {
+  transform-origin: 50% 100%;
+  animation: aiPopoverEnter 260ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  will-change: transform, opacity;
+}
+.ai-inline-panel-compact {
+  max-height: min(250px, calc(100dvh - 9rem));
+}
+.ai-inline-panel-expanded {
+  max-height: min(76dvh, 760px);
+}
+.ai-inline-panel .ai-inline-thread {
+  scrollbar-width: thin;
+}
+.ai-inline-panel-compact .ai-inline-thread {
+  padding-top: 0.65rem;
+  padding-bottom: 0.75rem;
+}
+@keyframes aiPopoverEnter {
+  from { opacity: 0; transform: translateY(14px) scale(0.985); filter: blur(5px); }
+  to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ai-inline-panel { animation: none !important; will-change: auto; }
+}
