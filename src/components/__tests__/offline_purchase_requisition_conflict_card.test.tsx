@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { I18nContext, buildI18nValue } from '../i18n/index.tsx';
-import type { SyncConflictItem } from '../lib/offline.ts';
-import { OfflinePurchaseRequisitionConflictCard } from '../components/OfflinePurchaseRequisitionConflictCard.tsx';
+import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
+import type { SyncConflictItem } from '../../lib/offline.ts';
+import { OfflinePurchaseRequisitionConflictCard } from '../OfflinePurchaseRequisitionConflictCard.tsx';
 
 const conflict: SyncConflictItem = {
   mutation: {
