@@ -1165,13 +1165,11 @@ export default function App() {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${token}`,
               },
-              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang }),
+              body: JSON.stringify({ audioDataUrl, providerMode: aiProviderMode, lang: i18n.lang, transcribeOnly: true }),
             });
             const data = await safeReadJson<{
               transcript?: string;
               aiStatus?: typeof aiStatus;
-              parsed?: Parameters<typeof applyCommandPayload>[1]['parsed'];
-              draftPreview?: Parameters<typeof applyCommandPayload>[1]['draftPreview'];
             }>(res, 'تبدیل صدا انجام نشد');
             if (data.aiStatus) {
               setAiStatus(data.aiStatus);
