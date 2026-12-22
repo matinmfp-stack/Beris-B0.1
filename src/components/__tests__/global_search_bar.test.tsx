@@ -102,6 +102,33 @@ describe('global search scope and result freshness', () => {
     expect(screen.queryByRole('option', { name: /دستکش قدیمی/ })).toBeNull();
   });
 
+  it('offers a one-tap retry after a server search error', async () => {
+    let calls = 0;
+    const fetchMock = vi.fn(async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 503,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({ error: 'سرویس جست‌وجو موقتاً در دسترس نیست.' }),
+          text: async () => JSON.stringify({ error: 'سرویس جست‌وجو موقتاً در دسترس نیست.' }),
+        } as unknown as Response;
+      }
+      return response(searchPayload('GLV', 'product_retried', 'دستکش پس از تلاش مجدد'));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<SearchHarness />);
+    fireEvent.focus(screen.getByRole('combobox', { name: 'جست‌وجوی سراسری در اطلاعات مجاز' }));
+    expect(await screen.findByText('سرویس جست‌وجو موقتاً در دسترس نیست.')).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('global-search-retry'));
+    expect(await screen.findByRole('option', { name: /دستکش پس از تلاش مجدد/ })).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: 'دوباره تلاش کن' })).toBeNull();
+  });
+
   it('clears old tenant/user results when the search scope or authentication changes', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);

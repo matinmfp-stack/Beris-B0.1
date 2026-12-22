@@ -9,6 +9,7 @@ import {
   Inbox,
   Loader2,
   Package,
+  RefreshCw,
   Search,
   ShoppingBag,
   User,
@@ -170,6 +171,7 @@ export function GlobalSearchBar({
   const [data, setData] = useState<GlobalSearchResponse | null>(null);
   const [activeIndex, setActiveIndex] = useState<number>(-1);
   const [recent, setRecent] = useState<string[]>(() => loadRecentSearches(scopeKey));
+  const [retryNonce, setRetryNonce] = useState(0);
 
   // Clear result data immediately when the authenticated scope changes.
   // Search results from a previous business/user must never remain on screen.
@@ -259,7 +261,7 @@ export function GlobalSearchBar({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value, open, authToken]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, open, authToken, retryNonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flatResults = useMemo(() => data?.results ?? [], [data]);
 
@@ -425,9 +427,26 @@ export function GlobalSearchBar({
 
           {/* Error state */}
           {value.trim().length >= 2 && error && (
-            <div className="px-3 py-3 rounded-xl bg-[var(--status-danger)]/10 text-[var(--status-danger)] text-xs flex items-center gap-2">
+            <div className="px-3 py-3 rounded-xl bg-[var(--status-danger)]/10 text-[var(--status-danger)] text-xs flex flex-wrap items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{error}</span>
+              <span className="min-w-0 flex-1">{error}</span>
+              {authToken && (
+                <button
+                  type="button"
+                  data-testid="global-search-retry"
+                  onClick={() => {
+                    setData(null);
+                    setError(null);
+                    setActiveIndex(-1);
+                    setLoading(true);
+                    setRetryNonce((current) => current + 1);
+                  }}
+                  className="min-h-[30px] px-2.5 rounded-full border border-[var(--status-danger)]/25 hover:bg-[var(--status-danger)]/10 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  {tr('دوباره تلاش کن', 'Retry search')}
+                </button>
+              )}
             </div>
           )}
 
