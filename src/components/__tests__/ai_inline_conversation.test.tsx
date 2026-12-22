@@ -81,6 +81,10 @@ describe('inline AI conversation', () => {
 
     expect(await screen.findByText('فروش این ماه بر اساس اسناد ثبت‌شده بررسی شد.')).toBeTruthy();
     expect(screen.getByText('وضعیت فروش این ماه را بررسی کن')).toBeTruthy();
+    const responsePanel = screen.getByTestId('ai-inline-conversation');
+    expect(responsePanel.className).toContain('ai-inline-panel-enter');
+    expect(responsePanel.getAttribute('data-phase')).toBe('answered');
+    expect(screen.getByRole('button', { name: 'باز کردن محیط کامل دستیار' })).toBeTruthy();
     expect(screen.getByText('Beris Agent')).toBeTruthy();
     expect(screen.getByText('get_financial_snapshot')).toBeTruthy();
     expect(screen.getByText('0.9s')).toBeTruthy();
@@ -142,6 +146,39 @@ describe('inline AI conversation', () => {
       '/api/ai/advisor/conversations/conversation_2',
       expect.objectContaining({ headers: { Authorization: 'Bearer test-token' } })
     ));
+  });
+
+  it('keeps the floating card visibly active while the dock request is processing', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) return jsonResponse({ conversation: null });
+      if (url === '/api/ai/advisor') return new Promise<Response>(() => undefined);
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({ queuedQuestion: { id: 'dock_busy_1', text: 'گزارش موجودی را آماده کن' } })}
+      />
+    );
+
+    const panel = await screen.findByTestId('ai-inline-conversation');
+    expect(await screen.findByTestId('ai-inline-response-loading')).toBeTruthy();
+    expect(panel.getAttribute('data-phase')).toBe('thinking');
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('opens the full assistant workspace from the floating response card on narrow layouts too', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ conversation: null })));
+    const onOpenFullAssistant = vi.fn();
+
+    render(<AiInlineConversationPanel {...makeProps({ onOpenFullAssistant })} />);
+    await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+    const fullView = screen.getByRole('button', { name: 'باز کردن محیط کامل دستیار' });
+    expect(fullView.className).not.toContain('hidden');
+    fireEvent.click(fullView);
+    expect(onOpenFullAssistant).toHaveBeenCalledTimes(1);
   });
 
   it('offers warehouse receipt and handoff destinations from inventory context', async () => {

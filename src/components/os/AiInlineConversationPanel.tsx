@@ -452,12 +452,21 @@ export function AiInlineConversationPanel({
 
   if (!open) return null;
 
+  const hasUserRequests = messages.some((message) => message.role === 'user');
+  const panelPhase = busy || loadingConversation
+    ? 'thinking'
+    : hasUserRequests
+      ? 'answered'
+      : 'idle';
+
   return (
     <section
       data-testid="ai-inline-conversation"
+      data-phase={panelPhase}
       role="region"
-      aria-label={t('گفتگوی هوشمند بریس', 'Beris AI conversation')}
-      className="ai-inline-panel fixed inset-x-3 bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 z-[34] mx-auto w-auto max-w-[780px] rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden"
+      aria-busy={busy || loadingConversation}
+      aria-label={t('پاسخ شناور دستیار بریس', 'Beris floating assistant response')}
+      className="ai-inline-panel ai-inline-panel-enter fixed inset-x-3 bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 z-[34] mx-auto w-auto max-w-[780px] rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden"
     >
       <header className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-[var(--border-hairline)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -467,7 +476,11 @@ export function AiInlineConversationPanel({
           <div className="min-w-0">
             <div className="text-xs font-bold text-[var(--text-primary)]">{t('دستیار بریس', 'Beris Assistant')}</div>
             <div className="text-[10px] text-[var(--text-secondary)] truncate">
-              {busy ? t('در حال بررسی درخواست شما', 'Working on your request') : conversationTitle || t('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند', 'Answers appear in this thread')}
+              {busy
+                ? t('در حال بررسی درخواست شما…', 'Working on your request…')
+                : loadingConversation
+                  ? t('در حال بازیابی گفتگو…', 'Restoring conversation…')
+                  : conversationTitle || t('پاسخ و نتیجه همین‌جا نمایش داده می‌شوند', 'Answers and results appear here')}
             </div>
           </div>
         </div>
@@ -479,14 +492,17 @@ export function AiInlineConversationPanel({
               if (!historyOpen) void loadHistory();
             }}
             aria-label={t('تاریخچه گفتگوها', 'Conversation history')}
-            className={'w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ' + (historyOpen ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]' : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]')}
+            title={t('تاریخچه گفتگوها', 'Conversation history')}
+            className={'h-9 px-2.5 rounded-full flex items-center justify-center gap-1.5 cursor-pointer text-[10px] font-semibold transition-colors ' + (historyOpen ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]' : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]')}
           >
             <History className="w-4 h-4" />
+            <span className="hidden sm:inline">{t('تاریخچه', 'History')}</span>
           </button>
           <button
             type="button"
             onClick={() => void startNewConversation()}
             aria-label={t('گفتگوی جدید', 'New conversation')}
+            title={t('شروع گفتگوی جدید', 'Start a new conversation')}
             disabled={busy || loadingConversation}
             className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer disabled:opacity-40"
           >
@@ -496,10 +512,11 @@ export function AiInlineConversationPanel({
             type="button"
             onClick={onOpenFullAssistant}
             aria-label={t('باز کردن محیط کامل دستیار', 'Open full assistant workspace')}
-            className="hidden sm:flex h-9 px-3 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] items-center gap-1 text-[10px] font-semibold cursor-pointer"
+            title={t('باز کردن محیط کامل دستیار', 'Open full assistant workspace')}
+            className="flex h-9 w-9 sm:w-auto sm:px-3 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] items-center justify-center sm:justify-start gap-1.5 text-[10px] font-semibold cursor-pointer"
           >
-            {t('محیط کامل', 'Full view')}
-            <ArrowUpLeft className="w-3.5 h-3.5" />
+            <ArrowUpLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            <span className="hidden sm:inline">{t('محیط کامل', 'Full view')}</span>
           </button>
           <button
             type="button"
@@ -672,10 +689,11 @@ export function AiInlineConversationPanel({
             </article>
           ))}
           {busy && (
-            <div className="flex justify-end">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] px-3 py-2 text-[10px] text-[var(--text-secondary)]">
-                <span className="ai-dynamic-island-dot" />
+            <div className="flex justify-end" data-testid="ai-inline-response-loading" role="status" aria-live="polite">
+              <div className="ai-inline-live-status inline-flex items-center gap-2 rounded-full px-3 py-2 text-[10px] text-[var(--text-secondary)]">
+                <span className="ai-inline-live-pulse" aria-hidden="true" />
                 {t('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ…', 'Checking permitted data and preparing a response…')}
+                <span className="ai-inline-live-bars" aria-hidden="true"><i /><i /><i /></span>
               </div>
             </div>
           )}
