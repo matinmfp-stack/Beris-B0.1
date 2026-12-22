@@ -2196,8 +2196,8 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
   const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
+    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
   try {
     const cooldown = providerMode === 'local' ? null : getActiveFallbackCooldown();
