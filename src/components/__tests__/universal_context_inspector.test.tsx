@@ -13,7 +13,7 @@ const item: GlobalSearchResultItem = {
   title: 'فاکتور فروش ۱۰۱',
   subtitle: 'کلینیک نور · ۲۵ میلیون تومان',
   meta: 'وضعیت: پیش‌نویس',
-  pillar: 'workflow',
+  pillar: 'business_space',
   subTarget: 'sales',
 };
 
