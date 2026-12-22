@@ -33,8 +33,6 @@ interface AiDockProps {
   onOpenAiWorkspace?: () => void;
   sidebarCollapsed?: boolean;
   isEn?: boolean;
-  /** Hides duplicate text entry when the global command surface owns input. */
-  commandEntryInHeader?: boolean;
 }
 
 const WAVE_BARS = [
@@ -139,7 +137,6 @@ export function AiDock({
   onOpenAiWorkspace,
   sidebarCollapsed = false,
   isEn = false,
-  commandEntryInHeader = false,
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const [minimized, setMinimized] = useState(false);
@@ -170,12 +167,12 @@ export function AiDock({
     };
   }, [trayOpen]);
 
-  // When the header owns command entry, Ctrl+J is handled by GlobalSearchBar.
-  // Keep Alt+A available for the bottom capability tray.
+  // Ctrl+J focuses the floating AI command dock.
+  // Alt+A opens the dock for quick access to voice, camera and prompt shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const wantsFocus =
-        (!commandEntryInHeader && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') ||
+        ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') ||
         (e.altKey && e.key.toLowerCase() === 'a');
       if (wantsFocus) {
         e.preventDefault();
@@ -185,7 +182,7 @@ export function AiDock({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [commandEntryInHeader]);
+  }, []);
 
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -222,7 +219,8 @@ export function AiDock({
     >
       <div
         ref={containerRef}
-        className={`pointer-events-auto ${
+        data-ai-state={isRecordingVoice ? 'listening' : commandBusy ? 'thinking' : hasText ? 'ready' : 'idle'}
+        className={`pointer-events-auto ai-dock-shell ${
           minimized ? 'w-auto' : 'w-full max-w-[780px]'
         }`}
       >
@@ -540,13 +538,11 @@ export function AiDock({
                       </div>
                     </div>
                   </div>
-                ) : commandEntryInHeader ? (
-                  <div className="w-full flex items-center gap-2 py-1 min-w-0 text-[11px] text-[var(--text-secondary)]">
-                    <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0" />
-                    <span className="truncate">{tr('فرمان‌ها از کادر واحد بالای صفحه ارسال می‌شوند', 'Commands are sent from the unified field above')}</span>
-                  </div>
                 ) : (
-                  <div className="w-full flex items-center gap-1.5 min-w-0">
+                  <div className="w-full flex items-center gap-2 min-w-0">
+                    <span className="ai-dock-orb shrink-0" aria-hidden="true">
+                      <Sparkles className="w-3.5 h-3.5 ai-dock-orb-icon" />
+                    </span>
                     <input
                       ref={inputRef}
                       type="text"
@@ -562,8 +558,8 @@ export function AiDock({
                         'AI command console'
                       )}
                       placeholder={tr(
-                        'دستور سریع یا عکس بگیرید… (مثلاً: به آقای رضایی ۱۰ جعبه دستکش نسیه بفروش)',
-                        'Type an AI command or scan… (e.g., sell 10 gloves to Rezaei)'
+                        'از بریس بخواه تحلیل کند، پیش‌نویس بسازد یا یک کار را بررسی کند…',
+                        'Ask Beris to analyze, prepare a draft, or review an operation…'
                       )}
                       className="w-full min-w-0 bg-transparent text-xs sm:text-[13.5px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/80 py-2 focus:outline-none"
                     />
@@ -586,7 +582,6 @@ export function AiDock({
 
               {/* RTL END (Left side): Prominent rounded teal 'اجرا' + Send icon button (matches screenshot) */}
               <div className="flex items-center gap-1 shrink-0">
-                {!commandEntryInHeader && (
                 <button
                   type="submit"
                   disabled={!hasText || commandBusy || isRecordingVoice}
@@ -609,7 +604,6 @@ export function AiDock({
                   )}
                   <span>{tr('اجرا', 'Run')}</span>
                 </button>
-                )}
 
                 {/* Subtle Minimize toggle */}
                 <button

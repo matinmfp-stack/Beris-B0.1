@@ -291,6 +291,7 @@ export function OsShellLayout({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [personalizeOpen, setPersonalizeOpen] = useState(false);
   const [selectedSearchResult, setSelectedSearchResult] = useState<GlobalSearchResultItem | null>(null);
+  const [searchInput, setSearchInput] = useState('');
   const [localUiMode, setLocalUiMode] = useState<'simple' | 'pro'>('pro');
 
   const activeUiMode: 'simple' | 'pro' = hasProvider
@@ -424,7 +425,7 @@ export function OsShellLayout({
           : null;
 
   const handleSearchInputChange = (val: string) => {
-    onCommandInputChange(val);
+    setSearchInput(val);
     onSearchQueryChange?.(val);
   };
 
@@ -849,7 +850,7 @@ export function OsShellLayout({
               <div className="flex-1 min-w-0 w-full max-w-[540px] mx-auto">
                 <div className="glass-pill rounded-full h-[46px] sm:h-[48px] px-3 sm:px-4 flex items-center w-full">
                   <GlobalSearchBar
-                    value={commandInput}
+                    value={searchInput}
                     onChange={handleSearchInputChange}
                     onSearchQueryChange={onSearchQueryChange}
                     onOpenResult={(item) => setSelectedSearchResult(item)}
@@ -857,8 +858,6 @@ export function OsShellLayout({
                     businessId={activeBusinessId}
                     userId={hasProvider ? ctx.activeUser?.id : userName}
                     isEn={isEn}
-                    commandBusy={commandBusy}
-                    onSubmitCommand={onSubmitCommand}
                   />
                 </div>
               </div>
@@ -1084,7 +1083,7 @@ export function OsShellLayout({
         </header>
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
-        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1840px] w-full mx-auto min-w-0 pb-36 md:pb-32">
+        <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1920px] w-full mx-auto min-w-0 pb-36 md:pb-32">
           {children}
         </main>
 
@@ -1111,7 +1110,6 @@ export function OsShellLayout({
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
-          commandEntryInHeader
         />
       </div>
 

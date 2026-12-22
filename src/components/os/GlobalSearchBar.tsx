@@ -2,9 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertCircle,
-  ChevronDown,
-  Sparkles,
-  Zap,
   Clock,
   CreditCard,
   FileText,
@@ -159,8 +156,6 @@ export function GlobalSearchBar({
   userId = 'anon',
   isEn = false,
   placeholder,
-  commandBusy = false,
-  onSubmitCommand,
 }: GlobalSearchBarProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
@@ -170,8 +165,6 @@ export function GlobalSearchBar({
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [open, setOpen] = useState(false);
-  const [surfaceMode, setSurfaceMode] = useState<'find' | 'ask' | 'draft' | 'do'>('find');
-  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<GlobalSearchResponse | null>(null);
@@ -204,27 +197,11 @@ export function GlobalSearchBar({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Ctrl+J opens the same command surface in analysis mode.
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        setSurfaceMode('ask');
-        setModeMenuOpen(false);
-        setOpen(false);
-        inputRef.current?.focus();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
-
   // Close dropdown on outside click
   useEffect(() => {
     const onClickOutside = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
         setOpen(false);
-        setModeMenuOpen(false);
       }
     };
     document.addEventListener('mousedown', onClickOutside);
@@ -234,8 +211,8 @@ export function GlobalSearchBar({
   // Debounced live query to scoped server-side /api/search
   useEffect(() => {
     const trimmed = value.trim();
-    if (surfaceMode !== 'find' || !open || !authToken || trimmed.length < 2) {
-      if (surfaceMode !== 'find' || trimmed.length < 2) {
+    if (!open || !authToken || trimmed.length < 2) {
+      if (trimmed.length < 2) {
         setData(null);
         setError(null);
         setLoading(false);
@@ -274,7 +251,7 @@ export function GlobalSearchBar({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value, open, authToken, surfaceMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [value, open, authToken]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const flatResults = useMemo(() => data?.results ?? [], [data]);
 
@@ -297,21 +274,7 @@ export function GlobalSearchBar({
     inputRef.current?.focus();
   };
 
-  const showDropdown = surfaceMode === 'find' && open && (value.trim().length >= 2 || recent.length > 0);
-  const currentMode = {
-    find: { fa: 'یافتن', en: 'Find', icon: Search },
-    ask: { fa: 'تحلیل', en: 'Ask', icon: Sparkles },
-    draft: { fa: 'پیش‌نویس', en: 'Draft', icon: FileText },
-    do: { fa: 'اقدام', en: 'Do', icon: Zap },
-  }[surfaceMode];
-  const selectMode = (mode: 'find' | 'ask' | 'draft' | 'do') => {
-    setSurfaceMode(mode);
-    setModeMenuOpen(false);
-    setOpen(mode === 'find');
-    setData(null);
-    setError(null);
-    setActiveIndex(-1);
-  };
+  const showDropdown = open && (value.trim().length >= 2 || recent.length > 0);
 
   return (
     <div ref={containerRef} className="relative flex-1 min-w-0">
@@ -319,13 +282,7 @@ export function GlobalSearchBar({
         onSubmit={(e) => {
           e.preventDefault();
           const trimmed = value.trim();
-          if (!trimmed || commandBusy) return;
-          if (surfaceMode !== 'find') {
-            setModeMenuOpen(false);
-            setOpen(false);
-            onSubmitCommand?.(trimmed);
-            return;
-          }
+          if (!trimmed) return;
           if (activeIndex >= 0 && flatResults[activeIndex]) {
             handleSelectItem(flatResults[activeIndex]);
             return;
@@ -336,57 +293,14 @@ export function GlobalSearchBar({
         }}
         className="flex items-center gap-2 min-w-0 w-full"
       >
-        <div className="relative shrink-0">
-          <button
-            type="button"
-            aria-label={tr('انتخاب حالت فرمان', 'Choose command mode')}
-            aria-haspopup="menu"
-            aria-expanded={modeMenuOpen}
-            onClick={() => setModeMenuOpen((current) => !current)}
-            className="h-8 px-2 rounded-xl flex items-center gap-1.5 text-[11px] font-semibold text-[var(--brand-primary)] hover:bg-[var(--brand-primary-soft)] transition-colors"
-          >
-            <currentMode.icon className="w-3.5 h-3.5" />
-            <span>{tr(currentMode.fa, currentMode.en)}</span>
-            <ChevronDown className="w-3 h-3 text-[var(--text-secondary)]" />
-          </button>
-          {modeMenuOpen && (
-            <div
-              role="menu"
-              aria-label={tr('نوع درخواست', 'Request type')}
-              className="absolute start-0 top-full mt-2 w-52 z-[60] rounded-2xl bg-[var(--bg-surface-solid)] border border-[var(--border-hairline)] shadow-xl p-1.5"
-            >
-              {([
-                ['find', 'یافتن', 'Find', 'جست‌وجوی رکوردها و اسناد مجاز', 'Search permitted records and documents'],
-                ['ask', 'تحلیل', 'Ask', 'سؤال، توضیح و تحلیل داده‌های کسب‌وکار', 'Ask, explain and analyze business data'],
-                ['draft', 'پیش‌نویس', 'Draft', 'ساخت پیش‌نویس برای بررسی و تأیید', 'Prepare a draft for review and approval'],
-                ['do', 'اقدام', 'Do', 'درخواست انجام کار از مسیر مجاز', 'Request an action through authorized tools'],
-              ] as const).map(([mode, fa, en, descriptionFa, descriptionEn]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  role="menuitem"
-                  onClick={() => selectMode(mode)}
-                  className={`w-full text-start px-3 py-2.5 rounded-xl transition-colors ${surfaceMode === mode ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]' : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-primary)]'}`}
-                >
-                  <span className="block text-xs font-semibold">{tr(fa, en)}</span>
-                  <span className="block text-[10px] leading-relaxed text-[var(--text-secondary)] mt-0.5">{tr(descriptionFa, descriptionEn)}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-        {surfaceMode !== 'find' ? (
-          <Sparkles className="w-4 h-4 text-[var(--brand-primary)] shrink-0 ms-1" />
-        ) : (
-          <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0 ms-1" />
-        )}
+        <Search className="w-4 h-4 text-[var(--text-secondary)] shrink-0 ms-1" />
         <input
           ref={inputRef}
           type="text"
           role="combobox"
           aria-expanded={showDropdown}
           aria-autocomplete="list"
-          aria-label={surfaceMode === 'find' ? tr('جست‌وجوی سراسری در اطلاعات مجاز', 'Global search across authorized records') : tr('ورودی فرمان هوشمند بریس', 'Beris universal command input')}
+          aria-label={tr('جست‌وجوی سراسری در اطلاعات مجاز', 'Global search across authorized records')}
           value={value}
           onFocus={() => setOpen(true)}
           onChange={(e) => {
@@ -406,23 +320,18 @@ export function GlobalSearchBar({
             }
           }}
           placeholder={
-            surfaceMode === 'find'
-              ? placeholder ?? tr(
-                  'جست‌وجوی مشتری، فاکتور، کالا، چک یا وظیفه… ( / )',
-                  'Search customers, invoices, items, checks or tasks… ( / )'
-                )
-              : surfaceMode === 'ask'
-                ? tr('سؤال یا تحلیل موردنیازتان را بنویسید…', 'Ask a question or request an analysis…')
-                : surfaceMode === 'draft'
-                  ? tr('چه پیش‌نویسی آماده شود؟', 'What draft should Beris prepare?')
-                  : tr('چه کاری باید از مسیر مجاز انجام شود؟', 'What should Beris do through authorized tools?')
+            placeholder ??
+            tr(
+              'جست‌وجوی مشتری، فاکتور، کالا، چک یا وظیفه… ( / )',
+              'Search customers, invoices, items, checks or tasks… ( / )'
+            )
           }
           className="flex-1 min-w-0 bg-transparent text-xs sm:text-sm py-2 focus:outline-none placeholder:text-[var(--text-secondary)]/80"
         />
 
         {loading && <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--brand-primary)] shrink-0" />}
 
-        {surfaceMode === 'find' && !value.trim() && (
+        {!value.trim() && (
           <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded-md bg-[var(--bg-surface-muted)] text-[10px] font-medium text-[var(--text-secondary)] shrink-0 tabular-nums">
             /
           </kbd>
@@ -443,11 +352,6 @@ export function GlobalSearchBar({
           >
             <X className="w-3.5 h-3.5" />
           </button>
-        )}
-        {surfaceMode !== 'find' && (
-          <span className="hidden lg:inline text-[9px] text-[var(--text-secondary)] whitespace-nowrap">
-            {tr('تغییرات حساس همچنان نیازمند پیش‌نمایش و تأیید انسانی‌اند', 'Sensitive changes still require preview and human approval')}
-          </span>
         )}
       </form>
 
