@@ -9,7 +9,7 @@ function jsonResponse(payload: unknown): Response {
     status: 200,
     headers: { get: () => 'application/json' },
     json: async () => payload,
-  } as Response;
+  } as unknown as Response;
 }
 
 function makeProps(overrides: Record<string, unknown> = {}) {
