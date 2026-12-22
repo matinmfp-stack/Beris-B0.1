@@ -20,7 +20,7 @@ import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
-import { GlassCard } from '../os/GlassPrimitives.tsx';
+import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
 import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.tsx';
 import { SalesLogisticsTab, type SalesLogisticsOverview } from './SalesLogisticsTab.tsx';
 import { SupportReturnsTab, type SupportOverview } from './SupportReturnsTab.tsx';
@@ -65,6 +65,15 @@ interface ProcurementOverview {
     status: string;
     totalReceivedValueRial: number;
     receivedDateIso: string;
+    lines: Array<{
+      productId: string;
+      productName: string;
+      orderedQty: number;
+      acceptedQty: number;
+      quarantinedQty: number;
+      damagedQty: number;
+      unitCostRial: number;
+    }>;
   }>;
   inspections: Array<{
     id: string;
@@ -176,6 +185,15 @@ export function EnterpriseOpsView({
   const [prProductId, setPrProductId] = useState('');
   const [prQty, setPrQty] = useState('1');
   const [prPriceRial, setPrPriceRial] = useState('');
+  const [grnPoId, setGrnPoId] = useState<string | null>(null);
+  const [grnSubmitting, setGrnSubmitting] = useState(false);
+  const [grnError, setGrnError] = useState<string | null>(null);
+  const [grnLineValues, setGrnLineValues] = useState<Record<string, {
+    acceptedQty: string;
+    quarantinedQty: string;
+    damagedQty: string;
+    unitCostRial: string;
+  }>>({});
 
   // Quick Mixed Settlement form state
   const [stDirection, setStDirection] = useState<'receive' | 'pay'>('receive');
@@ -283,6 +301,96 @@ export function EnterpriseOpsView({
       await notifyOk(t('درخواست خرید (PR) ثبت شد ✓', 'Purchase requisition created ✓'), 'procurement');
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : t('خطا در ثبت درخواست خرید.', 'Failed to create PR.'));
+    }
+  };
+
+  const selectedGrnOrder = procurement?.orders.find((order) => order.id === grnPoId) ?? null;
+  const getPreviouslyReceivedQty = (poId: string, productId: string): number =>
+    (procurement?.grns ?? [])
+      .filter((grn) => grn.poId === poId)
+      .flatMap((grn) => grn.lines ?? [])
+      .filter((line) => line.productId === productId)
+      .reduce((sum, line) => sum + line.acceptedQty + line.quarantinedQty + line.damagedQty, 0);
+
+  const openGoodsReceipt = (po: ProcurementOverview['orders'][number]) => {
+    setGrnPoId(po.id);
+    setGrnError(null);
+    setGrnLineValues(Object.fromEntries(po.lines.map((line) => {
+      const remainingQty = Math.max(0, line.qty - getPreviouslyReceivedQty(po.id, line.productId));
+      return [line.productId, {
+        acceptedQty: String(remainingQty),
+        quarantinedQty: '0',
+        damagedQty: '0',
+        unitCostRial: String(line.unitPriceRial),
+      }];
+    })));
+  };
+
+  const handlePostGoodsReceipt = async () => {
+    if (!selectedGrnOrder || !procurement?.permissions.canReceive) return;
+    const lines = selectedGrnOrder.lines.map((line) => {
+      const values = grnLineValues[line.productId] ?? {
+        acceptedQty: '0',
+        quarantinedQty: '0',
+        damagedQty: '0',
+        unitCostRial: String(line.unitPriceRial),
+      };
+      return {
+        productId: line.productId,
+        acceptedQty: Number(values.acceptedQty),
+        quarantinedQty: Number(values.quarantinedQty),
+        damagedQty: Number(values.damagedQty),
+        unitCostRial: Number(values.unitCostRial),
+      };
+    });
+    const invalidLine = lines.find((line) => {
+      const remaining = Math.max(0,
+        (selectedGrnOrder.lines.find((item) => item.productId === line.productId)?.qty ?? 0) -
+        getPreviouslyReceivedQty(selectedGrnOrder.id, line.productId)
+      );
+      const physicalQty = line.acceptedQty + line.quarantinedQty + line.damagedQty;
+      return !Number.isSafeInteger(line.acceptedQty) || line.acceptedQty < 0 ||
+        !Number.isSafeInteger(line.quarantinedQty) || line.quarantinedQty < 0 ||
+        !Number.isSafeInteger(line.damagedQty) || line.damagedQty < 0 ||
+        !Number.isSafeInteger(line.unitCostRial) || line.unitCostRial < 0 ||
+        !Number.isSafeInteger(physicalQty) || physicalQty > remaining;
+    });
+    if (invalidLine) {
+      setGrnError(t('مقادیر باید عدد صحیح و نامنفی باشند و از مانده سفارش بیشتر نشوند.', 'Enter whole non-negative quantities within the remaining order quantity.'));
+      return;
+    }
+    const receivedLines = lines.filter((line) =>
+      line.acceptedQty + line.quarantinedQty + line.damagedQty > 0
+    );
+    if (receivedLines.length === 0) {
+      setGrnError(t('مقدار دریافتی حداقل یک کالا را وارد کنید.', 'Enter a received quantity for at least one product.'));
+      return;
+    }
+
+    setGrnSubmitting(true);
+    setGrnError(null);
+    try {
+      await mutateApiJson({
+        url: '/api/enterprise/procurement/grns',
+        method: 'POST',
+        token: authToken,
+        idempotencyKey: createIdempotencyKey(),
+        body: {
+          poId: selectedGrnOrder.id,
+          supplierId: selectedGrnOrder.supplierId,
+          warehouseId: selectedGrnOrder.warehouseId,
+          lines: receivedLines,
+        },
+      });
+      setGrnPoId(null);
+      await notifyOk(
+        t('رسید کالا ثبت شد؛ موجودی سالم به‌روزرسانی شد و اقلام قرنطینه در انتظار کنترل کیفیت هستند.', 'Goods receipt posted. Accepted stock was updated and quarantined items await quality review.'),
+        'procurement'
+      );
+    } catch (err) {
+      setGrnError(err instanceof Error ? err.message : t('ثبت رسید کالا ناموفق بود.', 'Goods receipt could not be posted.'));
+    } finally {
+      setGrnSubmitting(false);
     }
   };
 
@@ -503,13 +611,23 @@ export function EnterpriseOpsView({
                   ))}
                   {procurement?.orders.slice(0, 6).map((po) => (
                     <div key={po.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-bold">{po.number}</span>
                         <span className="text-[var(--text-secondary)]"> · {po.supplierName} · {formatToman(po.totalAmountRial)}</span>
                         <div className="text-[11px] text-[var(--text-secondary)]">
                           {po.status} · {t('بدون افزایش موجودی قبل از GRN', 'No stock impact until GRN')}
                         </div>
                       </div>
+                      {procurement.permissions.canReceive && !['cancelled', 'received'].includes(po.status) && (
+                        <button
+                          type="button"
+                          onClick={() => openGoodsReceipt(po)}
+                          className="min-h-[32px] px-3 rounded-lg bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          {t('ثبت رسید', 'Receive')}
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -925,6 +1043,122 @@ export function EnterpriseOpsView({
           </GlassCard>
         </div>
       )}
+      <GlassSheet
+        open={Boolean(selectedGrnOrder)}
+        title={selectedGrnOrder
+          ? t(`ثبت رسید کالا برای ${selectedGrnOrder.number}`, `Goods receipt for ${selectedGrnOrder.number}`)
+          : t('ثبت رسید کالا', 'Goods receipt')}
+        subtitle={t(
+          'مقادیر دریافتی را به سالم، قرنطینه و آسیب‌دیده تفکیک کنید. فقط کالای سالم وارد موجودی قابل فروش می‌شود.',
+          'Split received quantities into accepted, quarantined and damaged. Only accepted goods enter available stock.'
+        )}
+        onClose={() => {
+          if (!grnSubmitting) {
+            setGrnPoId(null);
+            setGrnError(null);
+          }
+        }}
+        maxWidthClass="max-w-[760px]"
+        footer={
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+            <button
+              type="button"
+              disabled={grnSubmitting}
+              onClick={() => setGrnPoId(null)}
+              className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold text-[var(--text-secondary)] disabled:opacity-40"
+            >
+              {t('انصراف', 'Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={grnSubmitting || !selectedGrnOrder || !procurement?.permissions.canReceive}
+              onClick={() => void handlePostGoodsReceipt()}
+              className="min-h-[42px] px-5 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-2"
+            >
+              <PackageCheck className="w-4 h-4" />
+              {grnSubmitting ? t('در حال ثبت رسید…', 'Posting receipt…') : t('ثبت نهایی رسید کالا', 'Post goods receipt')}
+            </button>
+          </div>
+        }
+      >
+        {selectedGrnOrder && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+              <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3">
+                <span className="block text-[var(--text-secondary)]">{t('تأمین‌کننده', 'Supplier')}</span>
+                <strong className="block mt-1">{selectedGrnOrder.supplierName}</strong>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3">
+                <span className="block text-[var(--text-secondary)]">{t('انبار مقصد', 'Destination warehouse')}</span>
+                <strong className="block mt-1">{workspace.warehouses.find((warehouse) => warehouse.id === selectedGrnOrder.warehouseId)?.name ?? '—'}</strong>
+              </div>
+              <div className="rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-3">
+                <span className="block text-[var(--text-secondary)]">{t('وضعیت سفارش', 'Order status')}</span>
+                <strong className="block mt-1">{selectedGrnOrder.status}</strong>
+              </div>
+            </div>
+
+            {selectedGrnOrder.lines.map((line) => {
+              const receivedBefore = getPreviouslyReceivedQty(selectedGrnOrder.id, line.productId);
+              const remainingQty = Math.max(0, line.qty - receivedBefore);
+              const values = grnLineValues[line.productId] ?? {
+                acceptedQty: '0',
+                quarantinedQty: '0',
+                damagedQty: '0',
+                unitCostRial: String(line.unitPriceRial),
+              };
+              return (
+                <section key={line.productId} className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-xs">{line.productName}</strong>
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      {t('سفارش:', 'Ordered:')} {fmtNum(line.qty)} · {t('قبلاً دریافت:', 'Received:')} {fmtNum(receivedBefore)} · {t('مانده:', 'Remaining:')} {fmtNum(remainingQty)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    {([
+                      ['acceptedQty', t('سالم', 'Accepted')],
+                      ['quarantinedQty', t('قرنطینه', 'Quarantined')],
+                      ['damagedQty', t('آسیب‌دیده', 'Damaged')],
+                      ['unitCostRial', t('بهای واحد (ریال)', 'Unit cost (Rial)')],
+                    ] as const).map(([key, label]) => (
+                      <label key={key} className="block space-y-1">
+                        <span className="text-[10px] text-[var(--text-secondary)]">{label}</span>
+                        <input
+                          type="number"
+                          min={0}
+                          max={key === 'unitCostRial' ? undefined : remainingQty}
+                          step={1}
+                          inputMode="numeric"
+                          value={values[key]}
+                          disabled={grnSubmitting}
+                          onChange={(event) => setGrnLineValues((previous) => ({
+                            ...previous,
+                            [line.productId]: { ...values, [key]: event.target.value },
+                          }))}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs tabular-nums"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+
+            <p className="text-[11px] leading-relaxed text-[var(--text-secondary)]">
+              {t(
+                'ثبت رسید اتمیک است. اگر یکی از مقادیر از مانده سفارش بیشتر باشد یا تأمین‌کننده/انبار با سفارش یکی نباشد، هیچ بخشی ثبت نمی‌شود. اقلام قرنطینه تا تأیید کنترل کیفیت قابل فروش نیستند.',
+                'Receipt posting is atomic. If any line exceeds the remaining order quantity or the supplier/warehouse does not match the PO, nothing is posted. Quarantined units remain unavailable until quality approval.'
+              )}
+            </p>
+            {grnError && (
+              <p role="alert" className="rounded-xl border border-[var(--status-danger)]/35 bg-[var(--status-danger)]/10 p-3 text-xs text-[var(--status-danger)]">
+                {grnError}
+              </p>
+            )}
+          </div>
+        )}
+      </GlassSheet>
     </div>
   );
 }

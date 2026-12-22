@@ -1,0 +1,168 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { I18nContext, buildI18nValue } from '../../i18n/index.tsx';
+import type { WorkspaceSnapshot } from '../../types/workspace.ts';
+import { EnterpriseOpsView } from '../enterprise/EnterpriseOpsView.tsx';
+
+const workspace = {
+  products: [{
+    id: 'prd_glove',
+    businessId: 'biz_1',
+    sku: 'GLV-01',
+    name: 'دستکش نیتریل',
+    unit: 'بسته',
+    unitPriceRial: 150_000,
+    costPriceRial: 100_000,
+    stockQty: 10,
+    minStockThreshold: 2,
+  }],
+  warehouses: [{
+    id: 'wh_main',
+    businessId: 'biz_1',
+    name: 'انبار مرکزی',
+    code: 'WH-01',
+    location: '',
+    isDefault: true,
+    createdAt: '2026-01-01T00:00:00.000Z',
+  }],
+  parties: [],
+  users: [],
+} as unknown as WorkspaceSnapshot;
+
+const procurement = {
+  requisitions: [],
+  orders: [{
+    id: 'po_1',
+    number: 'PO-1001',
+    supplierId: 'supplier_1',
+    supplierName: 'تأمین تجهیزات پارس',
+    warehouseId: 'wh_main',
+    status: 'ordered',
+    totalAmountRial: 1_000_000,
+    lines: [{
+      productId: 'prd_glove',
+      productName: 'دستکش نیتریل',
+      qty: 10,
+      unitPriceRial: 100_000,
+    }],
+    createdAtIso: '2026-12-22T08:00:00.000Z',
+  }],
+  grns: [],
+  inspections: [],
+  matches: [],
+  permissions: { canApprove: false, canReceive: true, canMatch: false },
+};
+
+function mockResponse(body: unknown, ok = true, status = ok ? 200 : 400) {
+  return {
+    ok,
+    status,
+    headers: new Headers({ 'content-type': 'application/json' }),
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
+}
+
+function renderProcurement(fetchMock: ReturnType<typeof vi.fn>) {
+  vi.stubGlobal('fetch', fetchMock);
+  return render(
+    <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+      <EnterpriseOpsView
+        workspace={workspace}
+        authToken="test-token"
+        onRefreshWorkspace={async () => undefined}
+      />
+    </I18nContext.Provider>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('procurement goods receipt UI', () => {
+  it('opens the PO receipt sheet, edits accepted and quarantined quantities, then posts the exact scoped payload', async () => {
+    let submittedBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
+        return mockResponse(procurement);
+      }
+      if (url === '/api/enterprise/procurement/grns' && init?.method === 'POST') {
+        submittedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        return mockResponse({ id: 'grn_1', number: 'GRN-1001', status: 'qc_pending' });
+      }
+      throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
+    });
+
+    renderProcurement(fetchMock);
+    expect(await screen.findByText('PO-1001')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید' }));
+    expect(await screen.findByRole('dialog', { name: 'ثبت رسید کالا برای PO-1001' })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('سالم'), { target: { value: '2' } });
+    fireEvent.change(screen.getByLabelText('قرنطینه'), { target: { value: '1' } });
+    fireEvent.change(screen.getByLabelText('آسیب‌دیده'), { target: { value: '0' } });
+
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت نهایی رسید کالا' }));
+    await waitFor(() => expect(submittedBody).not.toBeNull());
+    expect(submittedBody).toMatchObject({
+      poId: 'po_1',
+      supplierId: 'supplier_1',
+      warehouseId: 'wh_main',
+      lines: [{
+        productId: 'prd_glove',
+        acceptedQty: 2,
+        quarantinedQty: 1,
+        damagedQty: 0,
+        unitCostRial: 100_000,
+      }],
+    });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(fetchMock).toHaveBeenCalledWith('/api/enterprise/procurement/grns', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        Authorization: 'Bearer test-token',
+        'Idempotency-Key': expect.any(String),
+      }),
+    }));
+  });
+
+  it('keeps the sheet open and shows the server validation error when posting is rejected', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
+        return mockResponse(procurement);
+      }
+      if (url === '/api/enterprise/procurement/grns' && init?.method === 'POST') {
+        return mockResponse({ error: 'مقدار دریافتی از مانده سفارش بیشتر است.' }, false, 400);
+      }
+      throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
+    });
+
+    renderProcurement(fetchMock);
+    await screen.findByText('PO-1001');
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'ثبت نهایی رسید کالا' }));
+
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('مقدار دریافتی از مانده سفارش بیشتر است');
+    expect(screen.getByRole('dialog', { name: 'ثبت رسید کالا برای PO-1001' })).toBeTruthy();
+  });
+
+  it('does not expose a receipt action when the server says the current user cannot receive goods', async () => {
+    const restricted = {
+      ...procurement,
+      permissions: { ...procurement.permissions, canReceive: false },
+    };
+    const fetchMock = vi.fn(async () => mockResponse(restricted));
+
+    renderProcurement(fetchMock);
+    await screen.findByText('PO-1001');
+    expect(screen.queryByRole('button', { name: 'ثبت رسید' })).toBeNull();
+  });
+});
