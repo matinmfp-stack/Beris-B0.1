@@ -432,11 +432,6 @@ export function EnterpriseOpsView({
       setMatchError(t('ابتدا کنترل کیفیت تمام اقلام رسید را تعیین تکلیف کنید.', 'Resolve all quality inspections before matching.'));
       return;
     }
-    if (alreadyMatchedInvoiceIds.has(invoice.id)) {
-      setMatchError(t('این فاکتور قبلاً تطبیق داده شده است.', 'This invoice has already been matched.'));
-      return;
-    }
-
     setMatchSubmitting(true);
     setMatchError(null);
     try {
@@ -773,9 +768,9 @@ export function EnterpriseOpsView({
                       >
                         <option value="">{t('انتخاب فاکتور خرید…', 'Select purchase invoice…')}</option>
                         {availableMatchInvoices.map((invoice) => (
-                          <option key={invoice.id} value={invoice.id} disabled={alreadyMatchedInvoiceIds.has(invoice.id)}>
+                          <option key={invoice.id} value={invoice.id}>
                             {invoice.number} · {invoice.status === 'draft' ? t('پیش‌نویس', 'Draft') : t('تأییدشده', 'Confirmed')} · {formatToman(invoice.grandTotalRial)}
-                            {alreadyMatchedInvoiceIds.has(invoice.id) ? ` · ${t('تطبیق‌شده', 'Matched')}` : ''}
+                            {alreadyMatchedInvoiceIds.has(invoice.id) ? ` · ${t('تطبیق‌شده، بررسی مجدد', 'Matched, recheck')}` : ''}
                           </option>
                         ))}
                       </select>
@@ -797,7 +792,7 @@ export function EnterpriseOpsView({
                     </span>
                     <button
                       type="button"
-                      disabled={matchSubmitting || !matchPoId || !matchGrnId || !matchInvoiceId || alreadyMatchedInvoiceIds.has(matchInvoiceId)}
+                      disabled={matchSubmitting || !matchPoId || !matchGrnId || !matchInvoiceId}
                       onClick={() => void handleRunThreeWayMatch()}
                       className="min-h-[38px] px-4 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold disabled:opacity-45 inline-flex items-center justify-center gap-2"
                     >

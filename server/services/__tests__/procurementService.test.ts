@@ -435,9 +435,13 @@ describe('purchase order goods receipt integrity', () => {
       poId: po.id, grnId: grn.id, invoiceId: 'inv_match_clean',
     });
     expect(result.status).toBe('matched');
-    expect(() => runThreeWayMatchTx(db!, actor, {
+    const secondRun = runThreeWayMatchTx(db!, actor, {
       poId: po.id, grnId: grn.id, invoiceId: 'inv_match_clean',
-    })).toThrow(HttpServiceError);
+    });
+    expect(secondRun.status).toBe('matched');
+    expect(secondRun.id).toBe(result.id);
+    const recordCount = db.prepare('SELECT COUNT(*) AS count FROM three_way_match_records WHERE invoice_id = ?').get('inv_match_clean') as { count: number };
+    expect(recordCount.count).toBe(1);
   });
 
 });

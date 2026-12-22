@@ -933,9 +933,6 @@ export function runThreeWayMatchTx(
     const existing = db
       .prepare('SELECT id, status FROM three_way_match_records WHERE business_id = ? AND invoice_id = ?')
       .get(actor.businessId, params.invoiceId) as { id: string; status: string } | undefined;
-    if (existing?.status === 'matched') {
-      throw new HttpServiceError(409, 'این فاکتور قبلاً با موفقیت تطبیق داده شده است.');
-    }
 
     const po = db
       .prepare('SELECT * FROM purchase_orders WHERE id = ? AND business_id = ?')
