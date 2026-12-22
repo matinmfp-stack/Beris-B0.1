@@ -1307,6 +1307,25 @@ export function createSalesOrderInvoiceDraftTx(
   });
 }
 
+function buildPurchaseMatchFingerprint(invoice: Pick<InvoiceRecord, 'lines'>): string {
+  const byProduct = new Map<string, { qty: number; value: number }>();
+  for (const line of invoice.lines ?? []) {
+    const productId = String(line.productId ?? '').trim();
+    if (!productId) continue;
+    const qty = Number(line.qty);
+    const unitPriceRial = Number(line.unitPriceRial);
+    const current = byProduct.get(productId) ?? { qty: 0, value: 0 };
+    current.qty += qty;
+    current.value += qty * unitPriceRial;
+    byProduct.set(productId, current);
+  }
+  return JSON.stringify(
+    [...byProduct.entries()]
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([productId, line]) => [productId, line.qty, line.value])
+  );
+}
+
 export function confirmDraftInvoiceTx(
   db: DatabaseSync,
   params: { actor: LifecycleActor; invoiceId: string }
@@ -1324,6 +1343,58 @@ export function confirmDraftInvoiceTx(
     const inv = JSON.parse(row.data_json) as InvoiceRecord;
     if (inv.status !== 'draft') {
       throw new HttpServiceError(400, 'فقط فاکتورهای پیش‌نویس قابل تأیید هستند.');
+    }
+
+    if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
+      const match = db
+        .prepare(
+          `SELECT m.status, m.discrepancy_json, m.summary_json,
+                  po.updated_at_iso AS po_updated_at_iso,
+                  grn.updated_at_iso AS grn_updated_at_iso
+           FROM three_way_match_records m
+           JOIN purchase_orders po ON po.id = m.po_id AND po.business_id = m.business_id
+           JOIN goods_receipt_notes grn ON grn.id = m.grn_id AND grn.business_id = m.business_id
+           WHERE m.business_id = ? AND m.invoice_id = ?`
+        )
+        .get(actor.businessId, inv.id) as
+        | {
+            status: string;
+            discrepancy_json: string;
+            summary_json: string;
+            po_updated_at_iso: string;
+            grn_updated_at_iso: string;
+          }
+        | undefined;
+      if (!match) {
+        throw new HttpServiceError(409, 'پیش از تأیید مالی فاکتور خرید، کنترل سه‌طرفه PO/GRN/فاکتور را اجرا کنید.');
+      }
+      if (match.status !== 'matched') {
+        let discrepancyCount = 0;
+        try {
+          discrepancyCount = (JSON.parse(match.discrepancy_json) as unknown[]).length;
+        } catch {
+          discrepancyCount = 0;
+        }
+        throw new HttpServiceError(409, 'فاکتور خرید دارای مغایرت است و تا رفع مغایرت یا ثبت استثنای مجاز قابل تأیید نیست.', {
+          discrepancyCount,
+        });
+      }
+
+      let summary: Record<string, unknown> = {};
+      try {
+        summary = JSON.parse(match.summary_json) as Record<string, unknown>;
+      } catch {
+        summary = {};
+      }
+      const currentFingerprint = buildPurchaseMatchFingerprint(inv);
+      const snapshotIsCurrent =
+        summary.invoiceFingerprint === currentFingerprint &&
+        summary.invoicePartyId === inv.partyId &&
+        summary.poUpdatedAtIso === match.po_updated_at_iso &&
+        summary.grnUpdatedAtIso === match.grn_updated_at_iso;
+      if (!snapshotIsCurrent) {
+        throw new HttpServiceError(409, 'اسناد پس از آخرین تطبیق تغییر کرده‌اند؛ برای تأیید مالی، کنترل سه‌طرفه را دوباره اجرا کنید.');
+      }
     }
 
     assertPeriodNotLocked(inv.issueDateIso, biz.settings.lockedUntilIso);

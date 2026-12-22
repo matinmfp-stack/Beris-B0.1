@@ -197,9 +197,11 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
         today,
         today,
         JSON.stringify({
-          lines: [{ productId: 'prd_1', productName: 'کیت تشخیصی A', qty: 7, unitPriceRial: 100_000 }],
-          subtotalRial: 700_000,
-          grandTotalRial: 700_000,
+          // Three-way matching compares the supplier invoice with all physical units received,
+          // including quarantined/damaged units after quality inspection has been resolved.
+          lines: [{ productId: 'prd_1', productName: 'کیت تشخیصی A', qty: 10, unitPriceRial: 100_000 }],
+          subtotalRial: 1_000_000,
+          grandTotalRial: 1_000_000,
           paidCashRial: 0,
           paidBankRial: 0,
           paidCheckRial: 0,
@@ -214,14 +216,18 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
     });
     expect(matchOk.status).toBe('matched');
 
-    // Duplicate 3-way match for same invoice is strictly blocked
-    expect(() =>
-      runThreeWayMatchTx(mem, accountant, {
-        poId: po.id,
-        grnId: grn.id,
-        invoiceId: 'inv_sup_1',
-      })
-    ).toThrowError(/قبلاً/);
+    // Re-running a clean match is idempotent and reuses the same audit record.
+    const repeatedMatch = runThreeWayMatchTx(mem, accountant, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: 'inv_sup_1',
+    });
+    expect(repeatedMatch.status).toBe('matched');
+    expect(repeatedMatch.id).toBe(matchOk.id);
+    const matchingRows = mem
+      .prepare('SELECT COUNT(*) AS count FROM three_way_match_records WHERE invoice_id = ?')
+      .get('inv_sup_1') as { count: number };
+    expect(matchingRows.count).toBe(1);
 
     // Discrepancy invoice detected accurately
     mem
@@ -252,7 +258,11 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
       toleranceBps: 100,
     });
     expect(matchBad.status).toBe('discrepancy');
-    expect(matchBad.discrepancies.length).toBe(2);
+    expect(matchBad.discrepancies.map((item) => item.kind)).toEqual(
+      expect.arrayContaining(['qty_mismatch', 'price_mismatch'])
+    );
+    expect(matchBad.discrepancies.map((item) => item.kind)).not.toContain('receipt_invoice_price_mismatch');
+    expect(matchBad.discrepancies).toHaveLength(2);
   });
 
   it('Scenario 2: Mixed payment methods, multi-invoice partial allocation, unallocated credit, and balanced reversal', () => {

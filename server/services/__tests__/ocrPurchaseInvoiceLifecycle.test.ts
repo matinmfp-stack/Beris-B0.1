@@ -7,7 +7,7 @@ import {
   resolveReviewItemTx,
   reverseConfirmedInvoiceTx,
 } from '../invoiceLifecycleService.ts';
-import { createPurchaseOrderTx, postGoodsReceiptTx } from '../procurementService.ts';
+import { createPurchaseOrderTx, postGoodsReceiptTx, runThreeWayMatchTx } from '../procurementService.ts';
 
 const actor = { userId: 'usr_owner', businessId: 'biz_ocr_purchase', name: 'مدیر تست', role: 'owner' as const };
 
@@ -93,7 +93,7 @@ describe('OCR supplier purchase invoice lifecycle', () => {
 
   it('confirms and reverses the supplier bill without duplicating GRN stock or valuation layers', () => {
     db = makeDatabase();
-    const { grn } = receiveGoods(db);
+    const { po, grn } = receiveGoods(db);
     addReview(db);
     const draft = resolveReviewItemTx(db, { actor, reviewId: 'rev_purchase_1', decision: 'approve' }).invoice!;
     const beforeStock = db.prepare('SELECT stock_qty FROM products WHERE id = ?').get('prd_glove') as { stock_qty: number };
@@ -103,6 +103,12 @@ describe('OCR supplier purchase invoice lifecycle', () => {
     expect(beforeStock.stock_qty).toBe(14);
     expect(beforeLayers.qty).toBe(4);
 
+    const match = runThreeWayMatchTx(db, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: draft.id,
+    });
+    expect(match.status).toBe('matched');
     const confirmed = confirmDraftInvoiceTx(db, { actor, invoiceId: draft.id }).invoice;
     expect(confirmed.status).toBe('confirmed');
     expect(confirmed.inventoryReceiptManaged).toBe(true);
@@ -121,6 +127,80 @@ describe('OCR supplier purchase invoice lifecycle', () => {
     expect(afterReverseStock.stock_qty).toBe(14);
     expect(afterReverseLayers).toEqual(beforeLayers);
     expect(grn.status).toBe('posted');
+  });
+
+  it('blocks financial confirmation of an OCR supplier bill until a three-way match exists', () => {
+    db = makeDatabase();
+    receiveGoods(db);
+    addReview(db);
+    const draft = resolveReviewItemTx(db, {
+      actor,
+      reviewId: 'rev_purchase_1',
+      decision: 'approve',
+    }).invoice!;
+    expect(() => confirmDraftInvoiceTx(db!, { actor, invoiceId: draft.id }))
+      .toThrow('پیش از تأیید مالی فاکتور خرید، کنترل سه‌طرفه PO/GRN/فاکتور را اجرا کنید.');
+    const journal = db.prepare('SELECT COUNT(*) AS count FROM journal_entries').get() as { count: number };
+    expect(journal.count).toBe(0);
+  });
+
+  it('requires re-matching when a purchase invoice changes after the last successful match', () => {
+    db = makeDatabase();
+    const { po, grn } = receiveGoods(db);
+    addReview(db);
+    const draft = resolveReviewItemTx(db, {
+      actor,
+      reviewId: 'rev_purchase_1',
+      decision: 'approve',
+    }).invoice!;
+    const match = runThreeWayMatchTx(db!, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: draft.id,
+    });
+    expect(match.status).toBe('matched');
+
+    const stored = db!.prepare('SELECT data_json FROM invoices WHERE id = ?').get(draft.id) as { data_json: string };
+    const changed = JSON.parse(stored.data_json) as { lines: Array<{ qty: number }> };
+    changed.lines[0].qty = 3;
+    db!.prepare('UPDATE invoices SET data_json = ? WHERE id = ?').run(JSON.stringify(changed), draft.id);
+
+    expect(() => confirmDraftInvoiceTx(db!, { actor, invoiceId: draft.id }))
+      .toThrow('اسناد پس از آخرین تطبیق تغییر کرده‌اند؛ برای تأیید مالی، کنترل سه‌طرفه را دوباره اجرا کنید.');
+    const journal = db!.prepare('SELECT COUNT(*) AS count FROM journal_entries').get() as { count: number };
+    expect(journal.count).toBe(0);
+  });
+
+  it('keeps a supplier invoice with three-way discrepancies from financial confirmation', () => {
+    db = makeDatabase();
+    const { po, grn } = receiveGoods(db);
+    addReview(db, {
+      lines: [{
+        description: 'دستکش نیتریل',
+        qty: 5,
+        unit: 'بسته',
+        unitPriceRial: 120_000,
+        confidence: 0.99,
+        productId: 'prd_glove',
+      }],
+    });
+    const draft = resolveReviewItemTx(db, {
+      actor,
+      reviewId: 'rev_purchase_1',
+      decision: 'approve',
+    }).invoice!;
+    const match = runThreeWayMatchTx(db!, actor, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: draft.id,
+    });
+    expect(match.status).toBe('discrepancy');
+    expect(() => confirmDraftInvoiceTx(db!, { actor, invoiceId: draft.id }))
+      .toThrow('فاکتور خرید دارای مغایرت است و تا رفع مغایرت یا ثبت استثنای مجاز قابل تأیید نیست.');
+    const stored = db.prepare('SELECT status FROM invoices WHERE id = ?').get(draft.id) as { status: string };
+    const journal = db.prepare('SELECT COUNT(*) AS count FROM journal_entries').get() as { count: number };
+    expect(stored.status).toBe('draft');
+    expect(journal.count).toBe(0);
   });
 
   it('rejects a customer selected for a supplier invoice', () => {
