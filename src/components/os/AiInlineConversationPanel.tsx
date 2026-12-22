@@ -75,6 +75,7 @@ interface AiInlineConversationPanelProps {
   activeWorkspace: string;
   activeSubTab?: string;
   onAiStatusChange: (status: AssistantStatus) => void;
+  onAssistantBusyChange: (busy: boolean) => void;
   onSaveDraftFromAgent: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
   onNavigate: (section: NavSection, subTab?: string) => void;
   onRefreshWorkspace: () => Promise<void>;
@@ -113,6 +114,7 @@ export function AiInlineConversationPanel({
   activeWorkspace,
   activeSubTab,
   onAiStatusChange,
+  onAssistantBusyChange,
   onSaveDraftFromAgent,
   onNavigate,
   onRefreshWorkspace,
@@ -172,6 +174,7 @@ export function AiInlineConversationPanel({
 
     busyRef.current = true;
     setBusy(true);
+    onAssistantBusyChange(true);
     setError(null);
     setHistoryOpen(false);
     setMessages((current) => current.concat([{
@@ -241,6 +244,7 @@ export function AiInlineConversationPanel({
     } finally {
       busyRef.current = false;
       setBusy(false);
+      onAssistantBusyChange(false);
     }
   }, [
     token,
@@ -250,6 +254,7 @@ export function AiInlineConversationPanel({
     aiProviderMode,
     lang,
     onAiStatusChange,
+    onAssistantBusyChange,
     onRefreshWorkspace,
     loadHistory,
     t,
