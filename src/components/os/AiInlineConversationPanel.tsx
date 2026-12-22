@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowUpLeft,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock3,
   FileText,
   History,
   Loader2,
   Plus,
-  Send,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -137,10 +138,10 @@ export function AiInlineConversationPanel({
   const [loadingConversation, setLoadingConversation] = useState(false);
   const [busy, setBusy] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const [historyItems, setHistoryItems] = useState<ConversationSummary[]>([]);
   const [historyQuery, setHistoryQuery] = useState('');
   const [loadingHistory, setLoadingHistory] = useState(false);
-  const [composer, setComposer] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [savingDraftId, setSavingDraftId] = useState<string | null>(null);
   const handledQuestionRef = useRef<string | null>(null);
@@ -186,6 +187,7 @@ export function AiInlineConversationPanel({
     onAssistantBusyChange(true);
     setError(null);
     setHistoryOpen(false);
+    setExpanded(false);
     setMessages((current) => current.concat([{
       id: 'user_' + Date.now(),
       role: 'user',
@@ -379,6 +381,8 @@ export function AiInlineConversationPanel({
     if (node && typeof node.scrollTo === 'function') node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
   }, [messages, busy, open, historyOpen]);
 
+  const visibleMessages = expanded || historyOpen ? messages : messages.slice(-2);
+
   const filteredHistory = historyItems.filter((item) => {
     const query = historyQuery.trim().toLocaleLowerCase();
     return !query || (item.title + ' ' + item.lastMessage).toLocaleLowerCase().includes(query);
@@ -429,11 +433,6 @@ export function AiInlineConversationPanel({
                 { label: t('خلاصه وضعیت امروز', 'Today’s business summary'), prompt: t('خلاصه وضعیت امروز کسب‌وکار، کارهای معوق و مهم‌ترین ریسک‌ها را با داده قطعی ارائه کن.', 'Summarize today’s business status, overdue work and key risks using verified data.') },
               ];
 
-  const handleSubmit = (event: React.FormEvent) => {
-    event.preventDefault();
-    void sendQuestion(composer);
-  };
-
   const handleSaveDraft = async (message: InlineMessage, confirmNow: boolean) => {
     if (!message.preparedDraft || savingDraftId) return;
     setSavingDraftId(message.id);
@@ -457,7 +456,12 @@ export function AiInlineConversationPanel({
       data-testid="ai-inline-conversation"
       role="region"
       aria-label={t('گفتگوی هوشمند بریس', 'Beris AI conversation')}
-      className="ai-inline-panel fixed inset-x-3 bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 z-[34] mx-auto w-auto max-w-[780px] rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden"
+      className={
+        'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden ' +
+        (expanded || historyOpen
+          ? 'ai-inline-panel-expanded bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 max-w-[900px]'
+          : 'ai-inline-panel-compact bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 max-w-[720px]')
+      }
     >
       <header className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-[var(--border-hairline)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -476,12 +480,25 @@ export function AiInlineConversationPanel({
             type="button"
             onClick={() => {
               setHistoryOpen((current) => !current);
+              setExpanded(true);
               if (!historyOpen) void loadHistory();
             }}
             aria-label={t('تاریخچه گفتگوها', 'Conversation history')}
             className={'w-9 h-9 rounded-full flex items-center justify-center cursor-pointer ' + (historyOpen ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)]' : 'hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)]')}
           >
             <History className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setHistoryOpen(false);
+              setExpanded((current) => !current);
+            }}
+            aria-label={expanded ? t('جمع کردن گفتگو', 'Collapse conversation') : t('نمایش گفتگوی کامل', 'Expand conversation')}
+            aria-expanded={expanded || historyOpen}
+            className="w-9 h-9 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] flex items-center justify-center cursor-pointer"
+          >
+            {expanded ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
           </button>
           <button
             type="button"
@@ -496,7 +513,7 @@ export function AiInlineConversationPanel({
             type="button"
             onClick={onOpenFullAssistant}
             aria-label={t('باز کردن محیط کامل دستیار', 'Open full assistant workspace')}
-            className="hidden sm:flex h-9 px-3 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] items-center gap-1 text-[10px] font-semibold cursor-pointer"
+            className="h-9 px-2.5 sm:px-3 rounded-full hover:bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] items-center gap-1 text-[10px] font-semibold cursor-pointer flex"
           >
             {t('محیط کامل', 'Full view')}
             <ArrowUpLeft className="w-3.5 h-3.5" />
@@ -552,7 +569,7 @@ export function AiInlineConversationPanel({
         </div>
       ) : (
         <>
-          {messages.length <= 1 && quickActions.length > 0 && (
+          {expanded && messages.length <= 1 && quickActions.length > 0 && (
             <div className="px-3.5 pt-3 flex flex-wrap gap-1.5" data-testid="ai-context-actions">
               {quickActions.map((action) => (
                 <button
@@ -574,13 +591,19 @@ export function AiInlineConversationPanel({
               ))}
             </div>
           )}
-          <div ref={scrollRef} className="ai-inline-thread max-h-[min(40vh,360px)] overflow-y-auto px-3.5 py-3 space-y-3">
+          <div
+            ref={scrollRef}
+            className={
+              'ai-inline-thread overflow-y-auto px-3.5 py-3 space-y-3 ' +
+              (expanded || historyOpen ? 'max-h-[min(62vh,620px)]' : 'max-h-[min(19vh,180px)]')
+            }
+          >
           {loadingConversation ? (
             <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin" />
               {t('در حال بازیابی گفتگوی قبلی…', 'Restoring your last conversation…')}
             </div>
-          ) : messages.map((message) => (
+          ) : visibleMessages.map((message) => (
             <article key={message.id} className={'flex ' + (message.role === 'user' ? 'justify-start' : 'justify-end')}>
               <div className={'max-w-[92%] min-w-0 rounded-2xl px-3.5 py-2.5 ' + (message.role === 'user' ? 'bg-[var(--brand-primary-soft)]/80 text-[var(--text-primary)]' : 'bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-[var(--text-primary)]')}>
                 <div className="text-xs leading-relaxed whitespace-pre-wrap break-words">{message.text}</div>
@@ -687,25 +710,6 @@ export function AiInlineConversationPanel({
         <div role="alert" className="mx-3 mb-2 rounded-xl bg-[var(--status-danger)]/10 border border-[var(--status-danger)]/20 px-3 py-2 text-[10px] text-[var(--status-danger)]">{error}</div>
       )}
 
-      <form onSubmit={handleSubmit} className="flex items-center gap-2 px-3 py-3 border-t border-[var(--border-hairline)]">
-        <input
-          type="text"
-          value={composer}
-          onChange={(event) => setComposer(event.target.value)}
-          disabled={busy || loadingConversation || historyOpen}
-          placeholder={historyOpen ? t('برای ادامه، یک گفتگو را انتخاب کن.', 'Choose a conversation to continue.') : t('ادامه گفتگو را بنویس…', 'Continue the conversation…')}
-          aria-label={t('پیام به دستیار', 'Message the assistant')}
-          className="min-w-0 flex-1 min-h-[40px] rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] px-4 text-xs outline-none focus:border-[var(--brand-primary)]/50 disabled:opacity-55"
-        />
-        <button
-          type="submit"
-          disabled={!composer.trim() || busy || loadingConversation || historyOpen}
-          aria-label={t('ارسال پیام', 'Send message')}
-          className="w-10 h-10 rounded-full bg-[var(--brand-primary)] text-white flex items-center justify-center cursor-pointer disabled:opacity-40"
-        >
-          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-        </button>
-      </form>
     </section>
   );
 }
