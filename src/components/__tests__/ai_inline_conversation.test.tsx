@@ -43,6 +43,49 @@ describe('inline AI conversation', () => {
     vi.restoreAllMocks();
   });
 
+  it('shows the animated response state while the model is pending, then marks the answer complete', async () => {
+    let resolveAdvisor: ((response: Response) => void) | undefined;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) return jsonResponse({ conversation: null });
+      if (url === '/api/ai/advisor') {
+        return new Promise<Response>((resolve) => {
+          resolveAdvisor = resolve;
+        });
+      }
+      if (url.includes('/api/ai/advisor/conversations?')) return jsonResponse({ conversations: [] });
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({ queuedQuestion: { id: 'dock_loading', text: 'گزارش فروش را آماده کن' } })}
+      />
+    );
+
+    const loadingStatus = await screen.findByTestId('ai-inline-response-loading');
+    const panel = screen.getByTestId('ai-inline-conversation');
+    expect(loadingStatus.getAttribute('aria-live')).toBe('polite');
+    expect(panel.getAttribute('data-phase')).toBe('thinking');
+    expect(panel.getAttribute('aria-busy')).toBe('true');
+
+    resolveAdvisor?.(jsonResponse({
+      conversationId: 'conversation_loading',
+      answer: { providerName: 'Beris Agent', reply: 'گزارش فروش آماده شد.' },
+      aiStatus: { mode: 'online', model: 'test-model', fallbackUsed: false },
+      toolsUsed: [],
+      processingMs: 1200,
+    }));
+
+    expect(await screen.findByText('گزارش فروش آماده شد.')).toBeTruthy();
+    await waitFor(() => {
+      expect(panel.getAttribute('data-phase')).toBe('answered');
+      expect(panel.getAttribute('aria-busy')).toBe('false');
+    });
+    expect(screen.queryByTestId('ai-inline-response-loading')).toBeNull();
+  });
+
   it('loads the saved thread before sending a dock question and renders the answer inline', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
       const url = String(input);
