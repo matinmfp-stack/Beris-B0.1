@@ -349,7 +349,6 @@ export function AiInlineConversationPanel({
       })
       .catch((err) => {
         if (!active || (err instanceof DOMException && err.name === 'AbortError')) return;
-        loadedScopeRef.current = businessId;
         setError(err instanceof Error ? err.message : t('بازیابی گفتگو ناموفق بود.', 'Could not load the previous conversation.'));
         setMessages([welcomeMessage()]);
       })
