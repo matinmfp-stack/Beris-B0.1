@@ -203,13 +203,6 @@ export function AiDock({
     }
   };
 
-  const intentBadgeColor =
-    intent === 'policy'
-      ? 'bg-[var(--brand-gold-soft)] text-[var(--brand-gold)] border-[var(--brand-gold)]/25'
-      : intent === 'transaction'
-        ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] border-[var(--brand-primary)]/25'
-        : 'bg-[var(--bg-surface-muted)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
-
   return (
     <div
       data-testid="beris-ai-dock"
