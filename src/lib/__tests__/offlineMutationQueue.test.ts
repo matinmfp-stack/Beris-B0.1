@@ -181,10 +181,96 @@ describe('offline mutation queue replay', () => {
       mutation: { id: item.id, idempotencyKey: 'idem_grn_conflict' },
       errorMessage: 'مانده سفارش تغییر کرده است.',
       serverVersion: 4,
+      statusCode: 409,
       serverRecord: { id: 'po_1', version: 4 },
     }]);
     expect(getSyncConflicts({ businessId: 'another_business', userId: 'usr_warehouse' })).toHaveLength(0);
     expect(onConflictItem.mock.calls[0][0]).toHaveLength(1);
+  });
+
+  it('moves permanent validation, permission and missing-resource errors into scoped conflicts', async () => {
+    const statuses = [
+      { status: 400, message: 'داده درخواست معتبر نیست.' },
+      { status: 403, message: 'مجوز این عملیات لغو شده است.' },
+      { status: 404, message: 'کالای مرجع پیدا نشد.' },
+      { status: 422, message: 'تعداد درخواست معتبر نیست.' },
+    ];
+    for (let index = 0; index < statuses.length; index++) {
+      enqueueOfflineMutation({
+        url: '/api/enterprise/procurement/requisitions',
+        method: 'POST',
+        body: { lines: [{ productId: 'prd_' + index, qty: 2, unitPriceRial: 100_000 }] },
+        idempotencyKey: 'idem_client_error_' + statuses[index].status,
+        description: 'درخواست خرید ' + statuses[index].status,
+      }, scope);
+    }
+    const fetchMock = vi.fn(async () => {
+      const next = statuses.shift();
+      return response({ error: next?.message }, next?.status ?? 500);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onConflictItem = vi.fn();
+
+    const synced = await flushOfflineMutationQueue({ token: 'session-token', scope, onConflictItem });
+
+    expect(synced).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(getOfflineQueue(scope)).toHaveLength(0);
+    expect(getSyncConflicts(scope).map((item) => item.statusCode)).toEqual([422, 404, 403, 400]);
+    expect(getSyncConflicts(scope).map((item) => item.errorMessage)).toEqual([
+      'تعداد درخواست معتبر نیست.',
+      'کالای مرجع پیدا نشد.',
+      'مجوز این عملیات لغو شده است.',
+      'داده درخواست معتبر نیست.',
+    ]);
+    expect(onConflictItem).toHaveBeenCalledTimes(4);
+    expect(getSyncConflicts({ businessId: 'another_business', userId: scope.userId })).toHaveLength(0);
+  });
+
+  it('keeps queued requests untouched after 401 and waits for a fresh sign-in', async () => {
+    const [first] = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/requisitions',
+      method: 'POST',
+      body: { lines: [{ productId: 'prd_glove', qty: 2, unitPriceRial: 100_000 }] },
+      idempotencyKey: 'idem_unauthorized_1',
+      description: 'درخواست خرید اول',
+    }, scope);
+    const [second] = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/grns',
+      method: 'POST',
+      body: { poId: 'po_1' },
+      idempotencyKey: 'idem_unauthorized_2',
+      description: 'رسید دوم',
+    }, scope);
+    const fetchMock = vi.fn(async () => response({ error: 'نشست معتبر نیست.' }, 401));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const synced = await flushOfflineMutationQueue({ token: 'expired-token', scope });
+
+    expect(synced).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(getOfflineQueue(scope)).toMatchObject([
+      { id: first.id, retries: 0 },
+      { id: second.id, retries: 0 },
+    ]);
+    expect(getSyncConflicts(scope)).toHaveLength(0);
+  });
+
+  it('retains rate-limited requests for a later retry', async () => {
+    const [item] = enqueueOfflineMutation({
+      url: '/api/enterprise/procurement/requisitions',
+      method: 'POST',
+      body: { lines: [{ productId: 'prd_glove', qty: 2, unitPriceRial: 100_000 }] },
+      idempotencyKey: 'idem_rate_limited',
+      description: 'درخواست خرید محدودشده',
+    }, scope);
+    vi.stubGlobal('fetch', vi.fn(async () => response({ error: 'کمی بعد دوباره تلاش کنید.' }, 429)));
+
+    const synced = await flushOfflineMutationQueue({ token: 'session-token', scope });
+
+    expect(synced).toBe(0);
+    expect(getOfflineQueue(scope)).toMatchObject([{ id: item.id, retries: 1 }]);
+    expect(getSyncConflicts(scope)).toHaveLength(0);
   });
 
   it('retains the queued mutation after a retryable server failure', async () => {
