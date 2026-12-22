@@ -719,8 +719,9 @@ export function EnterpriseOpsView({
               />
               <button
                 type="button"
+                disabled={isOffline || !authToken}
                 onClick={() => void handleCreatePr()}
-                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer"
+                className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 {t('ثبت درخواست خرید', 'Submit PR')}
               </button>
@@ -751,6 +752,7 @@ export function EnterpriseOpsView({
                       {procurement.permissions.canApprove && pr.status === 'pending_approval' && (
                         <button
                           type="button"
+                          disabled={isOffline || !authToken}
                           onClick={async () => {
                             try {
                               await mutateApiJson({
@@ -881,7 +883,7 @@ export function EnterpriseOpsView({
                     </span>
                     <button
                       type="button"
-                      disabled={matchSubmitting || !matchPoId || !matchGrnId || !matchInvoiceId}
+                      disabled={isOffline || !authToken || matchSubmitting || !matchPoId || !matchGrnId || !matchInvoiceId}
                       onClick={() => void handleRunThreeWayMatch()}
                       className="min-h-[38px] px-4 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold disabled:opacity-45 inline-flex items-center justify-center gap-2"
                     >
@@ -916,6 +918,7 @@ export function EnterpriseOpsView({
                         </span>
                         <button
                           type="button"
+                          disabled={isOffline || !authToken}
                           onClick={async () => {
                             try {
                               await mutateApiJson({
