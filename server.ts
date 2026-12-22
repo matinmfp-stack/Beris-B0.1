@@ -20,6 +20,7 @@ import {
 import { todayIsoDate } from './src/engine/jalali.ts';
 import { formatToman } from './src/engine/money.ts';
 import { persianMatch } from './src/engine/persian.ts';
+import { suggestPurchaseProductMatches } from './src/engine/purchaseMatching.ts';
 import type {
   CheckRecord,
   CheckStatus,
@@ -1930,8 +1931,8 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
     .prepare('SELECT id, name, type FROM parties WHERE business_id = ?')
     .all(s.businessId) as Array<{ id: string; name: string; type: string }>;
   const products = db
-    .prepare('SELECT id, name, unit, unit_price_rial FROM products WHERE business_id = ?')
-    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number }>;
+    .prepare('SELECT id, name, unit, unit_price_rial, sku FROM products WHERE business_id = ?')
+    .all(s.businessId) as Array<{ id: string; name: string; unit: string; unit_price_rial: number; sku?: string | null }>;
 
   try {
     const preferred = providerMode === 'local' ? 'local' : 'gemini';
@@ -2219,7 +2220,24 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
     });
     const onlineStatus = recordAiOnlineSuccess(AI_MODELS.fastMultimodal);
 
-    const matchedParty = parties.find((p) => persianMatch(p.name, extracted.partyName));
+    const expectedPartyType =
+      extracted.invoiceType === 'purchase' || extracted.invoiceType === 'purchase_return'
+        ? 'supplier'
+        : 'customer';
+    const matchedParty = parties.find(
+      (p) => (p.type === expectedPartyType || p.type === 'both') && persianMatch(p.name, extracted.partyName)
+    );
+    const reviewedLines = extracted.lines.map((line) => ({
+      ...line,
+      ...(extracted.invoiceType === 'purchase'
+        ? {
+            productMatchCandidates: suggestPurchaseProductMatches(
+              line.description,
+              products.map((product) => ({ id: product.id, name: product.name, sku: product.sku }))
+            ),
+          }
+        : {}),
+    }));
     const computedCheck =
       extracted.lines.length > 0
         ? computeInvoiceTotals({
@@ -2227,7 +2245,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
             partyId: matchedParty?.id ?? 'unknown',
             issueDateIso: extracted.issueDateIso,
             dueDateIso: extracted.issueDateIso,
-            lines: extracted.lines.map((l) => ({
+            lines: reviewedLines.map((l) => ({
               description: l.description,
               qty: l.qty,
               unit: l.unit,
@@ -2247,7 +2265,7 @@ app.post('/api/ai/ocr-invoice', requireAuth, aiRateLimiter, async (req: Authenti
       partyId: matchedParty?.id,
       issueDateIso: extracted.issueDateIso,
       dueDateIso: extracted.issueDateIso,
-      lines: extracted.lines,
+      lines: reviewedLines,
       extractedTotalRial: extracted.extractedPrintedTotalRial,
       computedCheck,
       fields: extracted.fields,
