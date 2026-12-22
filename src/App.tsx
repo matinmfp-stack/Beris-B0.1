@@ -1910,6 +1910,7 @@ export default function App() {
                       <PhotoReviewView
                         items={workspace.reviewQueue}
                         parties={workspace.parties}
+                        products={workspace.products}
                         workPods={workspace.workPods}
                         users={workspace.users}
                         onUploadPhoto={handlePhotoUploadDirect}
@@ -1933,9 +1934,12 @@ export default function App() {
                               { decision, ...edited },
                               'تأیید فاکتور تصویر'
                             );
+                            const resolvedItem = workspace.reviewQueue.find((item) => item.id === id);
                             showToast(
                               decision === 'approve'
-                                ? i18n.t('فاکتور از روی عکس ثبت قطعی شد ✓', 'Scanned invoice posted ✓')
+                                ? resolvedItem?.invoiceType === 'purchase'
+                                  ? i18n.t('پیش‌نویس فاکتور خرید ساخته شد؛ موجودی تغییر نکرد.', 'Purchase invoice draft created; stock was not changed.')
+                                  : i18n.t('فاکتور از روی عکس ثبت قطعی شد ✓', 'Scanned invoice posted ✓')
                                 : i18n.t('آیتم رد شد.', 'Item rejected.')
                             );
                           };
