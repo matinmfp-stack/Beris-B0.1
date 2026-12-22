@@ -498,7 +498,7 @@ export function WorkspaceDashboardView({
       <GlassCard
         as="section"
         data-testid={`simple-workspace-guide-${archetype}`}
-        className="space-y-4 border-[var(--brand-primary)]/20"
+        className="field-mode-guide space-y-4 border-[var(--brand-primary)]/20"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -527,7 +527,7 @@ export function WorkspaceDashboardView({
           {config.steps.map((step) => (
             <div
               key={step.id}
-              className="rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-3"
+              className="field-mode-step rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] p-4 flex flex-col justify-between gap-3"
             >
               <div className="space-y-1">
                 <div className="text-sm font-bold text-[var(--text-primary)]">
@@ -540,7 +540,7 @@ export function WorkspaceDashboardView({
               <button
                 type="button"
                 onClick={step.onClick}
-                className="self-start min-h-[36px] px-4 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                className="self-start min-h-[44px] px-4 rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
               >
                 <span>{isEn ? step.actionLabelEn : step.actionLabelFa}</span>
                 <ArrowIcon className="w-3.5 h-3.5" />

@@ -118,7 +118,7 @@ function getMobileTabsForRole(
   isEn: boolean
 ): MobileNavTab[] {
   const L = (fa: string, en: string) => (isEn ? en : fa);
-  if (role === 'warehouse') {
+  if (role === 'warehouse' || role === 'medical_plugin') {
     return [
       { id: 'home', label: L('خانه', 'Home'), icon: Sparkles, pillar: 'home' },
       { id: 'pods', label: L('رسیدها', 'Receipts'), icon: GitBranch, pillar: 'work_center', subTarget: 'pods', badge: approvalBadge },
@@ -140,6 +140,28 @@ function getMobileTabsForRole(
       { id: 'ocr', label: L('اسکن', 'Scan'), icon: Camera, pillar: 'work_center', subTarget: 'ocr' },
       { id: 'purchases', label: L('خرید', 'Buy'), icon: ShoppingBag, pillar: 'business_space', subTarget: 'purchases' },
       { id: 'pods', label: L('مرکز کار', 'Work'), icon: GitBranch, pillar: 'work_center', subTarget: 'pods', badge: approvalBadge },
+    ];
+  }
+  if (role === 'admin') {
+    return [
+      { id: 'home', label: L('خانه', 'Home'), icon: Sparkles, pillar: 'home' },
+      { id: 'approvals', label: L('تأییدها', 'Approvals'), icon: Inbox, pillar: 'work_center', subTarget: 'approvals', badge: approvalBadge },
+      { id: 'scan', label: L('اسکن', 'Scan'), icon: Camera, pillar: 'work_center', subTarget: 'ocr' },
+      { id: 'sales', label: L('فروش', 'Sales'), icon: FileText, pillar: 'business_space', subTarget: 'sales' },
+    ];
+  }
+  if (role === 'hr') {
+    return [
+      { id: 'home', label: L('خانه', 'Home'), icon: Sparkles, pillar: 'home' },
+      { id: 'staff', label: L('پرسنل', 'Staff'), icon: Users, pillar: 'business_space', subTarget: 'hr_assets' },
+      { id: 'tasks', label: L('وظایف', 'Tasks'), icon: GitBranch, pillar: 'work_center', subTarget: 'pods', badge: approvalBadge },
+      { id: 'inbox', label: L('درخواست‌ها', 'Requests'), icon: Inbox, pillar: 'work_center', subTarget: 'inbox' },
+    ];
+  }
+  if (role === 'restricted') {
+    return [
+      { id: 'home', label: L('خانه', 'Home'), icon: Sparkles, pillar: 'home' },
+      { id: 'inbox', label: L('درخواست‌ها', 'Requests'), icon: Inbox, pillar: 'work_center', subTarget: 'inbox' },
     ];
   }
   if (role === 'accountant') {
@@ -387,6 +409,22 @@ export function OsShellLayout({
     ctx.uiPrefs.hiddenNavGroups,
     ctx.uiPrefs.navGroupOrder,
   ]);
+
+  // On mobile, the drawer mirrors only the role's essential tabs and verifies each route
+  // against the same effective, permission-scoped navigation registry as desktop.
+  const visibleMobileTabs = useMemo(
+    () =>
+      mobileTabs.filter((tab) => {
+        if (tab.pillar === 'home') return true;
+        const subTarget = tab.subTarget === 'ocr' ? 'review' : tab.subTarget;
+        return navGroups.some(
+          (group) =>
+            group.id === tab.pillar &&
+            group.items.some((item) => !subTarget || item.subTarget === subTarget)
+        );
+      }),
+    [mobileTabs, navGroups]
+  );
 
   // Gate Quick Create strictly by real authorized permissions (never show blindly for restricted users)
   const canCreateAny = useMemo(() => {
@@ -823,7 +861,7 @@ export function OsShellLayout({
                       ? tr('حالت ساده فعال است — کلیک برای حرفه‌ای', 'Simple mode active — click for Pro')
                       : tr('حالت حرفه‌ای فعال است — کلیک برای ساده', 'Pro mode active — click for Simple')
                   }
-                  className="hidden xl:inline-flex h-10 px-2 rounded-full glass-pill items-center gap-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--brand-primary)]/40 transition-colors"
+                  className="hidden lg:inline-flex h-10 px-2 rounded-full glass-pill items-center gap-1 text-[11px] font-semibold shrink-0 cursor-pointer hover:border-[var(--brand-primary)]/40 transition-colors"
                 >
                   <span
                     className={`px-2 py-1 rounded-full transition-colors ${
@@ -1118,7 +1156,7 @@ export function OsShellLayout({
         aria-label={tr('ناوبری پایین موبایل', 'Mobile bottom navigation')}
         className="no-print md:hidden fixed bottom-2.5 left-3 right-3 z-40 glass-pill rounded-[26px] h-[60px] px-1.5 grid grid-cols-4 items-center"
       >
-        {mobileTabs.map((tab) => {
+        {visibleMobileTabs.map((tab) => {
           const Icon = tab.icon;
           const active = tab.subTarget
             ? activePillar === tab.pillar && activeSubTarget === tab.subTarget
@@ -1146,51 +1184,41 @@ export function OsShellLayout({
         })}
       </nav>
 
-      {/* Mobile Full Navigation Drawer (all permitted groups & items from single registry) */}
+      {/* Mobile Field Drawer: only the role's essential, permission-checked destinations. */}
       <GlassSheet
         open={mobileDrawerOpen}
-        title={isLtr ? 'Beris Navigation' : 'منوی بریس'}
+        title={isLtr ? 'Quick actions' : 'عملیات سریع'}
         subtitle={businessName}
         onClose={() => setMobileDrawerOpen(false)}
         maxWidthClass="max-w-[360px]"
       >
-        <nav className="space-y-4" aria-label={tr('منوی کامل موبایل', 'Full mobile navigation')}>
-          {navGroups.map((group) => (
-            <div key={group.id} className="space-y-1">
-              <div className="text-[11px] font-semibold text-[var(--text-secondary)] px-2">
-                {isEn ? group.labelEn : group.labelFa}
-              </div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  const itemActive = activeNavItem?.id === item.id;
-                  const itemBadge = badgeForKey(item.badgeKey);
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => handleNavClick(item.pillar, item.subTarget)}
-                      className={`w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2 text-sm cursor-pointer ${
-                        itemActive
-                          ? 'bg-[var(--brand-primary-soft)] text-[var(--brand-primary)] font-semibold'
-                          : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface-muted)]'
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 min-w-0">
-                        <Icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{isEn ? item.labelEn : item.labelFa}</span>
-                      </span>
-                      {itemBadge > 0 && (
-                        <span className="text-xs font-bold tabular-nums text-[var(--brand-gold)]">
-                          {fmtNum(itemBadge)}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
+        <nav className="space-y-3" aria-label={tr('منوی عملیات سریع', 'Quick operations menu')}>
+          <p className="px-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+            {tr('فقط مسیرهای اصلی و مجاز نقش شما در موبایل نمایش داده می‌شود.', 'Only essential, permitted destinations for your role are shown on mobile.')}
+          </p>
+          <div className="grid grid-cols-1 gap-2">
+            {visibleMobileTabs.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => handleNavClick(tab.pillar, tab.subTarget)}
+                  className="w-full min-h-[56px] px-3.5 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] text-[var(--text-primary)] flex items-center justify-between gap-3 text-start cursor-pointer"
+                >
+                  <span className="flex min-w-0 items-center gap-3">
+                    <span className="w-9 h-9 rounded-xl bg-[var(--bg-surface-muted)] flex items-center justify-center shrink-0">
+                      <Icon className="w-4 h-4" />
+                    </span>
+                    <span className="text-sm font-semibold truncate">{tab.label}</span>
+                  </span>
+                  {(tab.badge ?? 0) > 0 && (
+                    <span className="text-xs font-bold tabular-nums text-[var(--brand-gold)]">{fmtNum(tab.badge!)}</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
         </nav>
       </GlassSheet>
 
@@ -1203,6 +1231,14 @@ export function OsShellLayout({
         maxWidthClass="max-w-[420px]"
       >
         <div className="space-y-4">
+          <div className="rounded-2xl border border-[var(--brand-primary)]/20 bg-[var(--brand-primary-soft)]/55 p-3.5">
+            <div className="text-xs font-bold text-[var(--brand-primary)]">
+              {tr('محیط میدانی موبایل', 'Mobile field workspace')}
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-[var(--text-secondary)]">
+              {tr('در موبایل، بریس روی عملیات اصلی نقش شما تمرکز می‌کند. امکانات حرفه‌ای و مدیریتی از نسخه دسکتاپ در دسترس‌اند.', 'On mobile, Beris focuses on your role’s essential actions. Full professional and management tools remain available on desktop.')}
+            </p>
+          </div>
           {/* Connection status */}
           <div className="flex items-center justify-between text-xs p-3 rounded-2xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)]">
             <span className="text-[var(--text-secondary)]">{tr('وضعیت اتصال', 'Connection')}</span>

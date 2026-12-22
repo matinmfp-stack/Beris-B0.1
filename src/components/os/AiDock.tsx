@@ -139,7 +139,12 @@ export function AiDock({
   isEn = false,
 }: AiDockProps) {
   const tr = (fa: string, en: string) => (isEn ? en : fa);
-  const [minimized, setMinimized] = useState(false);
+  const [minimized, setMinimized] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 767px)').matches
+  );
   const [trayOpen, setTrayOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
