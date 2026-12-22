@@ -101,6 +101,7 @@ export interface FlushOfflineQueueOptions {
   scope?: OfflineScope;
   onSyncedItem?: (item: QueuedMutation, remainingCount: number) => void;
   onConflictItem?: (conflicts: SyncConflictItem[], remainingCount: number) => void;
+  onAuthExpired?: (item: QueuedMutation) => void;
 }
 
 export async function flushOfflineMutationQueue({
@@ -108,6 +109,7 @@ export async function flushOfflineMutationQueue({
   scope,
   onSyncedItem,
   onConflictItem,
+  onAuthExpired,
 }: FlushOfflineQueueOptions): Promise<number> {
   const queue = getOfflineQueue(scope);
   if (queue.length === 0) return 0;
@@ -141,6 +143,7 @@ export async function flushOfflineMutationQueue({
         syncedCount++;
       } else if (res.status === 401) {
         // The session has expired. Keep this item and everything after it until the user signs in again.
+        onAuthExpired?.(item);
         break;
       } else if (
         res.status === 409 ||
