@@ -202,7 +202,7 @@ interface OsShellLayoutProps {
   financeBadgeCount: number;
   notificationCount?: number;
   onOpenNotifications?: () => void;
-  onOpenContextualAi?: () => void;
+  onOpenAiConversation?: () => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   language?: 'fa' | 'en';
@@ -249,7 +249,7 @@ export function OsShellLayout({
   financeBadgeCount,
   notificationCount = 0,
   onOpenNotifications,
-  onOpenContextualAi,
+  onOpenAiConversation,
   darkMode,
   onToggleDarkMode,
   language = 'fa',
@@ -1145,7 +1145,7 @@ export function OsShellLayout({
           onToggleVoice={onToggleVoice}
           onTriggerScanCamera={onTriggerScanCamera}
           onTriggerUploadFile={onTriggerUploadFile}
-          onOpenContextualAi={onOpenContextualAi}
+          onOpenAiConversation={onOpenAiConversation}
           onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
           isEn={isEn}
           sidebarCollapsed={railCollapsed}
