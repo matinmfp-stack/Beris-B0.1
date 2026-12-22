@@ -1084,8 +1084,8 @@ describe('Spatial Future OS UX Components', () => {
     expect(onSubmitCommand).toHaveBeenCalledWith('خلاصه این فاکتور را بده');
   });
 
-  it('OsShellLayout renders Contextual AI trigger button when onOpenContextualAi is provided', () => {
-    const onOpenContextualAi = vi.fn();
+  it('OsShellLayout opens the unified assistant conversation from the dock', () => {
+    const onOpenAiConversation = vi.fn();
     render(
       <OsShellLayout
         activePillar="home"
@@ -1104,7 +1104,7 @@ describe('Spatial Future OS UX Components', () => {
         workflowBadgeCount={0}
         approvalBadgeCount={0}
         financeBadgeCount={0}
-        onOpenContextualAi={onOpenContextualAi}
+        onOpenAiConversation={onOpenAiConversation}
         darkMode={false}
         onToggleDarkMode={vi.fn()}
         commandInput=""
@@ -1122,8 +1122,8 @@ describe('Spatial Future OS UX Components', () => {
       </OsShellLayout>
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'همکار هوشمند زمینه‌ای' }));
-    expect(onOpenContextualAi).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'گفتگو و تاریخچه' }));
+    expect(onOpenAiConversation).toHaveBeenCalledTimes(1);
   });
 
   it('computeFourBucketStock computes exact physical, reserved, quarantined, in-transit, and available-to-sell quantities', () => {
