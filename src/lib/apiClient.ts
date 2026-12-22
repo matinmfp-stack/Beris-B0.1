@@ -3,6 +3,7 @@ import {
   clearOfflineQueueItem,
   createClientIdempotencyKey,
   getOfflineQueue,
+  getSyncConflicts,
   incrementOfflineRetry,
   recordSyncConflict,
   type OfflineScope,
@@ -138,18 +139,40 @@ export async function flushOfflineMutationQueue({
         const remaining = clearOfflineQueueItem(item.id, scope);
         onSyncedItem?.(item, remaining.length);
         syncedCount++;
-      } else if (res.status === 409) {
+      } else if (res.status === 401) {
+        // The session has expired. Keep this item and everything after it until the user signs in again.
+        break;
+      } else if (
+        res.status === 409 ||
+        (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429)
+      ) {
         const data = await res.json().catch(() => ({}));
+        const fallbackMessage = res.status === 403
+          ? 'مجوز اجرای این عملیات در نشست فعلی وجود ندارد.'
+          : res.status === 404
+            ? 'منبع موردنیاز برای این عملیات در سرور پیدا نشد.'
+            : res.status === 400 || res.status === 422
+              ? 'داده‌های عملیات آفلاین توسط سرور پذیرفته نشد و نیازمند بازبینی است.'
+              : res.status === 409
+                ? 'تضاد نسخه در همگام‌سازی آفلاین'
+                : 'درخواست آفلاین با خطای سرور مواجه شد (HTTP ' + res.status + ').';
         const conflicts = recordSyncConflict(
           {
             mutation: item,
-            errorMessage: data.error || 'تضاد نسخه در همگام‌سازی آفلاین',
+            errorMessage: typeof data.error === 'string' && data.error.trim() ? data.error : fallbackMessage,
             serverVersion: data.serverVersion,
             serverRecord: data.serverRecord,
+            statusCode: res.status,
             detectedAt: new Date().toISOString(),
           },
           scope
         );
+        // Do not clear the queued mutation unless its conflict record was persisted successfully.
+        const conflictPersisted = getSyncConflicts(scope).some((conflict) => conflict.mutation.id === item.id);
+        if (!conflictPersisted) {
+          incrementOfflineRetry(item.id, scope);
+          break;
+        }
         const remaining = clearOfflineQueueItem(item.id, scope);
         onConflictItem?.(conflicts, remaining.length);
       } else {
