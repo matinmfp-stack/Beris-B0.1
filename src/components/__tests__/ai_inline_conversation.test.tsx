@@ -104,6 +104,12 @@ describe('inline AI conversation', () => {
           aiStatus: { mode: 'online', model: 'test-model', fallbackUsed: false },
           toolsUsed: ['get_financial_snapshot'],
           processingMs: 850,
+          executionMetrics: {
+            modelRoundTrips: 2,
+            modelExecutionMs: 1_400,
+            toolExecutionMs: 120,
+            toolCalls: 1,
+          },
         });
       }
       if (url.includes('/api/ai/advisor/conversations?')) {
@@ -128,6 +134,11 @@ describe('inline AI conversation', () => {
     expect(screen.getByText('Beris Agent')).toBeTruthy();
     expect(screen.getByText('get_financial_snapshot')).toBeTruthy();
     expect(screen.getByText('0.9s')).toBeTruthy();
+    expect(screen.getByTestId('ai-execution-metrics')).toBeTruthy();
+    expect(screen.getByTestId('ai-model-execution-time').textContent).toContain('1.4s');
+    expect(screen.getByTestId('ai-tool-execution-time').textContent).toContain('0.1s');
+    expect(screen.getByTestId('ai-model-roundtrips').textContent).toContain('۲');
+    expect(screen.getByTestId('ai-tool-calls').textContent).toContain('۱');
     expect(consumed).toHaveBeenCalledWith('dock_1');
 
     const advisorCall = fetchMock.mock.calls.find(([input]) => String(input) === '/api/ai/advisor');
@@ -161,7 +172,20 @@ describe('inline AI conversation', () => {
             title: 'گفتگوی خرید دیروز',
             messages: [
               { id: 'm1', role: 'user', content: 'فاکتور خرید را بررسی کن.' },
-              { id: 'm2', role: 'assistant', content: 'پیش‌نویس خرید آماده است.', providerName: 'Beris Agent' },
+              {
+                id: 'm2',
+                role: 'assistant',
+                content: 'پیش‌نویس خرید آماده است.',
+                providerName: 'Beris Agent',
+                responseMetadata: {
+                  executionMetrics: {
+                    modelRoundTrips: 1,
+                    modelExecutionMs: 900,
+                    toolExecutionMs: 75,
+                    toolCalls: 2,
+                  },
+                },
+              },
             ],
           },
         });
@@ -183,6 +207,8 @@ describe('inline AI conversation', () => {
     fireEvent.click(screen.getByRole('button', { name: /گفتگوی خرید دیروز/ }));
     expect(await screen.findByText('پیش‌نویس خرید آماده است.')).toBeTruthy();
     expect(screen.getByText('فاکتور خرید را بررسی کن.')).toBeTruthy();
+    expect(screen.getByTestId('ai-model-execution-time').textContent).toContain('0.9s');
+    expect(screen.getByTestId('ai-tool-execution-time').textContent).toContain('0.1s');
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/ai/advisor/conversations/conversation_2',
       expect.objectContaining({ headers: { Authorization: 'Bearer test-token' } })
@@ -211,6 +237,40 @@ describe('inline AI conversation', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'میز تحویل بین تیمی' }));
     expect(onNavigateHub).toHaveBeenCalledWith('work_center', 'pods');
+  });
+
+  it('ignores malformed or negative persisted AI timing diagnostics', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) {
+        return jsonResponse({
+          conversation: {
+            id: 'conversation_bad_metrics',
+            title: 'گفتگوی قدیمی',
+            messages: [{
+              id: 'm_bad',
+              role: 'assistant',
+              content: 'پاسخ ذخیره‌شده',
+              providerName: 'Beris Agent',
+              responseMetadata: {
+                executionMetrics: {
+                  modelRoundTrips: -1,
+                  modelExecutionMs: 10,
+                  toolExecutionMs: 5,
+                  toolCalls: 1,
+                },
+              },
+            }],
+          },
+        });
+      }
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<AiInlineConversationPanel {...makeProps()} />);
+    expect(await screen.findByText('پاسخ ذخیره‌شده')).toBeTruthy();
+    expect(screen.queryByTestId('ai-execution-metrics')).toBeNull();
   });
 
   it('shows a readable error instead of leaving a blank blurred surface', async () => {
