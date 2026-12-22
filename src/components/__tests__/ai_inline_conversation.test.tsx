@@ -161,6 +161,7 @@ describe('inline AI conversation', () => {
     );
 
     await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+    fireEvent.click(screen.getByRole('button', { name: 'نمایش گفتگوی کامل' }));
     fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید کالا (GRN)' }));
     expect(onNavigate).toHaveBeenCalledWith('settings', 'enterprise');
 
