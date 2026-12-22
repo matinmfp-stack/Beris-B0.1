@@ -128,6 +128,7 @@ describe('inline AI conversation', () => {
 
     render(<AiInlineConversationPanel {...makeProps()} />);
     await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+    expect(screen.getByRole('button', { name: 'نمایش گفتگوی کامل' }).getAttribute('aria-expanded')).toBe('false');
 
     fireEvent.click(screen.getByRole('button', { name: 'تاریخچه گفتگوها' }));
     expect(await screen.findByTestId('ai-conversation-history')).toBeTruthy();
@@ -177,6 +178,7 @@ describe('inline AI conversation', () => {
 
     render(<AiInlineConversationPanel {...makeProps()} />);
     expect(await screen.findByRole('alert')).toBeTruthy();
-    expect(screen.getByRole('textbox', { name: 'پیام به دستیار' })).toBeTruthy();
+    expect(screen.queryByRole('textbox', { name: 'پیام به دستیار' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'نمایش گفتگوی کامل' })).toBeTruthy();
   });
 });
