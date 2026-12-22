@@ -27,6 +27,8 @@ function makeProps(overrides: Record<string, unknown> = {}) {
     onAssistantBusyChange: vi.fn(),
     onSaveDraftFromAgent: vi.fn(async () => undefined),
     onNavigate: vi.fn(),
+    onNavigateHub: vi.fn(),
+    onTriggerScan: vi.fn(),
     onRefreshWorkspace: vi.fn(async () => undefined),
     onOpenFullAssistant: vi.fn(),
     onClose: vi.fn(),
