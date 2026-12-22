@@ -193,7 +193,6 @@ export function AiInlineConversationPanel({
       role: 'user',
       text: question,
     }]));
-    setComposer('');
 
     const requestId = 'beris_inline_' + Date.now() + '_' + Math.random().toString(36).slice(2, 10);
     try {
