@@ -173,7 +173,7 @@ describe('inline AI conversation', () => {
       status: 503,
       headers: { get: () => 'application/json' },
       json: async () => ({ error: 'سرویس هوش مصنوعی موقتاً در دسترس نیست.' }),
-    } as Response)));
+    } as unknown as Response)));
 
     render(<AiInlineConversationPanel {...makeProps()} />);
     expect(await screen.findByRole('alert')).toBeTruthy();
