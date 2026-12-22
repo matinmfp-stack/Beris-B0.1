@@ -193,6 +193,8 @@ describe('BERIS UX & Functionality Refinement UI', () => {
     expect(aiDock.contains(screen.getByRole('button', { name: 'دستور صوتی' }))).toBe(true);
     expect(aiDock.contains(screen.getByRole('button', { name: 'همکار هوشمند زمینه‌ای' }))).toBe(true);
     expect(aiDock.contains(screen.getByRole('button', { name: 'آپلود تصویر یا فایل PDF' }))).toBe(true);
+    expect(aiDock.contains(screen.getByRole('textbox', { name: 'کنسول فرمان هوش مصنوعی' }))).toBe(true);
+    expect(header.contains(screen.getByRole('combobox', { name: 'جست‌وجوی سراسری در اطلاعات مجاز' }))).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'جمع کردن نوار هوشمند' }));
     expect(screen.getByRole('button', { name: 'باز کردن نوار هوشمند' })).toBeTruthy();

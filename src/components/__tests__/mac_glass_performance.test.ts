@@ -1,0 +1,25 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+describe('Beris glass and rendering performance guardrails', () => {
+  const css = readFileSync(join(process.cwd(), 'src/index.css'), 'utf8');
+  const panel = readFileSync(join(process.cwd(), 'src/components/os/ContextualPanel.tsx'), 'utf8');
+
+  it('reserves deep blur for floating surfaces rather than every content card', () => {
+    const start = css.indexOf('.soft-card,');
+    const end = css.indexOf('.girih-subtle-bg', start);
+    expect(start).toBeGreaterThanOrEqual(0);
+    expect(end).toBeGreaterThan(start);
+    expect(css.slice(start, end)).not.toContain('backdrop-filter');
+    expect(css).toContain('.mac-glass-window');
+    expect(css).toContain('.ai-console-pill');
+    expect(css).toContain('.beris-deferred-content');
+  });
+
+  it('uses a spring transition for floating windows and respects reduced motion', () => {
+    expect(panel).toContain("type: 'spring'");
+    expect(panel).toContain("willChange: 'transform, opacity'");
+    expect(css).toContain('@media (prefers-reduced-motion: reduce)');
+  });
+});
