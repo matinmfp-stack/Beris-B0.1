@@ -2529,6 +2529,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       preparedDraft: savedResponse.responseMetadata?.preparedDraft ?? undefined,
       memorySaved: savedResponse.responseMetadata?.memorySaved ?? undefined,
       aiStatus: savedResponse.responseMetadata?.aiStatus ?? undefined,
+      executionMetrics: savedResponse.responseMetadata?.executionMetrics ?? undefined,
       processingMs: typeof savedResponse.responseMetadata?.processingMs === 'number'
         ? savedResponse.responseMetadata.processingMs
         : Math.max(0, Math.round(performance.now() - requestStartedAt)),
@@ -2582,6 +2583,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
         preparedDraft: result.preparedDraft ?? null,
         memorySaved: result.memorySaved ?? null,
         aiStatus: result.aiStatus ?? null,
+        executionMetrics: result.executionMetrics ?? null,
         processingMs,
       },
     });
@@ -2597,6 +2599,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
           preparedDraft: replay.responseMetadata?.preparedDraft ?? undefined,
           memorySaved: replay.responseMetadata?.memorySaved ?? undefined,
           aiStatus: replay.responseMetadata?.aiStatus ?? result.aiStatus,
+          executionMetrics: replay.responseMetadata?.executionMetrics ?? result.executionMetrics,
           processingMs: typeof replay.responseMetadata?.processingMs === 'number'
             ? replay.responseMetadata.processingMs
             : Math.max(0, Math.round(performance.now() - requestStartedAt)),
@@ -2618,6 +2621,7 @@ app.post('/api/ai/advisor', requireAuth, aiRateLimiter, async (req: Authenticate
       toolsUsed: result.toolsUsed,
       preparedDraft: result.preparedDraft,
       memorySaved: result.memorySaved,
+      executionMetrics: result.executionMetrics,
       processingMs,
     });
   } catch (err) {
