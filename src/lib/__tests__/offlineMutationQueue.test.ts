@@ -244,8 +244,9 @@ describe('offline mutation queue replay', () => {
     }, scope);
     const fetchMock = vi.fn(async () => response({ error: 'نشست معتبر نیست.' }, 401));
     vi.stubGlobal('fetch', fetchMock);
+    const onAuthExpired = vi.fn();
 
-    const synced = await flushOfflineMutationQueue({ token: 'expired-token', scope });
+    const synced = await flushOfflineMutationQueue({ token: 'expired-token', scope, onAuthExpired });
 
     expect(synced).toBe(0);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -254,6 +255,8 @@ describe('offline mutation queue replay', () => {
       { id: second.id, retries: 0 },
     ]);
     expect(getSyncConflicts(scope)).toHaveLength(0);
+    expect(onAuthExpired).toHaveBeenCalledTimes(1);
+    expect(onAuthExpired).toHaveBeenCalledWith(first);
   });
 
   it('retains rate-limited requests for a later retry', async () => {
