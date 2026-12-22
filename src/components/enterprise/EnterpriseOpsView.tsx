@@ -85,9 +85,12 @@ interface ProcurementOverview {
   }>;
   matches: Array<{
     id: string;
+    poId: string;
+    grnId: string;
+    invoiceId: string;
     status: string;
-    summary: { poNumber?: string; grnNumber?: string; invoiceNumber?: string; discrepancyCount?: number };
-    discrepancies: Array<{ detailFa: string }>;
+    summary: { poNumber?: string; grnNumber?: string; invoiceNumber?: string; discrepancyCount?: number; orderRemainingQty?: number };
+    discrepancies: Array<{ kind?: string; detailFa: string; poVal?: number; grnVal?: number; invVal?: number }>;
   }>;
   permissions: { canApprove: boolean; canReceive: boolean; canMatch: boolean };
 }
@@ -194,6 +197,11 @@ export function EnterpriseOpsView({
     damagedQty: string;
     unitCostRial: string;
   }>>({});
+  const [matchPoId, setMatchPoId] = useState('');
+  const [matchGrnId, setMatchGrnId] = useState('');
+  const [matchInvoiceId, setMatchInvoiceId] = useState('');
+  const [matchSubmitting, setMatchSubmitting] = useState(false);
+  const [matchError, setMatchError] = useState<string | null>(null);
 
   // Quick Mixed Settlement form state
   const [stDirection, setStDirection] = useState<'receive' | 'pay'>('receive');
@@ -391,6 +399,76 @@ export function EnterpriseOpsView({
       setGrnError(err instanceof Error ? err.message : t('ثبت رسید کالا ناموفق بود.', 'Goods receipt could not be posted.'));
     } finally {
       setGrnSubmitting(false);
+    }
+  };
+
+  const selectedMatchOrder = procurement?.orders.find((order) => order.id === matchPoId) ?? null;
+  const availableMatchGrns = (procurement?.grns ?? []).filter(
+    (grn) => grn.poId === matchPoId && grn.status !== 'qc_pending'
+  );
+  const availableMatchInvoices = (Array.isArray(workspace.invoices) ? workspace.invoices : []).filter(
+    (invoice) =>
+      invoice.type === 'purchase' &&
+      invoice.status !== 'reversed' &&
+      Boolean(selectedMatchOrder) &&
+      invoice.partyId === selectedMatchOrder?.supplierId
+  );
+  const alreadyMatchedInvoiceIds = new Set((procurement?.matches ?? []).map((match) => match.invoiceId));
+
+  const handleRunThreeWayMatch = async () => {
+    if (!procurement?.permissions.canMatch) return;
+    const order = procurement.orders.find((item) => item.id === matchPoId);
+    const grn = procurement.grns.find((item) => item.id === matchGrnId && item.poId === matchPoId);
+    const invoice = workspace.invoices?.find((item) => item.id === matchInvoiceId);
+    if (!order || !grn || !invoice || invoice.type !== 'purchase' ||
+        invoice.status === 'reversed' || invoice.partyId !== order.supplierId) {
+      setMatchError(t(
+        'ترکیب سفارش، رسید و فاکتور معتبر نیست. تأمین‌کننده هر سه سند باید یکسان باشد.',
+        'The selected PO, GRN and invoice are not a valid combination. All three documents must belong to the same supplier.'
+      ));
+      return;
+    }
+    if (grn.status === 'qc_pending') {
+      setMatchError(t('ابتدا کنترل کیفیت تمام اقلام رسید را تعیین تکلیف کنید.', 'Resolve all quality inspections before matching.'));
+      return;
+    }
+    if (alreadyMatchedInvoiceIds.has(invoice.id)) {
+      setMatchError(t('این فاکتور قبلاً تطبیق داده شده است.', 'This invoice has already been matched.'));
+      return;
+    }
+
+    setMatchSubmitting(true);
+    setMatchError(null);
+    try {
+      const result = await mutateApiJson<{
+        status: string;
+        discrepancies: Array<{ detailFa: string }>;
+      }>({
+        url: '/api/enterprise/procurement/three-way-match',
+        method: 'POST',
+        token: authToken,
+        idempotencyKey: createIdempotencyKey(),
+        body: {
+          poId: order.id,
+          grnId: grn.id,
+          invoiceId: invoice.id,
+          toleranceBps: 100,
+        },
+      });
+      await notifyOk(
+        result.status === 'matched'
+          ? t('سه سند مطابق هستند. کنترل سه‌طرفه ثبت شد.', 'All three documents match. Control record saved.')
+          : t(
+              `تطبیق انجام شد، اما ${result.discrepancies.length} مغایرت پیدا شد. جزئیات در گزارش پایین ثبت شده است.`,
+              `Match completed with ${result.discrepancies.length} discrepancies. See the report below.`
+            ),
+        'procurement'
+      );
+      setMatchInvoiceId('');
+    } catch (err) {
+      setMatchError(err instanceof Error ? err.message : t('اجرای تطبیق سه‌طرفه ناموفق بود.', 'Three-way match failed.'));
+    } finally {
+      setMatchSubmitting(false);
     }
   };
 
@@ -641,6 +719,99 @@ export function EnterpriseOpsView({
                   {t('رسید کالا (GRN)، کنترل کیفیت و تطبیق ۳طرفه', 'GRNs, Quality Control & 3-Way Match')}
                 </span>
               </h3>
+              {procurement?.permissions.canMatch && (
+                <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-3 space-y-2.5">
+                  <div>
+                    <div className="text-xs font-semibold">{t('کنترل سه‌طرفه سفارش، رسید و فاکتور', 'PO · GRN · Supplier invoice control')}</div>
+                    <p className="text-[10px] mt-1 text-[var(--text-secondary)]">
+                      {t('فقط اسناد یک تأمین‌کننده قابل انتخاب هستند. تلورانس پیش‌فرض اختلاف قیمت ۱٪ است.', 'Only documents from the same supplier can be selected. Default price tolerance is 1%.')}
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                      <span>{t('سفارش خرید (PO)', 'Purchase order (PO)')}</span>
+                      <select
+                        aria-label="سفارش خرید برای تطبیق"
+                        value={matchPoId}
+                        onChange={(event) => {
+                          setMatchPoId(event.target.value);
+                          setMatchGrnId('');
+                          setMatchInvoiceId('');
+                          setMatchError(null);
+                        }}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs"
+                      >
+                        <option value="">{t('انتخاب سفارش…', 'Select order…')}</option>
+                        {procurement.orders.filter((order) => order.status !== 'cancelled').map((order) => (
+                          <option key={order.id} value={order.id}>{order.number} · {order.supplierName}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                      <span>{t('رسید کالا (GRN)', 'Goods receipt (GRN)')}</span>
+                      <select
+                        aria-label="رسید کالا برای تطبیق"
+                        value={matchGrnId}
+                        onChange={(event) => setMatchGrnId(event.target.value)}
+                        disabled={!selectedMatchOrder}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs disabled:opacity-50"
+                      >
+                        <option value="">{t('انتخاب رسید تأییدشده…', 'Select cleared receipt…')}</option>
+                        {availableMatchGrns.map((grn) => (
+                          <option key={grn.id} value={grn.id}>{grn.number} · {formatToman(grn.totalReceivedValueRial)}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="space-y-1 text-[10px] text-[var(--text-secondary)]">
+                      <span>{t('فاکتور تأمین‌کننده', 'Supplier invoice')}</span>
+                      <select
+                        aria-label="فاکتور تأمین‌کننده برای تطبیق"
+                        value={matchInvoiceId}
+                        onChange={(event) => setMatchInvoiceId(event.target.value)}
+                        disabled={!selectedMatchOrder}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface-solid)] px-2.5 text-xs disabled:opacity-50"
+                      >
+                        <option value="">{t('انتخاب فاکتور خرید…', 'Select purchase invoice…')}</option>
+                        {availableMatchInvoices.map((invoice) => (
+                          <option key={invoice.id} value={invoice.id} disabled={alreadyMatchedInvoiceIds.has(invoice.id)}>
+                            {invoice.number} · {invoice.status === 'draft' ? t('پیش‌نویس', 'Draft') : t('تأییدشده', 'Confirmed')} · {formatToman(invoice.grandTotalRial)}
+                            {alreadyMatchedInvoiceIds.has(invoice.id) ? ` · ${t('تطبیق‌شده', 'Matched')}` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  </div>
+                  {selectedMatchOrder && availableMatchInvoices.length === 0 && (
+                    <p className="text-[10px] text-[var(--text-secondary)]">
+                      {t('برای این تأمین‌کننده هنوز فاکتور خرید قابل تطبیقی در فضای کاری وجود ندارد.', 'No eligible supplier invoice is available for this supplier.')}
+                    </p>
+                  )}
+                  {selectedMatchOrder && availableMatchGrns.length === 0 && (
+                    <p className="text-[10px] text-[var(--text-secondary)]">
+                      {t('رسیدِ قابل تطبیقی برای این سفارش وجود ندارد؛ رسیدهای دارای کنترل کیفیت باز تا تعیین تکلیف قابل انتخاب نیستند.', 'No eligible receipt is available. Receipts with pending quality checks cannot be selected.')}
+                    </p>
+                  )}
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <span className="text-[10px] text-[var(--text-secondary)]">
+                      {t('مقایسه خودکار تعداد فیزیکی دریافت، تعداد فاکتور و قیمت واحد با تلورانس ۱٪', 'Compares physical received quantity, invoiced quantity and unit prices with 1% tolerance')}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={matchSubmitting || !matchPoId || !matchGrnId || !matchInvoiceId || alreadyMatchedInvoiceIds.has(matchInvoiceId)}
+                      onClick={() => void handleRunThreeWayMatch()}
+                      className="min-h-[38px] px-4 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold disabled:opacity-45 inline-flex items-center justify-center gap-2"
+                    >
+                      <Scale className="w-3.5 h-3.5" />
+                      {matchSubmitting ? t('در حال تطبیق…', 'Matching…') : t('اجرای تطبیق سه‌طرفه', 'Run three-way match')}
+                    </button>
+                  </div>
+                  {matchError && (
+                    <p role="alert" className="rounded-lg border border-[var(--status-danger)]/35 bg-[var(--status-danger)]/10 p-2.5 text-[11px] text-[var(--status-danger)]">
+                      {matchError}
+                    </p>
+                  )}
+                </div>
+              )}
               {(procurement?.grns.length ?? 0) === 0 && (procurement?.inspections.length ?? 0) === 0 && (procurement?.matches.length ?? 0) === 0 ? (
                 <p className="text-xs text-[var(--text-secondary)]">
                   {t('رسید کالا یا تطبیق سه‌طرفه‌ای هنوز ثبت نشده است.', 'No GRNs, QC records, or 3-way matches yet.')}
@@ -681,11 +852,21 @@ export function EnterpriseOpsView({
                       </div>
                     ))}
                   {procurement?.matches.slice(0, 5).map((m) => (
-                    <div key={m.id} className="py-2">
-                      <span className={m.status === 'matched' ? 'text-[var(--status-success)] font-bold' : 'text-[var(--status-danger)] font-bold'}>
-                        {m.status === 'matched' ? t('مطابق', 'Matched') : t('مغایرت', 'Discrepancy')}
-                      </span>{' '}
-                      · {m.summary.poNumber} / {m.summary.grnNumber} / {m.summary.invoiceNumber}
+                    <div key={m.id} className="py-2 space-y-1.5">
+                      <div>
+                        <span className={m.status === 'matched' ? 'text-[var(--status-success)] font-bold' : 'text-[var(--status-danger)] font-bold'}>
+                          {m.status === 'matched' ? t('مطابق', 'Matched') : t('مغایرت', 'Discrepancy')}
+                        </span>{' '}
+                        · {m.summary.poNumber} / {m.summary.grnNumber} / {m.summary.invoiceNumber}
+                        {Number(m.summary.orderRemainingQty ?? 0) > 0 && (
+                          <span className="text-[var(--text-secondary)]"> · {t('مانده سفارش:', 'Order remaining:')} {fmtNum(Number(m.summary.orderRemainingQty))}</span>
+                        )}
+                      </div>
+                      {m.discrepancies.slice(0, 4).map((item, index) => (
+                        <p key={index} className="pr-2 border-r-2 border-[var(--status-danger)]/50 text-[10px] leading-relaxed text-[var(--status-danger)]">
+                          {item.detailFa}
+                        </p>
+                      ))}
                     </div>
                   ))}
                 </div>
