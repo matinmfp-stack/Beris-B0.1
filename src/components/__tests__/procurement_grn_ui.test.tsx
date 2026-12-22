@@ -276,7 +276,6 @@ describe('procurement goods receipt UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'اجرای تطبیق سه‌طرفه' }));
     await waitFor(() => expect(matchPostCount).toBe(2));
     expect(await screen.findByText(/مطابق/)).toBeTruthy();
-    expect(fetchMock).toHaveBeenCalledTimes(expect.any(Number));
   });
 
   it('does not show three-way matching controls without the server permission', async () => {
