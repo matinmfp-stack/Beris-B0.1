@@ -41,7 +41,6 @@ describe('persistent AI assistant conversations', () => {
       responseMetadata: {
         toolsUsed: ['search_products_and_stock'],
         preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
-      processingMs: 845,
         processingMs: 845,
       },
     })).toBe(true);
@@ -57,6 +56,7 @@ describe('persistent AI assistant conversations', () => {
     expect(restored?.messages[1].responseMetadata).toEqual({
       toolsUsed: ['search_products_and_stock'],
       preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
+      processingMs: 845,
     });
     expect(loadAiAssistantHistory(db, owner, conversationId)).toEqual([
       { role: 'user', text: 'وضعیت موجودی انبار چیست؟' },
