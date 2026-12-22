@@ -585,6 +585,7 @@ export default function App() {
     if (getOfflineQueue(offlineScope).length === 0) return;
 
     (async () => {
+      let authExpired = false;
       const syncedCount = await flushOfflineMutationQueue({
         token,
         scope: offlineScope,
@@ -595,12 +596,16 @@ export default function App() {
           setConflictModalOpen(true);
         },
         onAuthExpired: () => {
+          authExpired = true;
           setLoginPassword('');
           setLoginError(i18n.t('نشست شما منقضی شده است؛ برای همگام‌سازی تغییرات آفلاین دوباره وارد شوید.', 'Your session has expired. Sign in again to sync offline changes.'));
-          setLoginRequiredBiz({ id: workspace.business.id, name: workspace.business.name });
+          const business = workspace?.business ?? (currentUser
+            ? { id: currentUser.businessId, name: currentUser.name }
+            : null);
+          if (business) setLoginRequiredBiz({ id: business.id, name: business.name });
         },
       });
-      if (token) await fetchWorkspace(token);
+      if (token && !authExpired) await fetchWorkspace(token);
       if (syncedCount > 0) {
         showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
       }
