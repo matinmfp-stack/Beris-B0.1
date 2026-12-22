@@ -15,6 +15,7 @@ import type { AgentDraftPreview } from '../AssistantWorkspaceView.tsx';
 import { useI18n } from '../../i18n/index.tsx';
 import { safeReadJson } from '../../lib/http.ts';
 import type { NavSection } from '../../types/workspace.ts';
+import type { OsPillarId } from '../OsShellLayout.tsx';
 
 interface AssistantStatus {
   mode: 'online' | 'local';
@@ -78,6 +79,9 @@ interface AiInlineConversationPanelProps {
   onAssistantBusyChange: (busy: boolean) => void;
   onSaveDraftFromAgent: (draft: AgentDraftPreview, confirmNow: boolean) => Promise<void>;
   onNavigate: (section: NavSection, subTab?: string) => void;
+  onNavigateHub: (pillar: OsPillarId, subTarget?: string) => void;
+  onTriggerScan: () => void;
+  onOpenHistoricalDocuments?: () => void;
   onRefreshWorkspace: () => Promise<void>;
   onOpenFullAssistant: () => void;
   onClose: () => void;
@@ -117,6 +121,9 @@ export function AiInlineConversationPanel({
   onAssistantBusyChange,
   onSaveDraftFromAgent,
   onNavigate,
+  onNavigateHub,
+  onTriggerScan,
+  onOpenHistoricalDocuments,
   onRefreshWorkspace,
   onOpenFullAssistant,
   onClose,
@@ -373,6 +380,44 @@ export function AiInlineConversationPanel({
     return !query || (item.title + ' ' + item.lastMessage).toLocaleLowerCase().includes(query);
   });
 
+  const quickActions: Array<{
+    label: string;
+    prompt?: string;
+    hub?: OsPillarId;
+    subTarget?: string;
+    scan?: boolean;
+    historical?: boolean;
+  }> = activeWorkspace === 'business_space' && activeSubTab === 'purchases'
+    ? [
+        { label: t('عکس فوری فاکتور خرید', 'Capture supplier invoice'), scan: true },
+        { label: t('ساخت پیش‌نویس خرید', 'Prepare purchase draft'), prompt: t('برای خریدی که توضیح می‌دهم پیش‌نویس سند خرید بساز؛ فروشنده، کالا، تعداد و قیمت را از داده‌های معتبر تطبیق بده و هر مورد مبهم را سؤال کن.', 'Prepare a purchase draft from the details I provide. Match supplier, products, quantities and prices against verified records, and ask about anything unclear.') },
+      ]
+    : activeWorkspace === 'business_space' && activeSubTab === 'inventory'
+      ? [
+          { label: t('میز تحویل بین تیمی', 'Warehouse handoff desk'), hub: 'work_center', subTarget: 'pods' },
+          { label: t('تحلیل کمبود و انقضا', 'Stock and expiry review'), prompt: t('موجودی زیر نقطه سفارش، بچ‌های نزدیک انقضا و اقلام دارای مغایرت را بر اساس داده قطعی انبار مرتب کن.', 'Review low-stock items, batches near expiry and stock discrepancies using verified inventory data.') },
+        ]
+      : activeWorkspace === 'business_space' && activeSubTab === 'sales'
+        ? [
+            { label: t('پیش‌فاکتور فروش', 'Prepare sales proforma'), prompt: t('برای مشتری و اقلامی که در ادامه می‌گویم پیش‌فاکتور فروش آماده کن؛ قبل از ساخت پیش‌نویس، نام مشتری و قیمت هر قلم را با اطلاعات بریس تطبیق بده.', 'Prepare a sales proforma for the customer and items I describe. Verify the customer and each item price against Beris before preparing the draft.') },
+            { label: t('پیگیری مطالبات', 'Follow up receivables'), prompt: t('مشتریان بدهکار و مطالبات سررسیدگذشته را با اولویت پیگیری مرتب کن.', 'Prioritize overdue customer balances and receivables for follow-up.') },
+          ]
+        : activeWorkspace === 'business_space' && activeSubTab === 'accountant'
+          ? [
+              ...(onOpenHistoricalDocuments
+                ? [{ label: t('بارگذاری دفاتر و اسناد برای تحلیل', 'Upload ledgers and documents'), historical: true }]
+                : []),
+              { label: t('بررسی مغایرت‌های مالی', 'Review financial discrepancies'), prompt: t('مغایرت‌های مالی، اسناد تکراری و موارد نیازمند تطبیق را با شواهد و مسیر سند گزارش کن؛ هیچ عددی را حدس نزن.', 'Review financial discrepancies, duplicate documents and reconciliation issues with evidence and source trace. Never guess any figures.') },
+            ]
+          : activeWorkspace === 'work_center' && activeSubTab === 'ocr'
+            ? [
+                { label: t('بازبینی اسناد استخراج‌شده', 'Review extracted documents'), hub: 'work_center', subTarget: 'approvals' },
+                { label: t('ارجاع به انبار', 'Handoff to warehouse'), hub: 'work_center', subTarget: 'pods' },
+              ]
+            : [
+                { label: t('خلاصه وضعیت امروز', 'Today’s business summary'), prompt: t('خلاصه وضعیت امروز کسب‌وکار، کارهای معوق و مهم‌ترین ریسک‌ها را با داده قطعی ارائه کن.', 'Summarize today’s business status, overdue work and key risks using verified data.') },
+              ];
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault();
     void sendQuestion(composer);
@@ -401,7 +446,7 @@ export function AiInlineConversationPanel({
       data-testid="ai-inline-conversation"
       role="region"
       aria-label={t('گفتگوی هوشمند بریس', 'Beris AI conversation')}
-      className="ai-inline-panel fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-24 z-[34] mx-auto w-auto max-w-[780px] rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden"
+      className="ai-inline-panel fixed inset-x-3 bottom-[calc(4.75rem+4.5rem+env(safe-area-inset-bottom))] md:bottom-24 z-[34] mx-auto w-auto max-w-[780px] rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden"
     >
       <header className="flex items-center justify-between gap-2 px-3.5 py-3 border-b border-[var(--border-hairline)]">
         <div className="flex items-center gap-2 min-w-0">
@@ -495,7 +540,29 @@ export function AiInlineConversationPanel({
           )}
         </div>
       ) : (
-        <div ref={scrollRef} className="ai-inline-thread max-h-[min(40vh,360px)] overflow-y-auto px-3.5 py-3 space-y-3">
+        <>
+          {messages.length <= 1 && quickActions.length > 0 && (
+            <div className="px-3.5 pt-3 flex flex-wrap gap-1.5" data-testid="ai-context-actions">
+              {quickActions.map((action, index) => (
+                <button
+                  key={action.label}
+                  type="button"
+                  disabled={busy || loadingConversation}
+                  onClick={() => {
+                    if (action.prompt) void sendQuestion(action.prompt);
+                    else if (action.scan) onTriggerScan();
+                    else if (action.historical) onOpenHistoricalDocuments?.();
+                    else if (action.hub) onNavigateHub(action.hub, action.subTarget);
+                  }}
+                  className="min-h-[32px] px-2.5 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] hover:border-[var(--brand-primary)]/35 text-[10px] text-[var(--text-primary)] font-medium inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-40"
+                >
+                  {action.historical || action.scan ? <FileText className="w-3 h-3 text-[var(--brand-primary)]" /> : <Sparkles className="w-3 h-3 text-[var(--brand-primary)]" />}
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <div ref={scrollRef} className="ai-inline-thread max-h-[min(40vh,360px)] overflow-y-auto px-3.5 py-3 space-y-3">
           {loadingConversation ? (
             <div className="py-8 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]">
               <Loader2 className="w-4 h-4 animate-spin" />
@@ -600,7 +667,8 @@ export function AiInlineConversationPanel({
               </div>
             </div>
           )}
-        </div>
+          </div>
+        </>
       )}
 
       {error && (
