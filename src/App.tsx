@@ -2854,7 +2854,7 @@ export default function App() {
                         key={c.mutation.id}
                         conflict={c}
                         products={workspace.products.map((product) => ({ id: product.id, name: product.name }))}
-                        busy={isOffline}
+                        canRetry={!isOffline}
                         onRetry={async (body) => {
                           try {
                             // Re-submit a user-reviewed requisition with a fresh idempotency key.
