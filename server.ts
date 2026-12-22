@@ -1867,6 +1867,7 @@ app.post('/api/ai/command', requireAuth, aiRateLimiter, async (req: Authenticate
 app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: AuthenticatedRequest, res) => {
   const s = req.session!;
   const { audioDataUrl, transcript: providedTranscript, providerMode, lang } = req.body ?? {};
+  const transcribeOnly = req.body?.transcribeOnly === true;
   const cleanLang: 'fa' | 'en' = lang === 'en' ? 'en' : 'fa';
 
   let transcript = typeof providedTranscript === 'string' ? providedTranscript.trim() : '';
@@ -1916,6 +1917,13 @@ app.post('/api/ai/transcribe-command', requireAuth, aiRateLimiter, async (req: A
       });
       return;
     }
+  }
+
+  // Voice in the conversational assistant needs transcription only. Running the old
+  // command parser here would call a second model before the actual agent answers.
+  if (transcribeOnly) {
+    res.json({ transcript });
+    return;
   }
 
   const parties = db
