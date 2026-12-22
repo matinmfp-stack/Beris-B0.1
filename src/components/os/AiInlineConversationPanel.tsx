@@ -381,9 +381,13 @@ export function AiInlineConversationPanel({
   }, [messages, busy, open, historyOpen]);
 
   const hasUserRequests = messages.some((message) => message.role === 'user');
+  const queuedDockRequestPending = Boolean(
+    queuedQuestion && handledQuestionRef.current !== queuedQuestion.id
+  );
+  const isThinking = busy || loadingConversation || queuedDockRequestPending;
   const panelPhase = error
     ? 'error'
-    : busy || loadingConversation
+    : isThinking
       ? 'thinking'
       : hasUserRequests
         ? 'answered'
@@ -703,12 +707,12 @@ export function AiInlineConversationPanel({
               </div>
             </article>
           ))}
-          {(busy || loadingConversation) && (
+          {isThinking && (
             <div className="flex justify-end" data-testid="ai-inline-response-loading" role="status" aria-live="polite">
               <div className="ai-inline-live-status inline-flex items-center gap-2 rounded-full px-3 py-2 text-[10px]">
                 <span className="ai-inline-live-pulse" aria-hidden="true" />
                 <span className="ai-inline-live-bars" aria-hidden="true"><i /><i /><i /></span>
-                {busy
+                {busy || queuedDockRequestPending
                   ? t('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ…', 'Checking permitted data and preparing a response…')
                   : t('در حال بازیابی گفتگوی قبلی…', 'Restoring your last conversation…')}
               </div>
