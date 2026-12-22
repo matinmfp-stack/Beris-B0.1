@@ -186,6 +186,16 @@ export function EnterpriseOpsView({
   const { lang, t } = useI18n();
   const isEn = lang === 'en';
   const fmtNum = (n: number) => (isEn ? String(n) : toPersianDigits(n));
+  const canQueuePurchaseRequisitionOffline = Boolean(
+    isOffline &&
+    offlineScope?.businessId === workspace.business.id &&
+    offlineScope.userId &&
+    workspace.authContext?.active === true &&
+    workspace.authContext.businessId === workspace.business.id &&
+    workspace.authContext.userId === offlineScope.userId &&
+    workspace.authContext.permissions.includes('procurement.request.create') &&
+    onQueueOfflineMutation
+  );
 
   const [tab, setTab] = useState<EnterpriseTab>(initialTab);
   const [loading, setLoading] = useState(false);
@@ -331,16 +341,44 @@ export function EnterpriseOpsView({
       setErrorMsg(t('ابتدا حداقل یک کالا تعریف کنید.', 'Create at least one product first.'));
       return;
     }
-    const qty = Math.max(1, Math.trunc(Number(prQty) || 1));
-    const unitPriceRial = prPriceRial ? Math.max(0, Math.trunc(Number(prPriceRial))) : product.costPriceRial;
+    const qty = Number(prQty);
+    const unitPriceRial = prPriceRial === '' ? product.costPriceRial : Number(prPriceRial);
+    if (!Number.isSafeInteger(qty) || qty <= 0 || !Number.isSafeInteger(unitPriceRial) || unitPriceRial < 0) {
+      setErrorMsg(t('تعداد باید عدد صحیح مثبت و قیمت واحد باید عدد صحیح نامنفی باشد.', 'Quantity must be a positive whole number and unit price must be a non-negative whole number.'));
+      return;
+    }
+    const url = '/api/enterprise/procurement/requisitions';
+    const method = 'POST' as const;
+    const idempotencyKey = createIdempotencyKey();
+    const body = { lines: [{ productId: product.id, qty, unitPriceRial }] };
     try {
-      await mutateApiJson({
-        url: '/api/enterprise/procurement/requisitions',
-        method: 'POST',
-        token: authToken,
-        idempotencyKey: createIdempotencyKey(),
-        body: { lines: [{ productId: product.id, qty, unitPriceRial }] },
-      });
+      if (isOffline) {
+        if (!canQueuePurchaseRequisitionOffline || !offlineScope || !onQueueOfflineMutation) {
+          throw new Error(t('مجوز یا صف آفلاین درخواست خرید در این نشست موجود نیست؛ چیزی ذخیره نشد.', 'Offline purchase requisition permission or queue is unavailable; nothing was saved.'));
+        }
+        const queuedCount = onQueueOfflineMutation({
+          url,
+          method,
+          idempotencyKey,
+          body,
+          description: 'ثبت درخواست خرید برای ' + product.name,
+        });
+        if (queuedCount < 0) {
+          throw new Error(t('ذخیره درخواست در صف آفلاین ناموفق بود؛ فضای ذخیره‌سازی را بررسی کنید.', 'Could not save the request to the offline queue; check local storage.'));
+        }
+        const queuedMessage = t(
+          'درخواست خرید برای «' + product.name + '» در صف امن ذخیره شد. تا تأیید سرور، درخواست ثبت‌شده محسوب نمی‌شود. (' + fmtNum(queuedCount) + ' عملیات در صف)',
+          'Purchase requisition for “' + product.name + '” is in the secure queue. It is not a submitted requisition until the server accepts it. (' + queuedCount + ' queued operations)'
+        );
+        setSuccessMsg(queuedMessage);
+        setErrorMsg(null);
+        setPrQty('1');
+        setPrPriceRial('');
+        onToast?.(queuedMessage);
+        return;
+      }
+
+      await mutateApiJson({ url, method, token: authToken, idempotencyKey, body });
       setPrQty('1');
       setPrPriceRial('');
       await notifyOk(t('درخواست خرید (PR) ثبت شد ✓', 'Purchase requisition created ✓'), 'procurement');
@@ -433,6 +471,7 @@ export function EnterpriseOpsView({
           body,
           description: `ثبت رسید کالا برای سفارش ${selectedGrnOrder.number}`,
         });
+        if (remaining < 0) return false;
         const queuedMessage = t(
           `رسید کالا برای سفارش ${selectedGrnOrder.number} در صف آفلاین ذخیره شد. موجودی تا همگام‌سازی تغییر نمی‌کند. (${fmtNum(remaining)} عملیات در صف)`,
           `Goods receipt for ${selectedGrnOrder.number} is queued offline. Stock remains unchanged until sync. (${remaining} queued operations)`
@@ -682,7 +721,7 @@ export function EnterpriseOpsView({
                   )
                   : t('نسخه ذخیره‌شده‌ای از تدارکات برای این کاربر وجود ندارد. یک بار آنلاین وارد این بخش شوید تا داده‌های مجاز برای مشاهده آفلاین ذخیره شوند.', 'No procurement snapshot is cached for this user yet. Open this section online once to cache the permitted read data.')}
               </p>
-              <p className="mt-1 text-[10px] text-[var(--text-secondary)]">{t('در این حالت فقط مشاهده و ثبت رسید در صف امن آفلاین مجاز است؛ تأیید، تطبیق مالی و تغییر سفارش غیرفعال است.', 'Only viewing and queuing a goods receipt are available offline; approvals, matching and order changes are disabled.')}</p>
+              <p className="mt-1 text-[10px] text-[var(--text-secondary)]">{t('در این حالت مشاهده، صف‌گذاری درخواست خرید مجاز برای نقش شما و ثبت رسید در صف امن آفلاین ممکن است؛ تأیید، تطبیق مالی و تغییر سفارش غیرفعال است.', 'Viewing, queuing a permitted purchase requisition and queuing a goods receipt are available offline; approvals, matching and order changes are disabled.')}</p>
             </div>
           )}
           <GlassCard as="section" className="space-y-3">
@@ -719,7 +758,7 @@ export function EnterpriseOpsView({
               />
               <button
                 type="button"
-                disabled={isOffline || !authToken}
+                disabled={isOffline ? !canQueuePurchaseRequisitionOffline : !authToken}
                 onClick={() => void handleCreatePr()}
                 className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-xs font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
