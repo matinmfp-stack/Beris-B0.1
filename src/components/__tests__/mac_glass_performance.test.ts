@@ -19,6 +19,19 @@ describe('Beris glass and rendering performance guardrails', () => {
     expect(css).toContain('.beris-deferred-content');
   });
 
+  it('memoizes dashboard aggregations that otherwise rerun during local UI state changes', () => {
+    const todayPulse = readFileSync(join(process.cwd(), 'src/components/TodayPulseView.tsx'), 'utf8');
+    const workspaceDashboard = readFileSync(join(process.cwd(), 'src/components/home/WorkspaceDashboardView.tsx'), 'utf8');
+
+    expect(todayPulse).toContain('const personalTodayItems = useMemo(');
+    expect(todayPulse).toContain('const bouncedChecks = useMemo(');
+    expect(todayPulse).toContain('const majorDraft = useMemo(');
+    expect(workspaceDashboard).toContain('const scopedInvoices = useMemo(');
+    expect(workspaceDashboard).toContain('const partyBalances = useMemo(');
+    expect(workspaceDashboard).toContain('const expiringBatches = useMemo(');
+    expect(workspaceDashboard).toContain('const openHandoffs = useMemo(');
+  });
+
   it('uses a spring transition for floating windows and respects reduced motion', () => {
     expect(panel).toContain("type: 'spring'");
     expect(panel).toContain("willChange: 'transform, opacity'");

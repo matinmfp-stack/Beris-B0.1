@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -144,58 +145,79 @@ export function WorkspaceDashboardView({
   const ArrowIcon = isEn ? ArrowRight : ArrowLeft;
   const today = todayIsoDate();
 
-  const scopedInvoices =
-    activeWarehouseId && activeWarehouseId !== 'all'
-      ? workspace.invoices.filter((i) => !i.warehouseId || i.warehouseId === activeWarehouseId)
-      : workspace.invoices;
-  const scopedBatches =
-    activeWarehouseId && activeWarehouseId !== 'all'
-      ? workspace.batches.filter((b) => b.warehouseId === activeWarehouseId)
-      : workspace.batches;
+  const scopedInvoices = useMemo(
+    () =>
+      activeWarehouseId && activeWarehouseId !== 'all'
+        ? workspace.invoices.filter((i) => !i.warehouseId || i.warehouseId === activeWarehouseId)
+        : workspace.invoices,
+    [workspace.invoices, activeWarehouseId]
+  );
+  const scopedBatches = useMemo(
+    () =>
+      activeWarehouseId && activeWarehouseId !== 'all'
+        ? workspace.batches.filter((b) => b.warehouseId === activeWarehouseId)
+        : workspace.batches,
+    [workspace.batches, activeWarehouseId]
+  );
 
-  const liquidity = computeLiquiditySummary(
-    workspace.journalEntries,
-    scopedInvoices,
-    workspace.checks,
-    today
+  const liquidity = useMemo(
+    () => computeLiquiditySummary(workspace.journalEntries, scopedInvoices, workspace.checks, today),
+    [workspace.journalEntries, scopedInvoices, workspace.checks, today]
   );
-  const partyBalances = computePartyBalances(
-    workspace.parties,
-    scopedInvoices,
-    workspace.checks,
-    workspace.journalEntries,
-    today
+  const partyBalances = useMemo(
+    () => computePartyBalances(workspace.parties, scopedInvoices, workspace.checks, workspace.journalEntries, today),
+    [workspace.parties, scopedInvoices, workspace.checks, workspace.journalEntries, today]
   );
-  const matchIssues = performThreeWayMatch(scopedInvoices, workspace.products);
-  const expiringBatches = findExpiringBatches(
-    scopedBatches,
-    workspace.products,
-    workspace.warehouses,
-    today,
-    60
+  const matchIssues = useMemo(
+    () => performThreeWayMatch(scopedInvoices, workspace.products),
+    [scopedInvoices, workspace.products]
   );
-  const lowStock = workspace.products.filter(
-    (p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)
+  const expiringBatches = useMemo(
+    () => findExpiringBatches(scopedBatches, workspace.products, workspace.warehouses, today, 60),
+    [scopedBatches, workspace.products, workspace.warehouses, today]
   );
-  const dueChecks = workspace.checks.filter((c) => {
-    if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
-    return getCheckReminderStage(c.dueDateIso, today) !== null;
-  });
-  const bouncedChecks = workspace.checks.filter((c) => c.status === 'bounced');
-  const openOrders = scopedInvoices.filter(
-    (i) => i.type === 'sale' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')
+  const lowStock = useMemo(
+    () => workspace.products.filter((p) => p.stockQty <= (p.reorderPoint ?? p.minStockThreshold)),
+    [workspace.products]
   );
-  const openPurchases = scopedInvoices.filter(
-    (i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order')
+  const dueChecks = useMemo(
+    () =>
+      workspace.checks.filter((c) => {
+        if (c.status !== 'in_flow' && c.status !== 'deposited') return false;
+        return getCheckReminderStage(c.dueDateIso, today) !== null;
+      }),
+    [workspace.checks, today]
   );
-  const overdueParties = partyBalances.filter((p) => p.maxOverdueDays > 0 && p.netReceivableRial > 0);
-  const openHandoffs = (workspace.workPods ?? []).flatMap((pod) =>
-    pod.items
-      .filter((i) => i.stage !== 'posted' && i.stage !== 'reversed')
-      .map((item) => ({ podName: pod.nameFa, item }))
+  const bouncedChecks = useMemo(
+    () => workspace.checks.filter((c) => c.status === 'bounced'),
+    [workspace.checks]
+  );
+  const openOrders = useMemo(
+    () => scopedInvoices.filter((i) => i.type === 'sale' && (i.status === 'draft' || i.docKind === 'order' || i.docKind === 'proforma')),
+    [scopedInvoices]
+  );
+  const openPurchases = useMemo(
+    () => scopedInvoices.filter((i) => i.type === 'purchase' && (i.status === 'draft' || i.docKind === 'order')),
+    [scopedInvoices]
+  );
+  const overdueParties = useMemo(
+    () => partyBalances.filter((p) => p.maxOverdueDays > 0 && p.netReceivableRial > 0),
+    [partyBalances]
+  );
+  const openHandoffs = useMemo(
+    () =>
+      (workspace.workPods ?? []).flatMap((pod) =>
+        pod.items
+          .filter((i) => i.stage !== 'posted' && i.stage !== 'reversed')
+          .map((item) => ({ podName: pod.nameFa, item }))
+      ),
+    [workspace.workPods]
   );
   const activePolicies = workspace.userPolicies ?? [];
-  const onShiftCount = activePolicies.filter((p) => p.active && isWithinShiftWindow(p.shift)).length;
+  const onShiftCount = useMemo(
+    () => activePolicies.filter((p) => p.active && isWithinShiftWindow(p.shift)).length,
+    [activePolicies]
+  );
 
   // --- WORKSPACE-TAILORED SIMPLE MODE ---
   if (isSimple) {
