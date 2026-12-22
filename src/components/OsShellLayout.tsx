@@ -54,7 +54,7 @@ import {
   getRoleAccent,
   resolveEffectiveAccent,
 } from '../lib/workspaceTheme.ts';
-import { AiDock } from './os/AiDock.tsx';
+import { BerisCommandSurface } from './os/BerisCommandSurface.tsx';
 import { GlassSheet } from './os/GlassPrimitives.tsx';
 import {
   GlobalSearchBar,
@@ -846,26 +846,42 @@ export function OsShellLayout({
                 </button>
               </div>
 
-              {/* CENTER: Dedicated Standalone Global Search Console (decoupled from bottom AI console) */}
-              <div className="flex-1 min-w-0 w-full max-w-[540px] mx-auto">
-                <div className="glass-pill rounded-full h-[46px] sm:h-[48px] px-3 sm:px-4 flex items-center w-full">
-                  <GlobalSearchBar
-                    value={searchInput}
-                    onChange={handleSearchInputChange}
-                    onSearchQueryChange={onSearchQueryChange}
-                    onOpenResult={(item) => {
-                      if (onOpenSearchResult) {
-                        onOpenSearchResult(item);
-                      } else {
-                        handleNavClick(item.pillar, item.subTarget);
-                      }
-                    }}
-                    authToken={authToken}
-                    businessId={activeBusinessId}
-                    userId={hasProvider ? ctx.activeUser?.id : userName}
-                    isEn={isEn}
-                  />
-                </div>
+              {/* CENTER: One Beris command surface for search, assistant, voice and document intake */}
+              <div className="flex-1 min-w-0 w-full max-w-[620px] mx-auto">
+                <BerisCommandSurface
+                  searchValue={searchInput}
+                  onSearchChange={handleSearchInputChange}
+                  onSearchQueryChange={onSearchQueryChange}
+                  onOpenSearchResult={(item) => {
+                    if (onOpenSearchResult) {
+                      onOpenSearchResult(item);
+                    } else {
+                      handleNavClick(item.pillar, item.subTarget);
+                    }
+                  }}
+                  authToken={authToken}
+                  businessId={activeBusinessId}
+                  userId={hasProvider ? ctx.activeUser?.id : userName}
+                  commandInput={commandInput}
+                  onCommandInputChange={onCommandInputChange}
+                  onSubmitCommand={onSubmitCommand}
+                  commandBusy={commandBusy}
+                  intentLabel={intentLabel}
+                  isRecordingVoice={isRecordingVoice}
+                  onToggleVoice={onToggleVoice}
+                  onTriggerScanCamera={onTriggerScanCamera}
+                  onTriggerUploadFile={onTriggerUploadFile}
+                  onOpenContextualAi={onOpenContextualAi}
+                  onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
+                  workspaceContextLabel={
+                    hasProvider && ctx.activeWorkspaceDef
+                      ? isEn
+                        ? ctx.activeWorkspaceDef.labelEn
+                        : ctx.activeWorkspaceDef.labelFa
+                      : ROLE_WORKSPACES[activeRoleId]?.titleFa
+                  }
+                  isEn={isEn}
+                />
               </div>
 
               {/* LEFT (RTL end): Upgraded Status & Utility Controls Cluster */}
@@ -1093,30 +1109,8 @@ export function OsShellLayout({
           {children}
         </main>
 
-        {/* Always-Centered Floating Bottom AI Command Console inside the main content column */}
-        <AiDock
-          workspaceContextLabel={
-            hasProvider && ctx.activeWorkspaceDef
-              ? isEn
-                ? ctx.activeWorkspaceDef.labelEn
-                : ctx.activeWorkspaceDef.labelFa
-              : ROLE_WORKSPACES[activeRoleId]?.titleFa
-          }
-          commandInput={commandInput}
-          onCommandInputChange={onCommandInputChange}
-          onSubmitCommand={onSubmitCommand}
-          commandBusy={commandBusy}
-          intent={intent}
-          intentLabel={intentLabel}
-          isRecordingVoice={isRecordingVoice}
-          onToggleVoice={onToggleVoice}
-          onTriggerScanCamera={onTriggerScanCamera}
-          onTriggerUploadFile={onTriggerUploadFile}
-          onOpenContextualAi={onOpenContextualAi}
-          onOpenAiWorkspace={() => handleNavClick('ai_workforce')}
-          isEn={isEn}
-          sidebarCollapsed={railCollapsed}
-        />
+        {/* Search and assistant controls now live together in the global Beris command surface. */}
+
       </div>
 
       {/* Role-Adaptive Mobile Floating Glass Tab Bar */}
