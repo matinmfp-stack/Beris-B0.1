@@ -39,7 +39,7 @@ describe('offline mutation queue replay', () => {
       warehouseId: 'wh_main',
       lines: [{ productId: 'prd_glove', acceptedQty: 3, quarantinedQty: 1, damagedQty: 0, unitCostRial: 100_000 }],
     };
-    const item = enqueueOfflineMutation({
+    const [item] = enqueueOfflineMutation({
       url: '/api/enterprise/procurement/grns',
       method: 'POST',
       body,
@@ -68,7 +68,7 @@ describe('offline mutation queue replay', () => {
   });
 
   it('moves a 409 replay into the user-scoped conflict list', async () => {
-    const item = enqueueOfflineMutation({
+    const [item] = enqueueOfflineMutation({
       url: '/api/enterprise/procurement/grns',
       method: 'POST',
       body: { poId: 'po_1' },
@@ -97,7 +97,7 @@ describe('offline mutation queue replay', () => {
   });
 
   it('retains the queued mutation after a retryable server failure', async () => {
-    const item = enqueueOfflineMutation({
+    const [item] = enqueueOfflineMutation({
       url: '/api/enterprise/procurement/grns',
       method: 'POST',
       body: { poId: 'po_1' },
