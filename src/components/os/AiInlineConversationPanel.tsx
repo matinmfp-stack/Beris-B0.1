@@ -32,6 +32,13 @@ interface InlineSuggestion {
   targetSubTab?: string;
 }
 
+interface AiExecutionMetrics {
+  modelRoundTrips: number;
+  modelExecutionMs: number;
+  toolExecutionMs: number;
+  toolCalls: number;
+}
+
 interface InlineMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -41,6 +48,7 @@ interface InlineMessage {
   suggestedActions?: InlineSuggestion[];
   preparedDraft?: AgentDraftPreview;
   processingMs?: number;
+  executionMetrics?: AiExecutionMetrics;
 }
 
 interface ConversationSummary {
@@ -88,6 +96,23 @@ interface AiInlineConversationPanelProps {
   onClose: () => void;
 }
 
+function parseExecutionMetrics(value: unknown): AiExecutionMetrics | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const metrics = value as Record<string, unknown>;
+  const fields: Array<keyof AiExecutionMetrics> = [
+    'modelRoundTrips', 'modelExecutionMs', 'toolExecutionMs', 'toolCalls',
+  ];
+  if (!fields.every((field) => Number.isSafeInteger(metrics[field]) && Number(metrics[field]) >= 0)) {
+    return undefined;
+  }
+  return {
+    modelRoundTrips: Number(metrics.modelRoundTrips),
+    modelExecutionMs: Number(metrics.modelExecutionMs),
+    toolExecutionMs: Number(metrics.toolExecutionMs),
+    toolCalls: Number(metrics.toolCalls),
+  };
+}
+
 function mapConversationMessages(conversation: PersistedConversation): InlineMessage[] {
   return conversation.messages.map((message) => {
     const metadata = message.responseMetadata ?? {};
@@ -105,6 +130,7 @@ function mapConversationMessages(conversation: PersistedConversation): InlineMes
           ? metadata.preparedDraft as AgentDraftPreview
           : undefined,
       processingMs: typeof metadata.processingMs === 'number' ? metadata.processingMs : undefined,
+      executionMetrics: parseExecutionMetrics(metadata.executionMetrics),
     };
   });
 }
@@ -226,6 +252,7 @@ export function AiInlineConversationPanel({
         preparedDraft?: AgentDraftPreview;
         memorySaved?: unknown;
         processingMs?: number;
+        executionMetrics?: AiExecutionMetrics;
       }>(response, t('پاسخ دستیار دریافت نشد.', 'The assistant response could not be loaded.'));
 
       setConversationId(data.conversationId);
@@ -240,6 +267,7 @@ export function AiInlineConversationPanel({
         toolsUsed: data.toolsUsed ?? [],
         preparedDraft: data.preparedDraft,
         processingMs: data.processingMs,
+        executionMetrics: parseExecutionMetrics(data.executionMetrics),
       }]));
       if (data.memorySaved) await onRefreshWorkspace();
       void loadHistory();
@@ -629,6 +657,18 @@ export function AiInlineConversationPanel({
                         {(Math.round(message.processingMs / 100) / 10).toFixed(1)}s
                       </span>
                     )}
+                  </div>
+                )}
+                {message.role === 'assistant' && message.executionMetrics && (
+                  <div data-testid="ai-execution-metrics" className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[9px] text-[var(--text-secondary)] tabular-nums">
+                    <span data-testid="ai-model-execution-time">
+                      {t('مدل ', 'Model ')}{(message.executionMetrics.modelExecutionMs / 1000).toFixed(1)}s
+                    </span>
+                    <span data-testid="ai-tool-execution-time">
+                      {t('ابزارها ', 'Tools ')}{(message.executionMetrics.toolExecutionMs / 1000).toFixed(1)}s
+                    </span>
+                    <span>{t('رفت‌وبرگشت مدل ', 'Model calls ')}{formatNum(message.executionMetrics.modelRoundTrips)}</span>
+                    <span>{t('فراخوانی ابزار ', 'Tool calls ')}{formatNum(message.executionMetrics.toolCalls)}</span>
                   </div>
                 )}
                 {message.toolsUsed && message.toolsUsed.length > 0 && (
