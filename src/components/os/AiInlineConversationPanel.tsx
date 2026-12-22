@@ -380,6 +380,14 @@ export function AiInlineConversationPanel({
     if (node && typeof node.scrollTo === 'function') node.scrollTo({ top: node.scrollHeight, behavior: 'smooth' });
   }, [messages, busy, open, historyOpen]);
 
+  const hasUserRequests = messages.some((message) => message.role === 'user');
+  const panelPhase = error
+    ? 'error'
+    : busy || loadingConversation
+      ? 'thinking'
+      : hasUserRequests
+        ? 'answered'
+        : 'idle';
   const visibleMessages = expanded || historyOpen ? messages : messages.slice(-2);
 
   const filteredHistory = historyItems.filter((item) => {
@@ -453,8 +461,10 @@ export function AiInlineConversationPanel({
   return (
     <section
       data-testid="ai-inline-conversation"
+      data-phase={panelPhase}
       role="region"
-      aria-label={t('گفتگوی هوشمند بریس', 'Beris AI conversation')}
+      aria-busy={busy || loadingConversation}
+      aria-label={t('پاسخ شناور دستیار بریس', 'Beris floating assistant response')}
       className={
         'ai-inline-panel fixed inset-x-3 z-[34] mx-auto w-auto rounded-[24px] border border-[var(--border-hairline)] shadow-2xl overflow-hidden ' +
         (expanded || historyOpen
@@ -693,11 +703,14 @@ export function AiInlineConversationPanel({
               </div>
             </article>
           ))}
-          {busy && (
-            <div className="flex justify-end">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--bg-canvas)] border border-[var(--border-hairline)] px-3 py-2 text-[10px] text-[var(--text-secondary)]">
-                <span className="ai-dynamic-island-dot" />
-                {t('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ…', 'Checking permitted data and preparing a response…')}
+          {(busy || loadingConversation) && (
+            <div className="flex justify-end" data-testid="ai-inline-response-loading" role="status" aria-live="polite">
+              <div className="ai-inline-live-status inline-flex items-center gap-2 rounded-full px-3 py-2 text-[10px]">
+                <span className="ai-inline-live-pulse" aria-hidden="true" />
+                <span className="ai-inline-live-bars" aria-hidden="true"><i /><i /><i /></span>
+                {busy
+                  ? t('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ…', 'Checking permitted data and preparing a response…')
+                  : t('در حال بازیابی گفتگوی قبلی…', 'Restoring your last conversation…')}
               </div>
             </div>
           )}
