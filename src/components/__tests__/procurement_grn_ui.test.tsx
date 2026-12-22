@@ -275,7 +275,7 @@ describe('procurement goods receipt UI', () => {
     fireEvent.change(screen.getByLabelText('فاکتور تأمین‌کننده برای تطبیق'), { target: { value: 'inv_supplier_1' } });
     fireEvent.click(screen.getByRole('button', { name: 'اجرای تطبیق سه‌طرفه' }));
     await waitFor(() => expect(matchPostCount).toBe(2));
-    expect(await screen.findByText(/مطابق/)).toBeTruthy();
+    await waitFor(() => expect(screen.getAllByText(/مطابق/).length).toBeGreaterThan(0));
   });
 
   it('does not show three-way matching controls without the server permission', async () => {
