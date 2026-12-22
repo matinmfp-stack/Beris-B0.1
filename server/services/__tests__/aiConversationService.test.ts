@@ -41,6 +41,8 @@ describe('persistent AI assistant conversations', () => {
       responseMetadata: {
         toolsUsed: ['search_products_and_stock'],
         preparedDraft: { docKind: 'invoice', grandTotalRial: 1250000 },
+      processingMs: 845,
+        processingMs: 845,
       },
     })).toBe(true);
 
