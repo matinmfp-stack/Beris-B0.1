@@ -667,8 +667,8 @@ export function AiInlineConversationPanel({
                     <span data-testid="ai-tool-execution-time">
                       {t('ابزارها ', 'Tools ')}{(message.executionMetrics.toolExecutionMs / 1000).toFixed(1)}s
                     </span>
-                    <span>{t('رفت‌وبرگشت مدل ', 'Model calls ')}{formatNum(message.executionMetrics.modelRoundTrips)}</span>
-                    <span>{t('فراخوانی ابزار ', 'Tool calls ')}{formatNum(message.executionMetrics.toolCalls)}</span>
+                    <span data-testid="ai-model-roundtrips">{t('رفت‌وبرگشت مدل ', 'Model calls ')}{formatNum(message.executionMetrics.modelRoundTrips)}</span>
+                    <span data-testid="ai-tool-calls">{t('فراخوانی ابزار ', 'Tool calls ')}{formatNum(message.executionMetrics.toolCalls)}</span>
                   </div>
                 )}
                 {message.toolsUsed && message.toolsUsed.length > 0 && (
