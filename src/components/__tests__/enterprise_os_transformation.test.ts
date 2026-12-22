@@ -258,7 +258,10 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
       toleranceBps: 100,
     });
     expect(matchBad.status).toBe('discrepancy');
-    expect(matchBad.discrepancies.length).toBe(2);
+    expect(matchBad.discrepancies.map((item) => item.kind)).toEqual(
+      expect.arrayContaining(['qty_mismatch', 'price_mismatch', 'receipt_invoice_price_mismatch'])
+    );
+    expect(matchBad.discrepancies).toHaveLength(3);
   });
 
   it('Scenario 2: Mixed payment methods, multi-invoice partial allocation, unallocated credit, and balanced reversal', () => {
