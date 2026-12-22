@@ -216,14 +216,18 @@ describe('Enterprise OS Transformation — Integrity & End-to-End Scenarios', ()
     });
     expect(matchOk.status).toBe('matched');
 
-    // Duplicate 3-way match for same invoice is strictly blocked
-    expect(() =>
-      runThreeWayMatchTx(mem, accountant, {
-        poId: po.id,
-        grnId: grn.id,
-        invoiceId: 'inv_sup_1',
-      })
-    ).toThrowError(/قبلاً/);
+    // Re-running a clean match is idempotent and reuses the same audit record.
+    const repeatedMatch = runThreeWayMatchTx(mem, accountant, {
+      poId: po.id,
+      grnId: grn.id,
+      invoiceId: 'inv_sup_1',
+    });
+    expect(repeatedMatch.status).toBe('matched');
+    expect(repeatedMatch.id).toBe(matchOk.id);
+    const matchingRows = mem
+      .prepare('SELECT COUNT(*) AS count FROM three_way_match_records WHERE invoice_id = ?')
+      .get('inv_sup_1') as { count: number };
+    expect(matchingRows.count).toBe(1);
 
     // Discrepancy invoice detected accurately
     mem
