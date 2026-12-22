@@ -19,6 +19,7 @@ import { formatToman } from '../../engine/money.ts';
 import { toPersianDigits } from '../../engine/persian.ts';
 import { useI18n } from '../../i18n/index.tsx';
 import { createIdempotencyKey, fetchApiJson, mutateApiJson } from '../../lib/apiClient.ts';
+import { loadOfflineReadCache, saveOfflineReadCache, type OfflineScope } from '../../lib/offline.ts';
 import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import { GlassCard, GlassSheet } from '../os/GlassPrimitives.tsx';
 import { DocumentCenterTab, type DocumentsOverview } from './DocumentCenterTab.tsx';
@@ -157,6 +158,7 @@ interface EnterpriseOpsViewProps {
   authToken: string | null;
   isOffline?: boolean;
   pendingQueueCount?: number;
+  offlineScope?: OfflineScope;
   onQueueOfflineMutation?: (mutation: {
     url: string;
     method: 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -175,6 +177,7 @@ export function EnterpriseOpsView({
   authToken,
   isOffline = false,
   pendingQueueCount = 0,
+  offlineScope,
   onQueueOfflineMutation,
   onRefreshWorkspace,
   onToast,
@@ -191,6 +194,7 @@ export function EnterpriseOpsView({
 
   const [salesData, setSalesData] = useState<SalesLogisticsOverview | null>(null);
   const [procurement, setProcurement] = useState<ProcurementOverview | null>(null);
+  const [procurementCacheSavedAt, setProcurementCacheSavedAt] = useState<string | null>(null);
   const [settlements, setSettlements] = useState<SettlementOverview | null>(null);
   const [treasury, setTreasury] = useState<TreasuryOverview | null>(null);
   const [support, setSupport] = useState<SupportOverview | null>(null);
@@ -249,6 +253,8 @@ export function EnterpriseOpsView({
             token: authToken,
           });
           setProcurement(data);
+          const cached = saveOfflineReadCache('enterprise_procurement', data, offlineScope);
+          setProcurementCacheSavedAt(cached?.savedAtIso ?? null);
         } else if (target === 'settlements') {
           const data = await fetchApiJson<SettlementOverview>({
             url: '/api/enterprise/settlements',
@@ -286,16 +292,21 @@ export function EnterpriseOpsView({
         setLoading(false);
       }
     },
-    [authToken, t]
+    [authToken, offlineScope, t]
   );
 
   useEffect(() => {
     if (isOffline) {
+      if (tab === 'procurement') {
+        const cached = loadOfflineReadCache<ProcurementOverview>('enterprise_procurement', offlineScope);
+        setProcurement(cached?.data ?? null);
+        setProcurementCacheSavedAt(cached?.savedAtIso ?? null);
+      }
       setLoading(false);
       return;
     }
     void loadTabData(tab);
-  }, [tab, loadTabData, isOffline]);
+  }, [tab, loadTabData, isOffline, offlineScope]);
 
   const previousQueueCountRef = useRef(pendingQueueCount);
   useEffect(() => {
@@ -660,6 +671,20 @@ export function EnterpriseOpsView({
       {/* TAB 1: PROCUREMENT */}
       {tab === 'procurement' && (
         <div className="space-y-4">
+          {isOffline && (
+            <div role="status" data-testid="offline-procurement-snapshot" className="rounded-2xl border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 px-3.5 py-3 text-xs">
+              <div className="font-semibold text-[var(--text-primary)]">{t('نمای آفلاین تدارکات', 'Offline procurement view')}</div>
+              <p className="mt-1 leading-relaxed text-[var(--text-secondary)]">
+                {procurementCacheSavedAt
+                  ? t(
+                    'اطلاعات از آخرین نسخه ذخیره‌شده در ' + new Date(procurementCacheSavedAt).toLocaleString('fa-IR') + ' نمایش داده می‌شود؛ ممکن است تغییرات جدید سرور را نداشته باشد.',
+                    'Showing the last saved snapshot from ' + new Date(procurementCacheSavedAt).toLocaleString('en-US') + '; newer server changes may be missing.'
+                  )
+                  : t('نسخه ذخیره‌شده‌ای از تدارکات برای این کاربر وجود ندارد. یک بار آنلاین وارد این بخش شوید تا داده‌های مجاز برای مشاهده آفلاین ذخیره شوند.', 'No procurement snapshot is cached for this user yet. Open this section online once to cache the permitted read data.')}
+              </p>
+              <p className="mt-1 text-[10px] text-[var(--text-secondary)]">{t('در این حالت فقط مشاهده و ثبت رسید در صف امن آفلاین مجاز است؛ تأیید، تطبیق مالی و تغییر سفارش غیرفعال است.', 'Only viewing and queuing a goods receipt are available offline; approvals, matching and order changes are disabled.')}</p>
+            </div>
+          )}
           <GlassCard as="section" className="space-y-3">
             <h3 className="text-sm font-bold text-[var(--text-primary)]">
               {t('ثبت درخواست خرید جدید (PR)', 'New Purchase Requisition (PR)')}
