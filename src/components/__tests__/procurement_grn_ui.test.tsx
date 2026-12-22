@@ -255,12 +255,14 @@ describe('procurement goods receipt UI', () => {
       }
       throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
     });
+    const scope: OfflineScope = { businessId: 'biz_1', userId: 'usr_warehouse_1' };
     const queueMutation = vi.fn((_mutation: OfflineQueueMutation) => 1);
-    const view = renderProcurement(fetchMock);
+    const view = renderProcurement(fetchMock, { offlineScope: scope });
 
     await screen.findByText('PO-1001');
     view.rerender(procurementView({
       isOffline: true,
+      offlineScope: scope,
       pendingQueueCount: 0,
       onQueueOfflineMutation: queueMutation,
     }));
@@ -300,11 +302,13 @@ describe('procurement goods receipt UI', () => {
 
     view.rerender(procurementView({
       isOffline: true,
+      offlineScope: scope,
       pendingQueueCount: 1,
       onQueueOfflineMutation: queueMutation,
     }));
     view.rerender(procurementView({
       isOffline: false,
+      offlineScope: scope,
       pendingQueueCount: 0,
       onQueueOfflineMutation: queueMutation,
     }));
