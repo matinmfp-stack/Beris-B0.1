@@ -100,7 +100,7 @@ describe('Adaptive Mission Control', () => {
 
     expect(screen.getByTestId('adaptive-mission-control')).toBeTruthy();
     expect(screen.getByText('موجودی سرنگ رو به اتمام است')).toBeTruthy();
-    expect(screen.getByText('کمبود موجودی بحرانی')).toBeTruthy();
+    expect(screen.getByText('جزئیات و دلیل هر هشدار در فید هشدارهای بحرانی پایین داشبورد آمده است.')).toBeTruthy();
     expect(screen.getByText('سه قلم کالا به نقطه سفارش رسیده‌اند.')).toBeTruthy();
     expect(screen.getByText('به‌روزرسانی موجودی')).toBeTruthy();
   });

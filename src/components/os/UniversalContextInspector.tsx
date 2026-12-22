@@ -27,7 +27,6 @@ export function UniversalContextInspector({
     <ContextualPanel
       open={Boolean(item)}
       title={item ? (isEn ? item.categoryLabelEn : item.categoryLabelFa) : tr('بازرس رکورد', 'Record inspector')}
-      subtitle={item?.title}
       onClose={onClose}
       widthClass="max-w-[520px]"
       footer={

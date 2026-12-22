@@ -138,22 +138,26 @@ export function AdaptiveMissionControl({
               <ShieldAlert className="w-4 h-4 text-[var(--status-danger)]" />
               <h3 className="text-xs font-bold">{tr('هشدارهای مهم', 'Important alerts')}</h3>
             </div>
-            {topAlerts.length === 0 ? (
+            {alerts.length === 0 ? (
               <p className="text-xs text-[var(--text-secondary)] py-3">{tr('هشدار بحرانی فعالی ثبت نشده است.', 'No active critical alerts.')}</p>
             ) : (
-              <div className="space-y-2">
-                {topAlerts.map((alert) => (
-                  <button
-                    key={alert.id}
-                    type="button"
-                    onClick={() => onOpenTarget(alert.target.pillar, alert.target.subTarget)}
-                    className="mission-alert-row w-full text-start"
-                  >
-                    <span className="block text-xs font-semibold">{isEn ? alert.titleEn : alert.titleFa}</span>
-                    <span className="block text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">{isEn ? alert.reasonEn : alert.reasonFa}</span>
-                    <span className="mission-action-link mt-2">{tr('بررسی هشدار', 'Review alert')} <ArrowUpRight className="w-3.5 h-3.5" /></span>
-                  </button>
-                ))}
+              <div className="flex items-center gap-3 py-2">
+                <span className="mission-alert-count" aria-label={tr(`${alerts.length} هشدار ثبت‌شده`, `${alerts.length} active alerts`)}>
+                  {alerts.length}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold">{tr('هشدار مهم ثبت شده', 'Important alerts recorded')}</div>
+                  <p className="text-[11px] text-[var(--text-secondary)] mt-1 leading-relaxed">
+                    {tr('جزئیات و دلیل هر هشدار در فید هشدارهای بحرانی پایین داشبورد آمده است.', 'Details and reasons are listed in the critical alerts feed below.')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenTarget(alerts[0].target.pillar, alerts[0].target.subTarget)}
+                  className="mission-action-link shrink-0"
+                >
+                  {tr('رفتن به بخش', 'Open area')} <ArrowUpRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             )}
           </div>
