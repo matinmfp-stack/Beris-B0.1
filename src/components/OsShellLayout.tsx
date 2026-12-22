@@ -196,6 +196,10 @@ interface OsShellLayoutProps {
   shiftLabelFa: string;
   isInShift: boolean;
   isOffline: boolean;
+  /** Read-only session restored from the last authenticated local workspace snapshot. */
+  offlineSession?: boolean;
+  canReconnect?: boolean;
+  onReconnect?: () => void;
   pendingQueueCount: number;
   workflowBadgeCount: number;
   approvalBadgeCount?: number;
@@ -245,6 +249,9 @@ export function OsShellLayout({
   shiftLabelFa,
   isInShift,
   isOffline,
+  offlineSession = false,
+  canReconnect = false,
+  onReconnect,
   pendingQueueCount,
   workflowBadgeCount,
   approvalBadgeCount,
@@ -1126,6 +1133,34 @@ export function OsShellLayout({
 
         {/* Scrollable Fluid Workspace Content (adapts cleanly from 1280px up to ultrawide 21:9) */}
         <main className="relative z-0 flex-1 px-3.5 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 pt-3 sm:pt-4 max-w-[1920px] w-full mx-auto min-w-0 pb-36 md:pb-32">
+          {offlineSession && (
+            <section
+              role="status"
+              aria-label={tr('نشست آفلاین فقط برای مشاهده', 'Read-only offline session')}
+              className="mb-3 rounded-2xl border border-[var(--status-warning)]/30 bg-[var(--status-warning)]/10 px-3.5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+            >
+              <div className="flex items-start gap-2.5 min-w-0">
+                <WifiOff className="w-4 h-4 mt-0.5 shrink-0 text-[var(--status-warning)]" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[var(--text-primary)]">
+                    {tr('حالت آفلاین · فقط مشاهده و ثبت رسید در صف', 'Offline · read-only with queued goods receipts')}
+                  </div>
+                  <p className="mt-0.5 text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                    {tr('این داده‌ها آخرین نسخه ذخیره‌شده‌اند و ممکن است قدیمی باشند. تأیید مالی، تغییر تنظیمات و تغییر نقش غیرفعال است؛ رسیدها پس از ورود مجدد در سرور بررسی می‌شوند.', 'This is the last saved snapshot and may be stale. Financial posting, settings and role changes are disabled; queued receipts are validated by the server after you sign in again.')}
+                  </p>
+                </div>
+              </div>
+              {canReconnect && onReconnect && (
+                <button
+                  type="button"
+                  onClick={onReconnect}
+                  className="min-h-[36px] shrink-0 px-3 rounded-full bg-[var(--brand-primary)] text-white text-[10px] font-semibold cursor-pointer"
+                >
+                  {tr('اتصال و ورود مجدد', 'Reconnect & sign in')}
+                </button>
+              )}
+            </section>
+          )}
           {children}
         </main>
 

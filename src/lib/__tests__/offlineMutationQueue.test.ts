@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushOfflineMutationQueue } from '../apiClient.ts';
+import { resolveCachedOfflineUser } from '../offline.ts';
+import type { WorkspaceSnapshot } from '../../types/workspace.ts';
 import {
   clearOfflineQueueItem,
   enqueueOfflineMutation,
   getOfflineQueue,
   getSyncConflicts,
+  loadOfflineReadCache,
+  saveOfflineReadCache,
+  clearOfflineReadCache,
   type OfflineScope,
 } from '../offline.ts';
 
@@ -20,6 +25,92 @@ function response(body: unknown, status = 200) {
     text: async () => JSON.stringify(body),
   } as unknown as Response;
 }
+
+describe('offline cached session identity', () => {
+  it('restores only the active user whose business matches the cached permission context', () => {
+    const snapshot = {
+      business: { id: 'biz_grn' },
+      users: [{
+        id: 'usr_warehouse',
+        businessId: 'biz_grn',
+        name: 'انباردار',
+        phoneOrEmail: 'warehouse@example.test',
+        role: 'warehouse',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }],
+      authContext: {
+        userId: 'usr_warehouse',
+        businessId: 'biz_grn',
+        baseUserRole: 'warehouse',
+        active: true,
+      },
+    } as unknown as WorkspaceSnapshot;
+
+    expect(resolveCachedOfflineUser(snapshot, 'biz_grn')?.id).toBe('usr_warehouse');
+    expect(resolveCachedOfflineUser(snapshot, 'another_business')).toBeNull();
+  });
+
+  it('refuses missing, inactive, mismatched, or role-inconsistent cached identities', () => {
+    const base = {
+      business: { id: 'biz_grn' },
+      users: [{
+        id: 'usr_warehouse',
+        businessId: 'biz_grn',
+        name: 'انباردار',
+        phoneOrEmail: 'warehouse@example.test',
+        role: 'warehouse',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      }],
+      authContext: {
+        userId: 'usr_warehouse',
+        businessId: 'biz_grn',
+        baseUserRole: 'warehouse',
+        active: true,
+      },
+    } as unknown as WorkspaceSnapshot;
+
+    expect(resolveCachedOfflineUser(null, 'biz_grn')).toBeNull();
+    expect(resolveCachedOfflineUser({ ...base, authContext: { ...base.authContext!, active: false } } as WorkspaceSnapshot, 'biz_grn')).toBeNull();
+    expect(resolveCachedOfflineUser({ ...base, authContext: { ...base.authContext!, userId: 'missing_user' } } as WorkspaceSnapshot, 'biz_grn')).toBeNull();
+    expect(resolveCachedOfflineUser({ ...base, authContext: { ...base.authContext!, businessId: 'other_business' } } as WorkspaceSnapshot, 'biz_grn')).toBeNull();
+    expect(resolveCachedOfflineUser({ ...base, authContext: { ...base.authContext!, baseUserRole: 'accountant' } } as WorkspaceSnapshot, 'biz_grn')).toBeNull();
+  });
+});
+
+describe('offline read cache isolation', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it('stores procurement snapshots only for the exact business and user scope', () => {
+    const saved = saveOfflineReadCache('enterprise_procurement', {
+      orders: [{ id: 'po_1', number: 'PO-1001' }],
+    }, scope);
+    expect(saved?.savedAtIso).toBeTruthy();
+    expect(loadOfflineReadCache<{ orders: Array<{ id: string }> }>('enterprise_procurement', scope)?.data.orders[0].id).toBe('po_1');
+    expect(loadOfflineReadCache('enterprise_procurement', {
+      businessId: 'biz_grn',
+      userId: 'another_user',
+    })).toBeNull();
+    expect(loadOfflineReadCache('enterprise_procurement', {
+      businessId: 'another_business',
+      userId: scope.userId,
+    })).toBeNull();
+
+    clearOfflineReadCache('enterprise_procurement', scope);
+    expect(loadOfflineReadCache('enterprise_procurement', scope)).toBeNull();
+  });
+
+  it('rejects a malformed or invalid-timestamp snapshot instead of trusting it', () => {
+    const key = 'bahar_offline_read_cache_v1_biz_grn_usr_warehouse_enterprise_procurement';
+    localStorage.setItem(key, JSON.stringify({ savedAtIso: 'not-a-date', data: { canReceive: true } }));
+    expect(loadOfflineReadCache('enterprise_procurement', scope)).toBeNull();
+  });
+});
 
 describe('offline mutation queue replay', () => {
   beforeEach(() => {

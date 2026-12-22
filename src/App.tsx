@@ -210,6 +210,7 @@ import {
   loadWorkspaceCache,
   type OfflineScope,
   saveWorkspaceCache,
+  resolveCachedOfflineUser,
   type SyncConflictItem,
 } from './lib/offline.ts';
 import {
@@ -290,11 +291,12 @@ export default function App() {
   const [browserOnline, setBrowserOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
+  const [offlineSession, setOfflineSession] = useState(false);
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [pendingQueueCount, setPendingQueueCount] = useState(() => getOfflineQueue().length);
   const [syncConflicts, setSyncConflicts] = useState<SyncConflictItem[]>(() => getSyncConflicts());
   const [conflictModalOpen, setConflictModalOpen] = useState(false);
-  const isOffline = !browserOnline || simulateOffline;
+  const isOffline = !browserOnline || simulateOffline || offlineSession;
 
   useEffect(() => {
     setPendingQueueCount(getOfflineQueue(offlineScope).length);
@@ -525,16 +527,30 @@ export default function App() {
           return;
         }
         const data = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
+        setOfflineSession(false);
         setToken(data.token);
         setCurrentUser(data.user);
         setLoginRequiredBiz(null);
         await fetchWorkspace(data.token);
       } catch (err) {
-        const cached = loadWorkspaceCache<WorkspaceSnapshot>(businessId);
-        if (cached) {
+        const networkUnavailable =
+          (typeof navigator !== 'undefined' && !navigator.onLine) ||
+          err instanceof TypeError;
+        const cached = networkUnavailable ? loadWorkspaceCache<WorkspaceSnapshot>(businessId) : null;
+        const cachedUser = cached ? resolveCachedOfflineUser(cached, businessId) : null;
+        if (cached && cachedUser) {
+          setToken(null);
+          setCurrentUser(cachedUser);
           setWorkspace(cached);
+          setOfflineSession(true);
+          setLoginRequiredBiz(null);
+          setLoginError(null);
         } else {
-          setLoginError(err instanceof Error ? err.message : 'خطا در اتصال');
+          setLoginError(
+            networkUnavailable
+              ? 'برای حالت آفلاین، آخرین نشست معتبر و داده‌های ذخیره‌شده این کسب‌وکار در دسترس نیست.'
+              : err instanceof Error ? err.message : 'خطا در اتصال'
+          );
         }
       } finally {
         setLoading(false);
@@ -577,7 +593,7 @@ export default function App() {
           setConflictModalOpen(true);
         },
       });
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
       if (syncedCount > 0) {
         showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
       }
@@ -681,6 +697,9 @@ export default function App() {
     expectedVersion?: number
   ) => {
     const idempotencyKey = createIdempotencyKey();
+    if (offlineSession && url !== '/api/enterprise/procurement/grns') {
+      throw new Error(i18n.t('در نشست آفلاین فقط ثبت رسید انبار در صف مجاز است؛ برای سایر عملیات دوباره وارد شوید.', 'In an offline session, only warehouse receipts can be queued. Sign in again for other operations.'));
+    }
     if (isOffline) {
       const nextQueue = enqueueOfflineMutation(
         {
@@ -706,7 +725,7 @@ export default function App() {
       idempotencyKey,
     });
     if (token) {
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
     }
     return data;
   };
@@ -941,7 +960,7 @@ export default function App() {
       if (data.aiStatus) {
         setAiStatus(data.aiStatus);
       }
-      await fetchWorkspace(token);
+      if (token) await fetchWorkspace(token);
       navigateTo('business', 'review');
       showToast(i18n.t('تصویر فاکتور به صف بررسی اضافه شد.', 'Invoice photo added to review queue.'));
     } catch (err) {
@@ -1272,6 +1291,7 @@ export default function App() {
                     }),
                   });
                   const d = await safeReadJson<{ token: string; user: UserAccount }>(res, 'ورود ناموفق');
+                  setOfflineSession(false);
                   setToken(d.token);
                   setCurrentUser(d.user);
                   setLoginRequiredBiz(null);
@@ -1291,13 +1311,25 @@ export default function App() {
             >
               {i18n.t('بازگشت به نمونه', 'Back to Demo')}
             </button>
+            {offlineSession && workspace && currentUser && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLoginRequiredBiz(null);
+                  setLoginError(null);
+                }}
+                className="min-h-[44px] px-4 rounded-full bg-[var(--bg-surface-muted)] text-xs font-semibold cursor-pointer"
+              >
+                {i18n.t('ادامه آفلاین', 'Continue offline')}
+              </button>
+            )}
           </div>
         </div>
       </div>
     );
   }
 
-  if (loading || !workspace || !currentUser || !token) {
+  if (loading || !workspace || !currentUser || (!token && !offlineSession)) {
     return (
       <div className="min-h-screen p-6 max-w-6xl mx-auto space-y-4">
         <div className="h-12 w-64 rounded-2xl bg-black/5 dark:bg-white/5 animate-pulse" />
@@ -1512,16 +1544,21 @@ export default function App() {
           activeSubTarget={activeSubTarget}
           onSelectPillar={handleSelectPillar}
           businessName={workspace.business.name}
-          businesses={workspace.businesses}
+          businesses={offlineSession
+            ? [{ id: workspace.business.id, name: workspace.business.name, tradeSegment: workspace.business.tradeSegment }]
+            : workspace.businesses}
           activeBusinessId={workspace.business.id}
-          onSwitchBusiness={(bizId) => enterDemoSession(bizId, 'owner')}
+          onSwitchBusiness={offlineSession ? () => undefined : (bizId) => enterDemoSession(bizId, 'owner')}
           userName={currentUser.name}
           activeRoleId={effectiveRoleId}
           onSwitchRole={handleSwitchWorkspaceRole}
-          allowRoleSwitch={Boolean(workspace.business.demoUnlocked)}
+          allowRoleSwitch={!offlineSession && Boolean(workspace.business.demoUnlocked)}
           shiftLabelFa={shiftLabelFa}
           isInShift={isInShift}
           isOffline={isOffline}
+          offlineSession={offlineSession}
+          canReconnect={browserOnline}
+          onReconnect={() => setLoginRequiredBiz({ id: workspace.business.id, name: workspace.business.name })}
           pendingQueueCount={pendingQueueCount}
           workflowBadgeCount={pendingReviewsCount}
           approvalBadgeCount={approvalBadgeCount}
@@ -1717,7 +1754,7 @@ export default function App() {
                           else navigateTo('business', target);
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) await fetchWorkspace(token);
+                          if (token) if (token) await fetchWorkspace(token);
                         }}
                         onToast={(msg) => showToast(msg)}
                       />
@@ -2050,7 +2087,7 @@ export default function App() {
                         />
                         <WarehouseAndMedicalView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         activeRoleId={effectiveRoleId}
                         searchQuery={searchQuery}
                         initialSelectedProductId={selectedProductIdForCatalog}
@@ -2114,7 +2151,7 @@ export default function App() {
                           showToast(i18n.t('سفارش خرید آماده و منتظر تأیید شماست ✓', 'Purchase order draft created ✓'));
                         }}
                         onRefreshWorkspace={async () => {
-                          await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                       />
                       </div>
@@ -2252,7 +2289,7 @@ export default function App() {
                     {financeSubTab === 'accountant' && (
                       <AccountantView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         onUpdatePeriodLock={async (lockedUntilIso) => {
                           await apiMutate('/api/settings', 'POST', { lockedUntilIso }, 'تغییر قفل دوره مالی');
                           showToast(lockedUntilIso ? 'دوره مالی قفل شد ✓' : 'قفل دوره باز شد ✓');
@@ -2267,9 +2304,9 @@ export default function App() {
                     {financeSubTab === 'hr_assets' && hrOrAssetsEnabled && (
                       <HrAndAssetsView
                         workspace={workspace}
-                        token={token}
+                        token={token ?? ''}
                         onRefreshWorkspace={async () => {
-                          await fetchWorkspace(token);
+                          if (token) await fetchWorkspace(token);
                         }}
                         onToast={(msg) => showToast(msg)}
                         onCreatePayrollRun={async (periodJalali, adjustmentsByEmployee) => {
@@ -2302,14 +2339,18 @@ export default function App() {
                     <GovernanceIntelligencePanel mode="intelligence" workspace={workspace} />
                     <AnalyticsCenterView
                       workspace={workspace}
-                      token={token}
+                      token={token ?? ''}
                       activeSubTab={analyticsSubTab}
                       onChangeSubTab={setAnalyticsSubTab}
                       onInspectTrace={(trace) => setDetailItem({ kind: 'trace', trace })}
                       onRefreshWorkspace={async () => {
-                        await fetchWorkspace(token);
+                        if (token) await fetchWorkspace(token);
                       }}
                       onDownloadBackup={() => {
+                        if (!token) {
+                          showToast(i18n.t('برای دریافت نسخه پشتیبان دوباره متصل شوید.', 'Reconnect to download a backup.'));
+                          return;
+                        }
                         fetch('/api/backup/export', { headers: { Authorization: `Bearer ${token}` } })
                           .then((r) => r.blob())
                           .then((blob) => {
@@ -2331,13 +2372,13 @@ export default function App() {
                     <GovernanceIntelligencePanel mode="ai_workforce" workspace={workspace} />
                     <AssistantWorkspaceView
                       workspace={workspace}
-                      token={token}
+                      token={token ?? ''}
                       aiProviderMode={aiProviderMode}
                       aiStatus={aiStatus}
                       activeWorkspace={activePillar}
                       activeSubTab={activeSubTarget}
                     onRefreshWorkspace={async () => {
-                      await fetchWorkspace(token);
+                      if (token) await fetchWorkspace(token);
                     }}
                     onNavigate={navigateTo}
                     onAiStatusChange={setAiStatus}
@@ -2409,7 +2450,7 @@ export default function App() {
                           return nextQueue.length;
                         }}
                         onRefreshWorkspace={async () => {
-                          if (token) await fetchWorkspace(token);
+                          if (token) if (token) await fetchWorkspace(token);
                         }}
                         onToast={showToast}
                       />
@@ -2551,7 +2592,7 @@ export default function App() {
                 : undefined
             }
             onRefreshWorkspace={async () => {
-              if (token) await fetchWorkspace(token);
+              if (token) if (token) await fetchWorkspace(token);
             }}
             onOpenFullAssistant={() => {
               setInlineAiOpen(false);
@@ -2925,7 +2966,7 @@ export default function App() {
                 else navigateTo('settings', subTarget ?? 'settings');
               }}
               onRefreshWorkspace={async () => {
-                if (token) await fetchWorkspace(token);
+                if (token) if (token) await fetchWorkspace(token);
               }}
               onToast={(msg) => showToast(msg)}
             />
@@ -3166,7 +3207,7 @@ export default function App() {
           <Suspense fallback={null}>
             <HistoricalDocumentIntakeModal
               open={historicalDocumentOpen}
-              token={token}
+              token={token ?? ''}
               isOffline={isOffline}
               onClose={() => setHistoricalDocumentOpen(false)}
               onSuccess={async (message) => {
@@ -3180,7 +3221,7 @@ export default function App() {
           <Suspense fallback={null}>
             <WorkbookIntelligenceModal
               open={workbookIntelligenceOpen}
-              token={token}
+              token={token ?? ''}
               isOffline={isOffline}
               onClose={() => setWorkbookIntelligenceOpen(false)}
             />
