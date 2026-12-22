@@ -2517,7 +2517,7 @@ export default function App() {
               setPendingInlineQuestion((current) => current?.id === id ? null : current)
             }
             token={token ?? ''}
-            businessId={workspace.business.id}
+            businessId={`${workspace.business.id}:${currentUser.id}`}
             aiProviderMode={aiProviderMode}
             lang={i18n.lang}
             activeWorkspace={activePillar}
