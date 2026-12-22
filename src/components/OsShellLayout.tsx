@@ -1372,8 +1372,6 @@ export function OsShellLayout({
             `اطلاعات تکمیلی: ${item.meta ?? 'در نتیجه جست‌وجو موجود نیست'}`,
           ].join('\\n');
           setSelectedSearchResult(null);
-          onCommandInputChange(prompt);
-          onCommandInputChange('');
           onSubmitCommand(prompt);
         }}
       />
