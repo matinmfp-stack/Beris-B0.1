@@ -2849,7 +2849,6 @@ export default function App() {
                             showToast(i18n.t('رسید اصلاح‌شده با موفقیت ارسال شد ✓', 'Revised goods receipt submitted ✓'));
                           } catch (err) {
                             showToast(err instanceof Error ? err.message : 'خطا در ارسال رسید اصلاح‌شده');
-                            throw err;
                           }
                         }}
                         onDiscard={() => {
