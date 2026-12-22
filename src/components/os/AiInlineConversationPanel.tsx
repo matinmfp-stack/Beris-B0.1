@@ -103,6 +103,7 @@ function mapConversationMessages(conversation: PersistedConversation): InlineMes
         metadata.preparedDraft && typeof metadata.preparedDraft === 'object'
           ? metadata.preparedDraft as AgentDraftPreview
           : undefined,
+      processingMs: typeof metadata.processingMs === 'number' ? metadata.processingMs : undefined,
     };
   });
 }
