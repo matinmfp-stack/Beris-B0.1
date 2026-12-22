@@ -1,3 +1,4 @@
+import type { PurchaseProductMatchCandidate } from './purchaseMatching.ts';
 export type UserRole = 'owner' | 'accountant' | 'warehouse' | 'salesperson' | 'buyer' | 'hr' | 'restricted';
 export type AppLanguage = 'fa' | 'en';
 export type EnabledModule = 'medical_supplies' | 'hr_payroll' | 'fixed_assets';
@@ -347,6 +348,8 @@ export interface InvoiceRecord extends ComputedInvoice {
   costAllocations?: CostAllocationRecord[];
   cogsTotalRial?: number;
   valuationMethod?: InventoryValuationMethod;
+  /** OCR purchase bill: GRN owns stock quantity and valuation layers. */
+  inventoryReceiptManaged?: boolean;
   status: InvoiceStatus;
   partyId: string;
   partyName: string;
@@ -509,6 +512,9 @@ export interface OcrReviewItem {
     unit: string;
     unitPriceRial: number;
     confidence: number;
+    /** Set only by an explicit human selection in the review UI. */
+    productId?: string;
+    productMatchCandidates?: PurchaseProductMatchCandidate[];
   }>;
   extractedTotalRial?: number; // raw printed total on paper for mismatch comparison ONLY
   computedCheck?: ComputedInvoice;

@@ -6,13 +6,14 @@ import { formatToman, rialToToman, tomanToRial } from '../engine/money.ts';
 import type { WorkPod } from '../engine/osContracts.ts';
 import { toPersianDigits } from '../engine/persian.ts';
 import { buildOcrDocumentDraft } from '../engine/policies.ts';
-import type { OcrReviewItem, Party, SourceTrace, UserAccount } from '../engine/types.ts';
+import type { OcrReviewItem, Party, Product, SourceTrace, UserAccount } from '../engine/types.ts';
 import { prepareUploadDocumentDataUrl } from '../lib/imageUpload.ts';
 import { SourceTraceButton } from './SourceTraceButton.tsx';
 
 interface PhotoReviewViewProps {
   items: OcrReviewItem[];
   parties: Party[];
+  products?: Product[];
   workPods?: WorkPod[];
   users?: UserAccount[];
   onUploadPhoto: (imageDataUrl: string, title: string) => Promise<void>;
@@ -24,7 +25,7 @@ interface PhotoReviewViewProps {
     edited?: {
       editedPartyId?: string;
       editedIssueDateIso?: string;
-      editedLines?: Array<{ description: string; qty: number; unit: string; unitPriceRial: number }>;
+      editedLines?: Array<{ description: string; qty: number; unit: string; unitPriceRial: number; productId?: string }>;
       verifiedFieldKeys?: string[];
     }
   ) => Promise<void>;
@@ -34,6 +35,7 @@ interface PhotoReviewViewProps {
 export function PhotoReviewView({
   items,
   parties,
+  products = [],
   workPods = [],
   users = [],
   onUploadPhoto,
@@ -58,9 +60,7 @@ export function PhotoReviewView({
 
   const [editedPartyId, setEditedPartyId] = useState<string>('');
   const [editedIssueDateIso, setEditedIssueDateIso] = useState<string>('');
-  const [editedLines, setEditedLines] = useState<
-    Array<{ description: string; qty: number; unit: string; unitPriceRial: number; confidence: number }>
-  >([]);
+  const [editedLines, setEditedLines] = useState<OcrReviewItem['lines']>([]);
   const [verifiedConfident, setVerifiedConfident] = useState<boolean>(false);
   const [manualVerifiedMap, setManualVerifiedMap] = useState<Record<string, string[]>>({});
   const [handoffPodId, setHandoffPodId] = useState<string>('');
@@ -73,15 +73,37 @@ export function PhotoReviewView({
     users.find((u) => u.role === 'warehouse')?.id || users[0]?.id || '';
   const selectedHandoffUserId = handoffUserId || defaultWarehouseUser;
 
-  const currentPartyId = editedPartyId || activeItem?.partyId || parties[0]?.id || '';
+  const eligibleParties = activeItem
+    ? parties.filter((party) => {
+        const expectedType = activeItem.invoiceType === 'purchase' || activeItem.invoiceType === 'purchase_return'
+          ? 'supplier'
+          : 'customer';
+        return party.type === expectedType || party.type === 'both';
+      })
+    : parties;
+  const currentPartyId =
+    (editedPartyId && eligibleParties.some((party) => party.id === editedPartyId) ? editedPartyId : '') ||
+    (activeItem?.partyId && eligibleParties.some((party) => party.id === activeItem.partyId) ? activeItem.partyId : '') ||
+    eligibleParties[0]?.id ||
+    '';
   const currentIssueDateIso = editedIssueDateIso || activeItem?.issueDateIso || todayIsoDate();
   const currentLines = editedLines.length > 0 ? editedLines : activeItem?.lines ?? [];
+  const purchaseLinesMatched =
+    activeItem?.invoiceType !== 'purchase' || currentLines.every((line) => Boolean(line.productId));
 
   const selectItem = (item: OcrReviewItem) => {
+    const expectedType = item.invoiceType === 'purchase' || item.invoiceType === 'purchase_return'
+      ? 'supplier'
+      : 'customer';
+    const itemParties = parties.filter((party) => party.type === expectedType || party.type === 'both');
     setSelectedId(item.id);
-    setEditedPartyId(item.partyId || parties[0]?.id || '');
+    setEditedPartyId(
+      item.partyId && itemParties.some((party) => party.id === item.partyId)
+        ? item.partyId
+        : itemParties[0]?.id ?? ''
+    );
     setEditedIssueDateIso(item.issueDateIso || todayIsoDate());
-    setEditedLines(item.lines);
+    setEditedLines(item.lines.map((line) => ({ ...line })));
     setVerifiedConfident(false);
     setFocusedFieldKey(null);
   };
@@ -363,7 +385,7 @@ export function PhotoReviewView({
                 disabled={activeItem.status !== 'pending'}
                 className="w-full min-h-[42px] px-3 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-hairline)] text-sm"
               >
-                {parties.map((p) => (
+                {eligibleParties.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -428,7 +450,14 @@ export function PhotoReviewView({
 
             {/* Editable Extracted Lines */}
             <div className="space-y-2.5">
-              <div className="text-xs font-medium text-[var(--text-secondary)]">ردیف‌های استخراج‌شده</div>
+              <div className="text-xs font-medium text-[var(--text-secondary)]">
+                {activeItem.invoiceType === 'purchase' ? 'ردیف‌های فاکتور خرید · تطبیق با کاتالوگ' : 'ردیف‌های استخراج‌شده'}
+              </div>
+              {activeItem.invoiceType === 'purchase' && (
+                <p className="text-[11px] text-[var(--text-secondary)] leading-relaxed">
+                  پیشنهادهای کاتالوگ فقط راهنما هستند. هر کالا باید توسط شما انتخاب شود؛ تأیید این فاکتور صرفاً پیش‌نویس خرید می‌سازد و موجودی را تغییر نمی‌دهد.
+                </p>
+              )}
               {currentLines.map((line, idx) => {
                 const fieldKey = `line_${idx}`;
                 const needsReview = line.confidence < 0.85 || line.unitPriceRial === 0;
@@ -474,6 +503,47 @@ export function PhotoReviewView({
                         className="sm:col-span-3 px-3 py-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-sm"
                         aria-label="شرح کالا"
                       />
+                      {activeItem.invoiceType === 'purchase' && (
+                        <div className="sm:col-span-3 space-y-1">
+                          <label className="text-[11px] text-[var(--text-secondary)]">تطبیق با کالای ثبت‌شده در بریس</label>
+                          <select
+                            value={line.productId ?? ''}
+                            disabled={activeItem.status !== 'pending'}
+                            onChange={(e) => {
+                              const next = [...currentLines];
+                              next[idx] = { ...line, productId: e.target.value || undefined };
+                              setEditedLines(next);
+                            }}
+                            className="w-full min-h-[40px] px-3 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-xs"
+                            aria-label={`انتخاب کالای بریس برای ردیف ${idx + 1}`}
+                          >
+                            <option value="">انتخاب کالا از کاتالوگ…</option>
+                            {(line.productMatchCandidates?.length ?? 0) > 0 && (
+                              <optgroup label="پیشنهادهای تطبیق">
+                                {line.productMatchCandidates?.map((candidate) => (
+                                  <option key={candidate.productId} value={candidate.productId}>
+                                    {candidate.productName} · {toPersianDigits(Math.round(candidate.score * 100))}٪
+                                  </option>
+                                ))}
+                              </optgroup>
+                            )}
+                            <optgroup label="همه کالاها">
+                              {products
+                                .filter((product) => !line.productMatchCandidates?.some((candidate) => candidate.productId === product.id))
+                                .map((product) => (
+                                  <option key={product.id} value={product.id}>
+                                    {product.name}{product.sku ? ` · ${product.sku}` : ''}
+                                  </option>
+                                ))}
+                            </optgroup>
+                          </select>
+                          {line.productId ? (
+                            <span className="text-[10px] text-[var(--status-success)]">کالا انتخاب شد</span>
+                          ) : (
+                            <span className="text-[10px] text-[var(--status-warning)]">برای ساخت پیش‌نویس خرید، این ردیف باید به یک کالا متصل شود.</span>
+                          )}
+                        </div>
+                      )}
                       <div>
                         <label className="text-[11px] text-[var(--text-secondary)]">تعداد ({line.unit})</label>
                         <input
@@ -548,10 +618,16 @@ export function PhotoReviewView({
 
             {/* Approval / Reject buttons */}
             {activeItem.status === 'pending' && (
+              <>
+                {activeItem.invoiceType === 'purchase' && (
+                <p className="text-[11px] text-[var(--text-secondary)]">
+                  پس از تأیید، فاکتور به‌صورت پیش‌نویس مالی ذخیره می‌شود. ورود تعداد و ارزش موجودی فقط با رسید کالا (GRN) انجام خواهد شد.
+                </p>
+              )}
               <div className="flex items-center gap-3 pt-2">
                 <button
                   type="button"
-                  disabled={submitting || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock)}
+                  disabled={submitting || !deterministicPreview || Boolean(ocrDraft?.requiresManualLock) || !purchaseLinesMatched}
                   onClick={async () => {
                     setSubmitting(true);
                     try {
@@ -563,6 +639,7 @@ export function PhotoReviewView({
                           qty: l.qty,
                           unit: l.unit,
                           unitPriceRial: l.unitPriceRial,
+                          ...(l.productId ? { productId: l.productId } : {}),
                         })),
                         verifiedFieldKeys: effectiveVerifiedKeys,
                       });
@@ -572,7 +649,7 @@ export function PhotoReviewView({
                   }}
                   className="flex-1 min-h-[44px] rounded-full bg-[var(--brand-primary)] hover:bg-[var(--brand-primary-hover)] text-white text-sm font-semibold transition-colors active:scale-[0.97] disabled:opacity-50 cursor-pointer"
                 >
-                  {submitting ? 'در حال ثبت سند...' : 'تأیید و ثبت فاکتور'}
+                  {submitting ? 'در حال ثبت سند...' : activeItem.invoiceType === 'purchase' ? 'ساخت پیش‌نویس خرید' : 'تأیید و ثبت فاکتور'}
                 </button>
                 <button
                   type="button"
@@ -583,7 +660,8 @@ export function PhotoReviewView({
                   <Trash2 className="w-4 h-4" />
                   <span>رد</span>
                 </button>
-              </div>
+                </div>
+              </>
             )}
 
             {/* Handoff verified OCR invoice straight to WorkPod (e.g. buyer -> warehouse) */}

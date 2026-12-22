@@ -1366,7 +1366,11 @@ export function confirmDraftInvoiceTx(
       version: nextVersion,
     };
 
-    updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso);
+    // OCR supplier bills are financially posted after confirmation, but physical stock
+    // and valuation layers are managed only by the GRN workflow.
+    if (!(updated.type === 'purchase' && updated.inventoryReceiptManaged)) {
+      updated = applyConfirmedInventoryEffects(db, actor, biz, updated, nowIso);
+    }
     const journal = generateJournalForInvoice(updated, nowIso, { trackInventoryInLedger: true });
     insertJournalEntryRow(db, journal);
 
@@ -1473,7 +1477,7 @@ export function convertDocumentToInvoiceTx(
       `INSERT INTO invoices (
         id, business_id, number, type, status, party_id, party_name,
         issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at, doc_kind, version, updated_at
-      ) VALUES (?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
     ).run(
       newInv.id,
       newInv.businessId,
@@ -1712,6 +1716,8 @@ export function reverseConfirmedInvoiceTx(
           );
         }
       });
+    } else if (inv.type === 'purchase' && inv.inventoryReceiptManaged) {
+      // GRNs own the physical stock; reversing this bill reverses only its journal.
     } else if (inv.type === 'purchase' || inv.type === 'sale_return') {
       // Remove/decrement layers added by this purchase or sale_return
       const createdLayers = db
@@ -1838,7 +1844,7 @@ export function resolveReviewItemTx(
     editedIssueDateIso?: string;
     verifiedFieldKeys?: string[];
   }
-): { ok: true; status?: 'rejected'; invoice?: InvoiceRecord } {
+): { ok: true; status?: 'rejected' | 'draft' | 'confirmed'; invoice?: InvoiceRecord } {
   return runInTransaction(db, () => {
     const { actor, reviewId, decision, editedLines, editedPartyId, editedIssueDateIso, verifiedFieldKeys } = params;
     const biz = getBusinessRecord(db, actor.businessId);
@@ -1903,14 +1909,42 @@ export function resolveReviewItemTx(
 
     const finalPartyId = String(editedPartyId || item.partyId || '');
     const party = db
-      .prepare('SELECT id, name FROM parties WHERE id = ? AND business_id = ?')
-      .get(finalPartyId, actor.businessId) as { id: string; name: string } | undefined;
+      .prepare('SELECT id, name, type FROM parties WHERE id = ? AND business_id = ?')
+      .get(finalPartyId, actor.businessId) as { id: string; name: string; type: string } | undefined;
     if (!party) {
       throw new HttpServiceError(400, 'لطفاً طرف‌حساب معتبر را قبل از تأیید انتخاب کنید.');
     }
 
+    if (item.kind === 'invoice_photo') {
+      const expectedType = item.invoiceType === 'purchase' || item.invoiceType === 'purchase_return'
+        ? 'supplier'
+        : 'customer';
+      if (party.type !== expectedType && party.type !== 'both') {
+        throw new HttpServiceError(
+          400,
+          expectedType === 'supplier'
+            ? 'برای فاکتور خرید باید یک تأمین‌کننده انتخاب کنید.'
+            : 'برای فاکتور فروش باید یک مشتری انتخاب کنید.'
+        );
+      }
+    }
+
     const finalIssueDate = String(editedIssueDateIso || item.issueDateIso || todayIsoDate());
     const finalLines = Array.isArray(editedLines) && editedLines.length > 0 ? editedLines : item.lines;
+    const isOcrPurchaseDraft = item.kind === 'invoice_photo' && item.invoiceType === 'purchase';
+    if (isOcrPurchaseDraft) {
+      if (finalLines.some((line) => !line.productId)) {
+        throw new HttpServiceError(400, 'برای هر ردیف فاکتور خرید، کالا را از فهرست بریس انتخاب کنید تا پیش‌نویس قابل تطبیق با سفارش و رسید انبار باشد.');
+      }
+      for (const line of finalLines) {
+        const catalogProduct = db
+          .prepare('SELECT id FROM products WHERE id = ? AND business_id = ?')
+          .get(String(line.productId), actor.businessId);
+        if (!catalogProduct) {
+          throw new HttpServiceError(400, 'یکی از کالاهای انتخاب‌شده در کاتالوگ این کسب‌وکار وجود ندارد.');
+        }
+      }
+    }
     assertPeriodNotLocked(finalIssueDate, biz.settings.lockedUntilIso);
 
     const invId = `inv_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`;
@@ -1933,38 +1967,44 @@ export function resolveReviewItemTx(
     let inv: InvoiceRecord = {
       id: invId,
       businessId: actor.businessId,
-      number: `${prefix}-${1001 + countRes.c}`,
+      number: isOcrPurchaseDraft ? `DRAFT-${1001 + countRes.c}` : `${prefix}-${1001 + countRes.c}`,
       type: item.invoiceType,
       docKind: 'invoice',
       warehouseId: getDefaultWarehouseId(db, actor.businessId),
-      status: 'confirmed',
+      status: isOcrPurchaseDraft ? 'draft' : 'confirmed',
       partyId: party.id,
       partyName: party.name,
       issueDateIso: finalIssueDate,
       dueDateIso: item.dueDateIso || finalIssueDate,
-      notes: `ثبت‌شده از صف بررسی تصویر (${item.title})`,
+      notes: isOcrPurchaseDraft
+        ? `پیش‌نویس OCR خرید؛ موجودی فقط از مسیر رسید کالا (GRN) تغییر می‌کند. منبع: ${item.title}`
+        : `ثبت‌شده از صف بررسی تصویر (${item.title})`,
       createdBy: actor.userId,
       createdAt: nowIso,
-      confirmedAt: nowIso,
+      confirmedAt: isOcrPurchaseDraft ? undefined : nowIso,
       updatedAt: nowIso,
       version: 1,
+      ...(isOcrPurchaseDraft ? { inventoryReceiptManaged: true } : {}),
       ...computed,
     };
 
-    inv = applyConfirmedInventoryEffects(db, actor, biz, inv, nowIso);
-    const journal = generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true });
-    insertJournalEntryRow(db, journal);
+    if (!isOcrPurchaseDraft) {
+      inv = applyConfirmedInventoryEffects(db, actor, biz, inv, nowIso);
+      const journal = generateJournalForInvoice(inv, nowIso, { trackInventoryInLedger: true });
+      insertJournalEntryRow(db, journal);
+    }
 
     db.prepare(
       `INSERT INTO invoices (
         id, business_id, number, type, status, party_id, party_name,
         issue_date_iso, due_date_iso, data_json, created_by, created_at, confirmed_at, doc_kind, version, updated_at
-      ) VALUES (?, ?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'invoice', 1, ?)`
     ).run(
       inv.id,
       inv.businessId,
       inv.number,
       inv.type,
+      inv.status,
       inv.partyId,
       inv.partyName,
       inv.issueDateIso,
@@ -1972,7 +2012,7 @@ export function resolveReviewItemTx(
       JSON.stringify(inv),
       inv.createdBy,
       inv.createdAt,
-      nowIso,
+      inv.confirmedAt ?? null,
       nowIso
     );
 
@@ -1986,14 +2026,16 @@ export function resolveReviewItemTx(
       userId: actor.userId,
       userName: actor.name,
       userRole: actor.role,
-      action: 'تأیید و ثبت فاکتور از عکس',
+      action: isOcrPurchaseDraft ? 'ایجاد پیش‌نویس فاکتور خرید از تصویر' : 'تأیید و ثبت فاکتور از عکس',
       targetType: 'invoice',
       targetId: inv.id,
-      summary: `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
+      summary: isOcrPurchaseDraft
+        ? `پیش‌نویس خرید ${inv.number} برای «${party.name}» ایجاد شد؛ موجودی تغییر نکرد.`
+        : `تأیید «${item.title}» و صدور سند ${inv.number} به مبلغ ${formatToman(inv.grandTotalRial)}`,
       beforeJson: JSON.stringify({ reviewId: item.id, status: row.status }),
       afterJson: JSON.stringify({ invoiceId: inv.id, number: inv.number, cogsTotalRial: inv.cogsTotalRial ?? 0 }),
     });
 
-    return { ok: true, invoice: inv };
+    return { ok: true, status: isOcrPurchaseDraft ? 'draft' : 'confirmed', invoice: inv };
   });
 }
