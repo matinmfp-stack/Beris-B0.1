@@ -28,6 +28,19 @@ const workspace = {
   }],
   parties: [],
   users: [],
+  invoices: [{
+    id: 'inv_supplier_1',
+    businessId: 'biz_1',
+    number: 'DRAFT-1001',
+    type: 'purchase',
+    status: 'draft',
+    partyId: 'supplier_1',
+    partyName: 'تأمین تجهیزات پارس',
+    issueDateIso: '2026-12-22',
+    dueDateIso: '2026-12-22',
+    lines: [{ productId: 'prd_glove', description: 'دستکش نیتریل', qty: 10, unit: 'بسته', unitPriceRial: 100_000 }],
+    grandTotalRial: 1_000_000,
+  }],
 } as unknown as WorkspaceSnapshot;
 
 const procurement = {
@@ -165,4 +178,92 @@ describe('procurement goods receipt UI', () => {
     await screen.findByText('PO-1001');
     expect(screen.queryByRole('button', { name: 'ثبت رسید' })).toBeNull();
   });
+  it('runs three-way match for the selected PO, cleared GRN and supplier invoice, then displays discrepancies', async () => {
+    const ready = {
+      ...procurement,
+      grns: [{
+        id: 'grn_1',
+        number: 'GRN-1001',
+        poId: 'po_1',
+        supplierName: 'تأمین تجهیزات پارس',
+        status: 'posted',
+        totalReceivedValueRial: 1_000_000,
+        receivedDateIso: '2026-12-22',
+        lines: [{
+          productId: 'prd_glove',
+          productName: 'دستکش نیتریل',
+          orderedQty: 10,
+          acceptedQty: 10,
+          quarantinedQty: 0,
+          damagedQty: 0,
+          unitCostRial: 100_000,
+        }],
+      }],
+      permissions: { ...procurement.permissions, canMatch: true },
+    };
+    const discrepancyText = 'اختلاف تعداد برای دستکش نیتریل';
+    const saved = {
+      ...ready,
+      matches: [{
+        id: 'match_1',
+        poId: 'po_1',
+        grnId: 'grn_1',
+        invoiceId: 'inv_supplier_1',
+        status: 'discrepancy',
+        summary: {
+          poNumber: 'PO-1001',
+          grnNumber: 'GRN-1001',
+          invoiceNumber: 'DRAFT-1001',
+          discrepancyCount: 1,
+          orderRemainingQty: 0,
+        },
+        discrepancies: [{ kind: 'qty_mismatch', detailFa: discrepancyText }],
+      }],
+    };
+    let currentData: unknown = ready;
+    let submittedBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
+        return mockResponse(currentData);
+      }
+      if (url === '/api/enterprise/procurement/three-way-match' && init?.method === 'POST') {
+        submittedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
+        currentData = saved;
+        return mockResponse({ status: 'discrepancy', discrepancies: [{ detailFa: discrepancyText }] });
+      }
+      throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
+    });
+
+    renderProcurement(fetchMock);
+    await screen.findByText('PO-1001');
+    fireEvent.change(screen.getByLabelText('سفارش خرید برای تطبیق'), { target: { value: 'po_1' } });
+    fireEvent.change(screen.getByLabelText('رسید کالا برای تطبیق'), { target: { value: 'grn_1' } });
+    fireEvent.change(screen.getByLabelText('فاکتور تأمین‌کننده برای تطبیق'), { target: { value: 'inv_supplier_1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای تطبیق سه‌طرفه' }));
+
+    await waitFor(() => expect(submittedBody).not.toBeNull());
+    expect(submittedBody).toEqual({
+      poId: 'po_1',
+      grnId: 'grn_1',
+      invoiceId: 'inv_supplier_1',
+      toleranceBps: 100,
+    });
+    expect(fetchMock).toHaveBeenCalledWith('/api/enterprise/procurement/three-way-match', expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({
+        Authorization: 'Bearer test-token',
+        'Idempotency-Key': expect.any(String),
+      }),
+    }));
+    expect(await screen.findByText(discrepancyText)).toBeTruthy();
+  });
+
+  it('does not show three-way matching controls without the server permission', async () => {
+    const fetchMock = vi.fn(async () => mockResponse(procurement));
+    renderProcurement(fetchMock);
+    await screen.findByText('PO-1001');
+    expect(screen.queryByRole('button', { name: 'اجرای تطبیق سه‌طرفه' })).toBeNull();
+  });
+
 });
