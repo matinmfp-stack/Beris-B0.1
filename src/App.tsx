@@ -264,15 +264,16 @@ export default function App() {
   const [notificationError, setNotificationError] = useState<string | null>(null);
   const [inlineAiOpen, setInlineAiOpen] = useState(false);
   const [pendingInlineQuestion, setPendingInlineQuestion] = useState<{ id: string; text: string } | null>(null);
-  const inlineAssistantScopeRef = useRef(`${workspace.business.id}:${currentUser.id}`);
+  const inlineAssistantScopeRef = useRef(`${workspace?.business.id ?? ''}:${currentUser?.id ?? ''}`);
   useEffect(() => {
+    if (!workspace || !currentUser) return;
     const nextScope = `${workspace.business.id}:${currentUser.id}`;
     if (inlineAssistantScopeRef.current !== nextScope) {
       inlineAssistantScopeRef.current = nextScope;
       setPendingInlineQuestion(null);
       setInlineAiOpen(false);
     }
-  }, [workspace.business.id, currentUser.id]);
+  }, [workspace?.business.id, currentUser?.id]);
   const [dailyClosingOpen, setDailyClosingOpen] = useState(false);
   const [darkMode, setDarkMode] = useState(false);
   const [activeRoleView, setActiveRoleView] = useState<RoleId | null>(null);
