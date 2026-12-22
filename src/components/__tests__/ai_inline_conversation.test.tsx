@@ -70,6 +70,7 @@ describe('inline AI conversation', () => {
     expect(panel.getAttribute('data-phase')).toBe('thinking');
     expect(panel.getAttribute('aria-busy')).toBe('true');
 
+    await waitFor(() => expect(resolveAdvisor).toBeTypeOf('function'));
     resolveAdvisor?.(jsonResponse({
       conversationId: 'conversation_loading',
       answer: { providerName: 'Beris Agent', reply: 'گزارش فروش آماده شد.' },
