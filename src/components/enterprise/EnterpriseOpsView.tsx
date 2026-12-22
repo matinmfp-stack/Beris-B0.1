@@ -413,7 +413,7 @@ export function EnterpriseOpsView({
       Boolean(selectedMatchOrder) &&
       invoice.partyId === selectedMatchOrder?.supplierId
   );
-  const alreadyMatchedInvoiceIds = new Set((procurement?.matches ?? []).map((match) => match.invoiceId));
+  const alreadyMatchedInvoiceIds = new Set((procurement?.matches ?? []).filter((match) => match.status === 'matched').map((match) => match.invoiceId));
 
   const handleRunThreeWayMatch = async () => {
     if (!procurement?.permissions.canMatch) return;

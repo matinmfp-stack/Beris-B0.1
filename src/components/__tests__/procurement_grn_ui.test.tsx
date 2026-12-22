@@ -220,8 +220,18 @@ describe('procurement goods receipt UI', () => {
         discrepancies: [{ kind: 'qty_mismatch', detailFa: discrepancyText }],
       }],
     };
+    const matched = {
+      ...saved,
+      matches: [{
+        ...saved.matches[0],
+        status: 'matched',
+        summary: { ...saved.matches[0].summary, discrepancyCount: 0 },
+        discrepancies: [],
+      }],
+    };
     let currentData: unknown = ready;
     let submittedBody: Record<string, unknown> | null = null;
+    let matchPostCount = 0;
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === '/api/enterprise/procurement' && (!init || init.method === 'GET' || init.method === undefined)) {
@@ -229,8 +239,11 @@ describe('procurement goods receipt UI', () => {
       }
       if (url === '/api/enterprise/procurement/three-way-match' && init?.method === 'POST') {
         submittedBody = JSON.parse(String(init.body)) as Record<string, unknown>;
-        currentData = saved;
-        return mockResponse({ status: 'discrepancy', discrepancies: [{ detailFa: discrepancyText }] });
+        matchPostCount += 1;
+        currentData = matchPostCount === 1 ? saved : matched;
+        return mockResponse(matchPostCount === 1
+          ? { status: 'discrepancy', discrepancies: [{ detailFa: discrepancyText }] }
+          : { status: 'matched', discrepancies: [] });
       }
       throw new Error(`Unexpected request: ${url} ${init?.method ?? 'GET'}`);
     });
@@ -257,6 +270,13 @@ describe('procurement goods receipt UI', () => {
       }),
     }));
     expect(await screen.findByText(discrepancyText)).toBeTruthy();
+
+    // A discrepancy can be recalculated after the bill is corrected.
+    fireEvent.change(screen.getByLabelText('فاکتور تأمین‌کننده برای تطبیق'), { target: { value: 'inv_supplier_1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'اجرای تطبیق سه‌طرفه' }));
+    await waitFor(() => expect(matchPostCount).toBe(2));
+    expect(await screen.findByText(/مطابق/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(expect.any(Number));
   });
 
   it('does not show three-way matching controls without the server permission', async () => {
