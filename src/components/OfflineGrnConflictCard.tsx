@@ -64,7 +64,7 @@ function parsePayload(value: unknown): OfflineGrnPayload | null {
 }
 
 function safeQuantity(value: string): number {
-  if (!/^\\d+$/.test(value)) return Number.NaN;
+  if (!/^\d+$/.test(value)) return Number.NaN;
   const parsed = Number(value);
   return Number.isSafeInteger(parsed) ? parsed : Number.NaN;
 }
