@@ -142,6 +142,29 @@ describe('inline AI conversation', () => {
     ));
   });
 
+  it('offers warehouse receipt and handoff destinations from inventory context', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({ conversation: null })));
+    const onNavigate = vi.fn();
+    const onNavigateHub = vi.fn();
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({
+          activeSubTab: 'inventory',
+          onNavigate,
+          onNavigateHub,
+        })}
+      />
+    );
+
+    await screen.findByText('پاسخ‌ها در همین گفتگو نمایش داده می‌شوند');
+    fireEvent.click(screen.getByRole('button', { name: 'ثبت رسید کالا (GRN)' }));
+    expect(onNavigate).toHaveBeenCalledWith('settings', 'enterprise');
+
+    fireEvent.click(screen.getByRole('button', { name: 'میز تحویل بین تیمی' }));
+    expect(onNavigateHub).toHaveBeenCalledWith('work_center', 'pods');
+  });
+
   it('shows a readable error instead of leaving a blank blurred surface', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: false,
