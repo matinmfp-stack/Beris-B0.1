@@ -142,8 +142,15 @@ export function TodayPulseView({
   const { t, lang, formatMoney, formatDate } = useI18n();
   const isEn = lang === 'en';
   const ArrowIcon = isEn ? ArrowRight : ArrowLeft;
-  const { activeWarehouseId, activeWorkspaceId, activeWorkspaceDef, uiPrefs, setUiModeOverride } =
-    useWorkspaceContext();
+  const {
+    activeWarehouseId,
+    activeWorkspaceId,
+    activeWorkspaceDef,
+    activeOrganization,
+    permissions,
+    uiPrefs,
+    setUiModeOverride,
+  } = useWorkspaceContext();
   const effectiveUiMode = uiPrefs.uiModeOverride ?? uiModeProp ?? workspace.business.settings.uiMode ?? 'pro';
   const isSimple = effectiveUiMode === 'simple';
 
@@ -282,7 +289,12 @@ export function TodayPulseView({
       ),
     [draftInvoices]
   );
-  const quickActions = useMemo(() => getQuickActionsForRole(activeRoleId), [activeRoleId]);
+  const quickActions = useMemo(() => {
+    const actions = getQuickActionsForRole(activeRoleId);
+    // Authenticated workspaces must use server-derived permissions, not role defaults.
+    if (!activeOrganization) return actions;
+    return actions.filter((action) => !action.permission || permissions.has(action.permission));
+  }, [activeRoleId, activeOrganization, permissions]);
 
   const handleTriggerQuickAction = (kind: QuickActionKind) => {
     if (onQuickAction) {

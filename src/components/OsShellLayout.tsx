@@ -500,6 +500,7 @@ export function OsShellLayout({
       data-accent={effectiveAccent}
       data-workspace={activePillar}
       data-role={activeRoleId}
+      data-ui-mode={activeUiMode}
       className="min-h-screen spatial-backdrop text-[var(--text-primary)] flex"
     >
       {/* Desktop Collapsible Minimal Vision Sidebar Rail */}

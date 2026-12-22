@@ -655,7 +655,7 @@ body {
 }
 @media (max-width: 767px) {
   .field-mode-home {
-    padding-bottom: max(5.75rem, calc(env(safe-area-inset-bottom) + 5.25rem));
+    padding-bottom: max(1rem, env(safe-area-inset-bottom));
   }
   .field-mode-home .field-mode-action {
     min-height: 82px;
