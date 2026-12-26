@@ -554,6 +554,7 @@ export interface WorkbookRegionRowPreview {
     sheetName: string;
     regionId: string;
     headerRowNumber: number;
+    columns: Array<{ column: string; header: string }>;
   };
   totalDataRows: number;
   returnedRows: number;
@@ -596,7 +597,7 @@ export function extractWorkbookRegionRows(
   }
 
   const maxRows = Number.isSafeInteger(requestedMaxRows)
-    ? Math.max(1, Math.min(100, requestedMaxRows))
+    ? Math.max(1, Math.min(5_000, requestedMaxRows))
     : 50;
   const entries = findZipEntries(buffer);
   const getTextEntry = (name: string): string | undefined => {
@@ -683,6 +684,7 @@ export function extractWorkbookRegionRows(
       sheetName,
       regionId,
       headerRowNumber: region.headerRowNumber,
+      columns: region.columns.map((column) => ({ column: column.column, header: column.header })),
     },
     totalDataRows,
     returnedRows: rows.length,
