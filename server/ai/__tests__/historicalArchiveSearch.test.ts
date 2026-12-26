@@ -87,6 +87,8 @@ describe('historical document archive search', () => {
     });
 
     expect(result).toMatchObject({
+      searchedDocumentCount: 1,
+      searchedDocumentLimit: 50,
       documentCount: 1,
       matchedRecordCount: 1,
       documents: [{
@@ -177,6 +179,8 @@ describe('historical document archive search', () => {
     });
 
     if (!('documents' in result)) throw new Error('Expected an authorized archive result.');
+    expect(result.searchedDocumentCount).toBe(12);
+    expect(result.searchedDocumentLimit).toBe(50);
     expect(result.documentCount).toBe(8);
     expect(result.matchedRecordCount).toBe(8);
   });
