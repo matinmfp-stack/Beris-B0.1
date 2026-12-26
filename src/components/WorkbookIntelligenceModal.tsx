@@ -224,7 +224,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     try {
       const workbookDataUrl = await readAsDataUrl(file);
       const normalizedDataUrl = workbookDataUrl.replace(
-        /^data:application\\/octet-stream;base64,/,
+        /^data:application\/octet-stream;base64,/,
         'data:' + XLSX_MIME + ';base64,'
       );
       const response = await fetch('/api/ai/workbooks/rows-preview', {
