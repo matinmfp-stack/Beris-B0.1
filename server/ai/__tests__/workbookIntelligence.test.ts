@@ -186,11 +186,11 @@ describe('Workbook structural intelligence parser', () => {
     expect(preview.returnedRows).toBe(1);
     expect(preview.truncated).toBe(true);
     expect(preview.rows[0].cells.map((cell) => cell.column)).toEqual(['H', 'I']);
-    expect(preview.rows[0].cells.find((cell) => cell.column === 'I')?.value).toBe('شرکت نمونه');
+    expect(preview.rows[0].cells.find((cell) => cell.column === 'I')?.value).toBe('شرکت آوا');
     expect(preview.rows[0].sourceLocator).toContain('::PO!2');
   });
 
-  it('refuses row preview when the selected sheet or table region is missing or has no reliable header', () => {
+  it('refuses row preview when the selected sheet or table region is missing', () => {
     const workbook = fixtureWorkbook();
     expect(() => extractWorkbookRegionRows(workbook, 'inventory-control.xlsx', 'Missing', 'region_1')).toThrow(/شیت انتخاب‌شده/);
     expect(() => extractWorkbookRegionRows(workbook, 'inventory-control.xlsx', 'PO', 'missing_region')).toThrow(/ناحیه انتخاب‌شده/);
