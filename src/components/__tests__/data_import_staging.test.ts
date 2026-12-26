@@ -156,6 +156,55 @@ describe('Universal Import Staging — provenance, validation, approval and tena
     }
   });
 
+  it('preserves workbook row locators, confidence metadata and source warnings through staging', () => {
+    const { db, owner } = setupImportDb();
+    try {
+      const staged = stageOnboardingImportTx(db, owner, {
+        kind: 'parties',
+        sourceName: 'inventory-control.xlsx',
+        sourceFormat: 'xlsx-region',
+        rows: [
+          { name: 'تأمین‌کننده الف', phone: '09121112222', type: 'supplier' },
+          { name: 'تأمین‌کننده ب', phone: '09123334444', type: 'supplier' },
+        ],
+        rowMetadata: [
+          {
+            sourceLocator: 'inventory-control.xlsx::Suppliers!8',
+            confidence: { mapping: 'manual', overall: 1, fileSha256: 'a'.repeat(64) },
+            warnings: ['نام ستون با تأیید کاربر نگاشت شد.'],
+          },
+          {
+            sourceLocator: 'inventory-control.xlsx::Suppliers!9',
+            confidence: { mapping: 'manual', overall: 0.82 },
+            warnings: ['شماره تماس از سلول متنی استخراج شده است.'],
+          },
+        ],
+      });
+
+      expect(staged.readyRows).toBe(2);
+      expect(staged.previewRows[0]).toMatchObject({
+        sourceLocator: 'inventory-control.xlsx::Suppliers!8',
+        confidence: { mapping: 'manual', overall: 1, fileSha256: 'a'.repeat(64) },
+      });
+      expect(staged.previewRows[0].warnings).toContain('نام ستون با تأیید کاربر نگاشت شد.');
+
+      const persisted = db.prepare(
+        'SELECT source_locator, confidence_json, warnings_json FROM data_import_rows WHERE batch_id = ? AND row_index = 2'
+      ).get(staged.batchId) as { source_locator: string; confidence_json: string; warnings_json: string };
+      expect(persisted.source_locator).toBe('inventory-control.xlsx::Suppliers!9');
+      expect(JSON.parse(persisted.confidence_json)).toMatchObject({ mapping: 'manual', overall: 0.82 });
+      expect(JSON.parse(persisted.warnings_json)).toContain('شماره تماس از سلول متنی استخراج شده است.');
+
+      const detail = getOnboardingImportBatchTx(db, owner, staged.batchId);
+      expect(detail.previewRows[0]).toMatchObject({
+        sourceLocator: 'inventory-control.xlsx::Suppliers!8',
+        confidence: { mapping: 'manual', overall: 1 },
+      });
+    } finally {
+      db.close();
+    }
+  });
+
   it('never posts opening stock during catalogue import and flags missing cost/stock for review', () => {
     const { db, owner } = setupImportDb();
     try {
