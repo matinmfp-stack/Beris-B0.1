@@ -48,6 +48,34 @@ interface WorkbookSheetEvidence {
   formulaSheetDependencies: string[];
   warnings: string[];
 }
+interface WorkbookRegionRowsPreview {
+  source: {
+    fileName: string;
+    fileSizeBytes: number;
+    sha256: string;
+    sheetName: string;
+    regionId: string;
+    headerRowNumber: number;
+  };
+  totalDataRows: number;
+  returnedRows: number;
+  maxRows: number;
+  truncated: boolean;
+  rows: Array<{
+    sourceRowNumber: number;
+    sourceLocator: string;
+    cells: Array<{
+      column: string;
+      header: string;
+      value: string;
+      isFormula: boolean;
+      cachedValueOnly: boolean;
+      isError: boolean;
+    }>;
+    warnings: string[];
+  }>;
+  warnings: string[];
+}
 interface WorkbookInterpretation {
   summaryFa: string;
   workbookPurpose: string;
@@ -81,6 +109,7 @@ interface WorkbookAnalysisResult {
   createdAtIso: string;
   evidence: {
     fileSizeBytes: number;
+    sha256: string;
     workbookDateSystem: '1900' | '1904' | 'unknown';
     sheetCount: number;
     estimatedDataRows: number;
@@ -131,11 +160,16 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<WorkbookAnalysisResult | null>(null);
+  const [previewingRegion, setPreviewingRegion] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState('');
+  const [rowPreview, setRowPreview] = useState<WorkbookRegionRowsPreview | null>(null);
 
   const chooseFile = (selected: File | undefined) => {
     if (!selected) return;
     setError('');
     setResult(null);
+    setRowPreview(null);
+    setPreviewError('');
     setConsent(false);
     if (!/\.xlsx$/i.test(selected.name)) {
       setFile(null);
@@ -182,10 +216,49 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     }
   };
 
+  const previewRegionRows = async (sheetName: string, regionId: string) => {
+    if (!file || !token || !result || isOffline || previewingRegion) return;
+    const key = sheetName + ':' + regionId;
+    setPreviewingRegion(key);
+    setPreviewError('');
+    setRowPreview(null);
+    try {
+      const workbookDataUrl = await readAsDataUrl(file);
+      const normalizedDataUrl = workbookDataUrl.replace(
+        /^data:application\/octet-stream;base64,/,
+        'data:' + XLSX_MIME + ';base64,'
+      );
+      const response = await fetch('/api/ai/workbooks/rows-preview', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          workbookDataUrl: normalizedDataUrl,
+          sourceName: file.name,
+          sheetName,
+          regionId,
+          expectedSha256: result.evidence.sha256,
+          maxRows: 25,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'پیش‌نمایش ردیف‌های واقعی ناموفق بود.');
+      setRowPreview(payload as WorkbookRegionRowsPreview);
+    } catch (err) {
+      setPreviewError(err instanceof Error ? err.message : 'خطای نامشخص در پیش‌نمایش ردیف‌ها.');
+    } finally {
+      setPreviewingRegion(null);
+    }
+  };
+
   const reset = () => {
     setFile(null);
     setConsent(false);
     setResult(null);
+    setRowPreview(null);
+    setPreviewError('');
     setError('');
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -386,6 +459,16 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                               {region.warnings.map((warning, index) => (
                                 <p key={index} className="text-[10px] text-[var(--status-warning)]">{warning}</p>
                               ))}
+                              <button
+                                type="button"
+                                onClick={() => void previewRegionRows(sheet.name, region.id)}
+                                disabled={!file || !token || isOffline || previewingRegion !== null}
+                                className="min-h-[36px] px-3 rounded-lg border border-[var(--border-hairline)] text-[11px] font-semibold disabled:opacity-45"
+                              >
+                                {previewingRegion === sheet.name + ':' + region.id
+                                  ? <><LoaderCircle className="w-3.5 h-3.5 inline-block ml-1 animate-spin" />{t('در حال خواندن ردیف‌ها…', 'Reading rows…')}</>
+                                  : t('نمایش ردیف‌های واقعی', 'Preview actual rows')}
+                              </button>
                             </div>
                           );
                         })}
@@ -413,6 +496,62 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
                 );
               })}
             </div>
+
+            {previewError ? (
+              <p role="alert" className="text-xs text-[var(--status-danger)] bg-[var(--status-danger)]/10 rounded-xl p-3">{previewError}</p>
+            ) : null}
+
+            {rowPreview ? (
+              <GlassCard className="p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold">{t('پیش‌نمایش ردیف‌های واقعی', 'Actual row preview')}</h3>
+                    <p className="text-[10px] text-[var(--text-secondary)] mt-1">
+                      {rowPreview.source.fileName} · {rowPreview.source.sheetName} · {rowPreview.source.regionId}
+                    </p>
+                    <p className="text-[10px] text-[var(--text-secondary)] mt-1">
+                      {formatCount(rowPreview.returnedRows)} / {formatCount(rowPreview.totalDataRows)} {t('ردیف نمایش داده می‌شود', 'rows shown')}
+                    </p>
+                  </div>
+                  <button type="button" onClick={() => setRowPreview(null)} className="text-[11px] text-[var(--brand-primary)] font-semibold">
+                    {t('بستن', 'Close')}
+                  </button>
+                </div>
+                <div className="max-h-[360px] overflow-auto rounded-xl border border-[var(--border-hairline)]">
+                  {rowPreview.rows.map((row) => (
+                    <div key={row.sourceLocator} className="p-3 border-b border-[var(--border-hairline)] last:border-0 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-[10px] font-bold">#{formatCount(row.sourceRowNumber)}</p>
+                        <p className="text-[9px] text-[var(--text-tertiary)] truncate">{row.sourceLocator}</p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {row.cells.map((cell) => (
+                          <div key={cell.column} className="rounded-lg bg-[var(--bg-canvas)] px-2.5 py-2 min-w-0">
+                            <p className="text-[10px] font-bold">{cell.column} · {cell.header}</p>
+                            <p className="text-[11px] mt-1 break-words">
+                              {cell.value || (cell.isFormula ? t('فرمول بدون مقدار ذخیره‌شده', 'Formula has no cached value') : '—')}
+                            </p>
+                            {cell.isFormula ? <p className="text-[9px] text-[var(--status-warning)] mt-1">{t('فرمول اجرا نشده است؛ فقط مقدار ذخیره‌شده نمایش داده می‌شود.', 'Formula was not recalculated; only its stored value is shown.')}</p> : null}
+                            {cell.isError ? <p className="text-[9px] text-[var(--status-danger)] mt-1">{t('خطای سلول', 'Cell error')}</p> : null}
+                          </div>
+                        ))}
+                      </div>
+                      {row.warnings.map((warning) => <p key={warning} className="text-[10px] text-[var(--status-warning)]">{warning}</p>)}
+                    </div>
+                  ))}
+                </div>
+                {rowPreview.truncated ? (
+                  <p className="text-[10px] text-[var(--status-warning)]">{t('برای سبک‌ماندن پیش‌نمایش، فقط بخشی از ردیف‌ها نمایش داده شد.', 'Only a bounded subset of rows is shown to keep the preview responsive.')}</p>
+                ) : null}
+                {rowPreview.warnings.map((warning) => <p key={warning} className="text-[10px] text-[var(--status-warning)]">{warning}</p>)}
+                <p className="text-[10px] text-[var(--text-secondary)] break-all">
+                  SHA-256: {rowPreview.source.sha256}
+                </p>
+                <p className="text-[10px] text-[var(--text-secondary)]">
+                  {t('این پیش‌نمایش فقط‌خواندنی است؛ هیچ داده‌ای وارد بریس نشده است.', 'Read-only preview; no data has been imported into Beris.')}
+                </p>
+              </GlassCard>
+            ) : null}
 
             {interpretation?.dataRisks?.length ? (
               <GlassCard className="p-4 space-y-3">
