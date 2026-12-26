@@ -47,6 +47,7 @@ export interface SyncConflictItem {
   errorMessage: string;
   serverVersion?: number;
   serverRecord?: unknown;
+  statusCode?: number;
   detectedAt: string;
 }
 

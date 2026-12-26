@@ -585,6 +585,7 @@ export default function App() {
     if (getOfflineQueue(offlineScope).length === 0) return;
 
     (async () => {
+      let authExpired = false;
       const syncedCount = await flushOfflineMutationQueue({
         token,
         scope: offlineScope,
@@ -594,8 +595,17 @@ export default function App() {
           setPendingQueueCount(remaining);
           setConflictModalOpen(true);
         },
+        onAuthExpired: () => {
+          authExpired = true;
+          setLoginPassword('');
+          setLoginError(i18n.t('نشست شما منقضی شده است؛ برای همگام‌سازی تغییرات آفلاین دوباره وارد شوید.', 'Your session has expired. Sign in again to sync offline changes.'));
+          const business = workspace?.business ?? (currentUser
+            ? { id: currentUser.businessId, name: currentUser.name }
+            : null);
+          if (business) setLoginRequiredBiz({ id: business.id, name: business.name });
+        },
       });
-      if (token) await fetchWorkspace(token);
+      if (token && !authExpired) await fetchWorkspace(token);
       if (syncedCount > 0) {
         showToast(i18n.t('تغییرات آفلاین همگام‌سازی شد ✓', 'Offline changes synced ✓'));
       }
@@ -2854,7 +2864,13 @@ export default function App() {
                         key={c.mutation.id}
                         conflict={c}
                         products={workspace.products.map((product) => ({ id: product.id, name: product.name }))}
-                        canRetry={!isOffline}
+                        canRetry={Boolean(
+                          !isOffline &&
+                          workspace.authContext?.active === true &&
+                          workspace.authContext.businessId === offlineScope?.businessId &&
+                          workspace.authContext.userId === offlineScope?.userId &&
+                          workspace.authContext.permissions.includes('procurement.request.create')
+                        )}
                         onRetry={async (body) => {
                           try {
                             // Re-submit a user-reviewed requisition with a fresh idempotency key.
@@ -2879,6 +2895,13 @@ export default function App() {
                         key={c.mutation.id}
                         conflict={c}
                         products={workspace.products}
+                        canRetry={Boolean(
+                          !isOffline &&
+                          workspace.authContext?.active === true &&
+                          workspace.authContext.businessId === offlineScope?.businessId &&
+                          workspace.authContext.userId === offlineScope?.userId &&
+                          workspace.authContext.permissions.includes('inventory.receipt.confirm')
+                        )}
                         onRetry={async (body) => {
                           try {
                             // A revised receipt is a new user-confirmed request with a fresh idempotency key.
@@ -2907,10 +2930,17 @@ export default function App() {
                         <div className="text-[var(--status-danger)]">{c.errorMessage}</div>
                         <div className="text-[var(--text-secondary)]">
                           {i18n.t('نسخه جدید سرور:', 'Latest server version:')} v{c.serverVersion ?? '?'}
+                          {c.statusCode ? ' · HTTP ' + c.statusCode : ''}
                         </div>
+                        {c.statusCode && c.statusCode !== 409 && (
+                          <p className="text-[10px] leading-relaxed text-[var(--text-secondary)]">
+                            {i18n.t('این درخواست با خطای اعتبارسنجی یا دسترسی رد شده است؛ payload قدیمی خودکار تکرار نمی‌شود. از فرم اصلی اصلاح کنید یا تغییر محلی را کنار بگذارید.', 'The server rejected this request for validation or permission reasons. The old payload will not be replayed automatically. Correct it in the original form or discard the local change.')}
+                          </p>
+                        )}
                         <div className="flex flex-wrap gap-2 pt-1">
                           <button
                             type="button"
+                            disabled={Boolean(c.statusCode && c.statusCode !== 409)}
                             onClick={async () => {
                               try {
                                 await apiMutate(
