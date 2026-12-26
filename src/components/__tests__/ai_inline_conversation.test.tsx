@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiInlineConversationPanel } from '../os/AiInlineConversationPanel.tsx';
 
@@ -85,6 +85,53 @@ describe('inline AI conversation', () => {
       expect(panel.getAttribute('aria-busy')).toBe('false');
     });
     expect(screen.queryByTestId('ai-inline-response-loading')).toBeNull();
+  });
+
+  it('shows a queued dock question immediately while restoring the saved conversation', async () => {
+    let resolveLatest: ((response: Response) => void) | undefined;
+    const question = 'وضعیت درخواست‌های خرید در صف چیست؟';
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/conversation/latest')) {
+        return new Promise<Response>((resolve) => {
+          resolveLatest = resolve;
+        });
+      }
+      if (url === '/api/ai/advisor') {
+        return jsonResponse({
+          conversationId: 'conversation_early_feedback',
+          answer: {
+            providerName: 'Beris Agent',
+            reply: 'درخواست‌های صف بررسی شدند.',
+          },
+          aiStatus: { mode: 'online', model: 'test-model', fallbackUsed: false },
+        });
+      }
+      if (url.includes('/api/ai/advisor/conversations?')) return jsonResponse({ conversations: [] });
+      throw new Error('Unexpected request: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <AiInlineConversationPanel
+        {...makeProps({
+          queuedQuestion: { id: 'dock_early_feedback', text: question },
+        })}
+      />
+    );
+
+    const pendingQuestion = await screen.findByTestId('ai-inline-pending-question');
+    expect(pendingQuestion.textContent).toContain(question);
+    expect(screen.getByTestId('ai-inline-response-loading').textContent).toContain('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ');
+    expect(fetchMock.mock.calls.some(([input]) => String(input) === '/api/ai/advisor')).toBe(false);
+
+    await act(async () => {
+      resolveLatest?.(jsonResponse({ conversation: null }));
+    });
+
+    expect(await screen.findByText('درخواست‌های صف بررسی شدند.')).toBeTruthy();
+    expect(screen.getAllByText(question)).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([input]) => String(input) === '/api/ai/advisor')).toHaveLength(1);
   });
 
   it('loads the saved thread before sending a dock question and renders the answer inline', async () => {
