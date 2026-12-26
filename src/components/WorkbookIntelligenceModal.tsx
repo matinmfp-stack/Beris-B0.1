@@ -266,6 +266,11 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
     setPreviewingRegion(key);
     setPreviewError('');
     setRowPreview(null);
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     try {
       const workbookDataUrl = await readAsDataUrl(file);
       const normalizedDataUrl = workbookDataUrl.replace(
@@ -314,7 +319,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
     setCommitResult(null);
     try {
       const workbookDataUrl = (await readAsDataUrl(file)).replace(
-        /^data:application\\/octet-stream;base64,/,
+        /^data:application\/octet-stream;base64,/,
         'data:' + XLSX_MIME + ';base64,'
       );
       const idempotencyKey = [
