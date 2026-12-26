@@ -353,7 +353,7 @@ describe('Workbook intelligence modal', () => {
     fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی بسته ورود' }));
 
     expect(await screen.findByText('بسته آماده بررسی')).toBeTruthy();
-    expect(screen.getByText('imp_batch_1')).toBeTruthy();
+    expect(screen.getByText(/Batch ID: imp_batch_1/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(onImportComplete).not.toHaveBeenCalled();
     const commitButton = screen.getByRole('button', { name: 'تأیید و ثبت قطعی ردیف‌های آماده' });
