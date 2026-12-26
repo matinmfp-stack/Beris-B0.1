@@ -105,7 +105,7 @@ describe('historical document archive search', () => {
         evidenceType: 'historical_document_extraction',
       }],
     });
-    if (!('documents' in result)) throw new Error('Expected an authorized archive result.');
+    if (!('documents' in result) || !Array.isArray(result.documents)) throw new Error('Expected an authorized archive result.');
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain('09120000000');
     expect(serialized).not.toContain('1234567890');
@@ -125,7 +125,7 @@ describe('historical document archive search', () => {
       query: 'سرنگ',
     });
 
-    if (!('documents' in result)) throw new Error('Expected an authorized archive result.');
+    if (!('documents' in result) || !Array.isArray(result.documents)) throw new Error('Expected an authorized archive result.');
     expect(result.documentCount).toBe(1);
     expect(result.documents[0].intakeId).toBe('mine');
   });
@@ -159,7 +159,7 @@ describe('historical document archive search', () => {
       role: 'owner',
       query: 'سرنگ',
     });
-    if (!('documents' in result)) throw new Error('Expected an authorized archive result.');
+    if (!('documents' in result) || !Array.isArray(result.documents)) throw new Error('Expected an authorized archive result.');
     expect(result.documentCount).toBe(0);
     expect(result.documents).toEqual([]);
   });
@@ -178,7 +178,7 @@ describe('historical document archive search', () => {
       maxDocuments: 99,
     });
 
-    if (!('documents' in result)) throw new Error('Expected an authorized archive result.');
+    if (!('documents' in result) || !Array.isArray(result.documents)) throw new Error('Expected an authorized archive result.');
     expect(result.searchedDocumentCount).toBe(12);
     expect(result.searchedDocumentLimit).toBe(50);
     expect(result.documentCount).toBe(8);
