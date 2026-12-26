@@ -3,8 +3,8 @@ import { createHash } from 'node:crypto';
 import { appendAuditLog, db } from '../db.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { createRateLimiter } from '../middleware/security.ts';
-import { toAsciiDigits } from '../../src/engine/persian.ts';
 import { analyzeWorkbookWithAi, extractWorkbookRegionRows } from '../ai/workbookIntelligence.ts';
+import { mapWorkbookRowsToImportRows } from '../ai/workbookImportMapping.ts';
 import { stageOnboardingImportTx } from '../services/dataImportService.ts';
 import { executeIdempotentMutation } from '../services/transaction.ts';
 
@@ -36,16 +36,6 @@ function createWorkbookStageLimiter() {
     db,
     bucketPrefix: 'ai_workbook_row_stage',
   });
-}
-
-function workbookAmountToRial(value: string, unit: 'rial' | 'toman'): string {
-  const normalized = toAsciiDigits(value)
-    .replace(/ریال|تومان/g, '')
-    .replace(/[\s,٬،]/g, '');
-  if (!/^\d+$/.test(normalized)) return value;
-  const amount = Number(normalized);
-  const rial = unit === 'toman' ? amount * 10 : amount;
-  return Number.isSafeInteger(rial) ? String(rial) : value;
 }
 
 export function registerWorkbookIntelligenceRoutes(app: Express): void {
@@ -269,38 +259,6 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
       }
 
       const map = mapping as Record<string, unknown>;
-      const fieldNames = kind === 'parties'
-        ? ['nameColumn', 'phoneColumn', 'nationalIdColumn']
-        : ['nameColumn', 'skuColumn', 'unitColumn', 'unitPriceColumn', 'costPriceColumn', 'stockQtyColumn'];
-      const selectedColumns: string[] = [];
-      for (const field of fieldNames) {
-        const value = map[field];
-        if (value === undefined || value === null || value === '') continue;
-        if (typeof value !== 'string' || !/^[A-Z]{1,3}$/.test(value)) {
-          res.status(400).json({ error: 'یکی از ستون‌های انتخاب‌شده معتبر نیست.' });
-          return;
-        }
-        selectedColumns.push(value);
-      }
-      if (typeof map.nameColumn !== 'string' || !/^[A-Z]{1,3}$/.test(map.nameColumn)) {
-        res.status(400).json({ error: 'ستون نام الزامی است.' });
-        return;
-      }
-      if (new Set(selectedColumns).size !== selectedColumns.length) {
-        res.status(400).json({ error: 'هر ستون فقط یک‌بار می‌تواند به فیلد مقصد نگاشت شود.' });
-        return;
-      }
-      if (kind === 'parties' && partyType !== 'customer' && partyType !== 'supplier' && partyType !== 'both') {
-        res.status(400).json({ error: 'نوع طرف‌حساب باید مشخص باشد.' });
-        return;
-      }
-      if (kind === 'products' && (
-        typeof map.unitPriceColumn !== 'string' || !/^[A-Z]{1,3}$/.test(map.unitPriceColumn) ||
-        (amountUnit !== 'rial' && amountUnit !== 'toman')
-      )) {
-        res.status(400).json({ error: 'ستون قیمت و واحد آن (ریال یا تومان) الزامی است.' });
-        return;
-      }
 
       const match = workbookDataUrl.match(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,([A-Za-z0-9+/=]+)$/);
       if (!match) {
@@ -332,58 +290,14 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
           res.status(400).json({ error: 'در ناحیه انتخاب‌شده ردیف داده‌ای برای آماده‌سازی پیدا نشد.' });
           return;
         }
-        const availableColumns = new Set(extracted.source.columns.map((column) => column.column));
-        if (selectedColumns.some((column) => !availableColumns.has(column))) {
-          res.status(400).json({ error: 'یکی از ستون‌های انتخابی متعلق به این ناحیه جدول نیست.' });
-          return;
-        }
-
-        const rows: Array<Record<string, unknown>> = [];
-        const rowMetadata = [];
-        for (const row of extracted.rows) {
-          const cells = new Map(row.cells.map((cell) => [cell.column, cell]));
-          const read = (column: unknown): string => typeof column === 'string' ? (cells.get(column)?.value ?? '').trim() : '';
-          const sourceErrors: string[] = [];
-          for (const column of selectedColumns) {
-            const cell = cells.get(column);
-            if (cell?.isError) sourceErrors.push('ستون ' + column + ' دارای خطای سلول است و باید دستی بررسی شود.');
-            if (cell?.isFormula) sourceErrors.push('ستون ' + column + ' از فرمول می‌آید و برای جلوگیری از ورود مقدار cache، باید دستی بررسی شود.');
-          }
-
-          if (kind === 'parties') {
-            rows.push({
-              name: read(map.nameColumn),
-              phone: read(map.phoneColumn),
-              nationalOrEconomicId: read(map.nationalIdColumn),
-              type: partyType,
-            });
-          } else {
-            const price = read(map.unitPriceColumn);
-            const cost = read(map.costPriceColumn);
-            rows.push({
-              name: read(map.nameColumn),
-              sku: read(map.skuColumn),
-              unit: read(map.unitColumn),
-              unitPriceRial: workbookAmountToRial(price, amountUnit as 'rial' | 'toman'),
-              costPriceRial: cost ? workbookAmountToRial(cost, amountUnit as 'rial' | 'toman') : '',
-              stockQty: read(map.stockQtyColumn),
-            });
-          }
-
-          rowMetadata.push({
-            sourceLocator: row.sourceLocator,
-            confidence: {
-              mappingMethod: 'user-confirmed',
-              mappingConfidence: 1,
-              fileSha256: extracted.source.sha256,
-              sheetName: extracted.source.sheetName,
-              regionId: extracted.source.regionId,
-              sourceRowNumber: row.sourceRowNumber,
-            },
-            warnings: row.warnings,
-            errors: sourceErrors,
-          });
-        }
+        const mapped = mapWorkbookRowsToImportRows(extracted, {
+          kind,
+          mapping: map as Parameters<typeof mapWorkbookRowsToImportRows>[1]['mapping'],
+          partyType: partyType as 'customer' | 'supplier' | 'both' | undefined,
+          amountUnit: amountUnit as 'rial' | 'toman' | undefined,
+        });
+        const rows = mapped.rows;
+        const rowMetadata = mapped.rowMetadata;
 
         const idempotency = req.header('Idempotency-Key') || (typeof idempotencyKey === 'string' ? idempotencyKey : undefined);
         const result = executeIdempotentMutation(db, {
