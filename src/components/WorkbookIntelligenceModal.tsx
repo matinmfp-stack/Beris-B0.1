@@ -322,13 +322,20 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
         /^data:application\/octet-stream;base64,/,
         'data:' + XLSX_MIME + ';base64,'
       );
+      const mappingFingerprint = Object.entries(columnMapping)
+        .filter(([, value]) => Boolean(value))
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([field, column]) => field + '=' + column)
+        .join(',');
       const idempotencyKey = [
-        'beris-xlsx-stage',
+        'beris-xlsx-stage-v1',
         file.lastModified,
         rowPreview.source.sha256,
         rowPreview.source.sheetName,
         rowPreview.source.regionId,
-        Date.now(),
+        importKind,
+        mappingFingerprint,
+        importKind === 'parties' ? partyType : amountUnit,
       ].join(':');
       const response = await fetch('/api/ai/workbooks/rows-stage', {
         method: 'POST',
@@ -410,7 +417,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
       title={t('هوش مصنوعی و فهم فایل Excel', 'AI Workbook Intelligence')}
       subtitle={t('به‌جای یک import ساده، ساختار و منطق فایل را کشف می‌کنیم.', 'Discover the workbook structure and logic before migrating any data.')}
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy && !stageBusy && !commitBusy) onClose();
       }}
       maxWidthClass="max-w-[1100px]"
     >
@@ -966,7 +973,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
               <button type="button" onClick={reset} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold">
                 {t('تحلیل فایل دیگر', 'Analyze another workbook')}
               </button>
-              <button type="button" onClick={onClose} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold">
+              <button type="button" onClick={onClose} disabled={busy || stageBusy || commitBusy} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-45">
                 {t('بستن گزارش', 'Close report')}
               </button>
             </div>
