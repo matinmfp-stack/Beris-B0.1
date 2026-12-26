@@ -108,6 +108,9 @@ export function mapWorkbookRowsToImportRows(
       const amountUnit = options.amountUnit!;
       const price = read(options.mapping.unitPriceColumn);
       const cost = read(options.mapping.costPriceColumn);
+      if (!price) {
+        sourceErrors.push('قیمت فروش در ستون انتخاب‌شده خالی است و باید پیش از ورود بررسی شود.');
+      }
       rows.push({
         name: read(options.mapping.nameColumn),
         sku: read(options.mapping.skuColumn),
