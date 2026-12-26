@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { deflateRawSync } from 'node:zlib';
-import { extractWorkbookEvidence, normalizeWorkbookInterpretation } from '../workbookIntelligence.ts';
+import { extractWorkbookEvidence, extractWorkbookRegionRows, normalizeWorkbookInterpretation } from '../workbookIntelligence.ts';
 
 function zip(entries: Array<{ name: string; text: string }>): Buffer {
   const localParts: Buffer[] = [];
@@ -148,6 +148,52 @@ describe('Workbook structural intelligence parser', () => {
     expect(normalized.sheets[0].regions).toHaveLength(1);
     expect(normalized.sheets[0].regions[0].regionId).toBe('region_2');
     expect(normalized.sheets[0].regions[0].columns.map((column) => column.column)).toEqual(['H']);
+  });
+
+  it('extracts real rows from one selected region with exact source provenance', () => {
+    const workbook = fixtureWorkbook();
+    const preview = extractWorkbookRegionRows(workbook, 'inventory-control.xlsx', 'PO', 'region_1', 10);
+
+    expect(preview.source).toMatchObject({
+      fileName: 'inventory-control.xlsx',
+      sha256: expect.any(String),
+      sheetName: 'PO',
+      regionId: 'region_1',
+      headerRowNumber: 1,
+    });
+    expect(preview.totalDataRows).toBe(2);
+    expect(preview.rows.map((row) => row.sourceRowNumber)).toEqual([2, 3]);
+    expect(preview.rows[0].sourceLocator).toBe('inventory-control.xlsx::PO!2');
+    expect(preview.rows[0].cells.find((cell) => cell.column === 'B')?.value).toBe('سرنگ ۵ سی‌سی');
+    expect(preview.rows[0].cells.find((cell) => cell.column === 'F')).toMatchObject({
+      value: '40000',
+      isFormula: true,
+      cachedValueOnly: true,
+      isError: false,
+    });
+    expect(preview.rows[1].warnings).toContain('سلول دارای خطای مقدار یا فرمول است');
+    expect(preview.rows[1].cells.find((cell) => cell.column === 'F')).toMatchObject({
+      value: '#VALUE!',
+      isFormula: true,
+      isError: true,
+    });
+  });
+
+  it('keeps side-by-side table regions isolated and caps returned preview rows', () => {
+    const preview = extractWorkbookRegionRows(fixtureWorkbook(), 'inventory-control.xlsx', 'PO', 'region_2', 1);
+
+    expect(preview.totalDataRows).toBe(2);
+    expect(preview.returnedRows).toBe(1);
+    expect(preview.truncated).toBe(true);
+    expect(preview.rows[0].cells.map((cell) => cell.column)).toEqual(['H', 'I']);
+    expect(preview.rows[0].cells.find((cell) => cell.column === 'I')?.value).toBe('شرکت نمونه');
+    expect(preview.rows[0].sourceLocator).toContain('::PO!2');
+  });
+
+  it('refuses row preview when the selected sheet or table region is missing or has no reliable header', () => {
+    const workbook = fixtureWorkbook();
+    expect(() => extractWorkbookRegionRows(workbook, 'inventory-control.xlsx', 'Missing', 'region_1')).toThrow(/شیت انتخاب‌شده/);
+    expect(() => extractWorkbookRegionRows(workbook, 'inventory-control.xlsx', 'PO', 'missing_region')).toThrow(/ناحیه انتخاب‌شده/);
   });
 
   it('rejects non-XLSX data and files over the safe processing limit', () => {
