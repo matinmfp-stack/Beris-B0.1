@@ -299,7 +299,7 @@ describe('Workbook intelligence modal', () => {
       importedCount: 1,
       duplicatesSkipped: 1,
       invalidSkipped: 0,
-      reviewRequiredCount: 0,
+      reviewRequiredCount: 1,
     };
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -361,6 +361,7 @@ describe('Workbook intelligence modal', () => {
 
     fireEvent.click(commitButton);
     expect(await screen.findByText('ثبت قطعی انجام شد')).toBeTruthy();
+    expect(screen.getByText(/کالا برای بررسی تکمیلی موجودی/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(4);
     expect(onImportComplete).toHaveBeenCalledTimes(1);
   });
