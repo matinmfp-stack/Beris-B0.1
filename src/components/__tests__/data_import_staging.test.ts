@@ -156,6 +156,38 @@ describe('Universal Import Staging — provenance, validation, approval and tena
     }
   });
 
+  it('marks staged rows invalid when source provenance reports formula or cell errors', () => {
+    const { db, owner } = setupImportDb();
+    try {
+      const staged = stageOnboardingImportTx(db, owner, {
+        kind: 'parties',
+        sourceName: 'inventory-control.xlsx',
+        sourceFormat: 'xlsx-region',
+        rows: [{ name: 'تأمین‌کننده فرمولی', phone: '', type: 'supplier' }],
+        rowMetadata: [{
+          sourceLocator: 'inventory-control.xlsx::Suppliers!12',
+          confidence: { mappingMethod: 'user-confirmed', mappingConfidence: 1 },
+          errors: ['سلول نام از فرمول خوانده شده و باید دستی بررسی شود.'],
+        }],
+      });
+
+      expect(staged.readyRows).toBe(0);
+      expect(staged.invalidRows).toBe(1);
+      expect(staged.previewRows[0]).toMatchObject({
+        sourceLocator: 'inventory-control.xlsx::Suppliers!12',
+        status: 'invalid',
+        errors: ['سلول نام از فرمول خوانده شده و باید دستی بررسی شود.'],
+      });
+      const persisted = db.prepare(
+        'SELECT status, errors_json FROM data_import_rows WHERE batch_id = ? AND row_index = 1'
+      ).get(staged.batchId) as { status: string; errors_json: string };
+      expect(persisted.status).toBe('invalid');
+      expect(JSON.parse(persisted.errors_json)).toContain('سلول نام از فرمول خوانده شده و باید دستی بررسی شود.');
+    } finally {
+      db.close();
+    }
+  });
+
   it('rejects mismatched per-row provenance instead of silently shifting source references', () => {
     const { db, owner } = setupImportDb();
     try {
