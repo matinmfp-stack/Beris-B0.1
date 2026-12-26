@@ -56,6 +56,7 @@ interface WorkbookRegionRowsPreview {
     sheetName: string;
     regionId: string;
     headerRowNumber: number;
+    columns: Array<{ column: string; header: string }>;
   };
   totalDataRows: number;
   returnedRows: number;
@@ -75,6 +76,33 @@ interface WorkbookRegionRowsPreview {
     warnings: string[];
   }>;
   warnings: string[];
+}
+interface WorkbookStageResult {
+  batchId: string;
+  kind: 'parties' | 'products';
+  status: 'staged';
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  previewRowsTruncated?: boolean;
+  previewRows: Array<{
+    rowIndex: number;
+    name: string;
+    status: string;
+    warnings: string[];
+    errors: string[];
+    sourceLocator: string;
+    confidence: Record<string, unknown> | null;
+  }>;
+}
+interface WorkbookCommitResult {
+  batchId: string;
+  status: 'committed';
+  importedCount: number;
+  duplicatesSkipped: number;
+  invalidSkipped: number;
+  reviewRequiredCount: number;
 }
 interface WorkbookInterpretation {
   summaryFa: string;
@@ -127,6 +155,7 @@ interface Props {
   token: string | null;
   isOffline: boolean;
   onClose: () => void;
+  onImportComplete?: () => void | Promise<void>;
 }
 
 const MAX_FILE_BYTES = 9 * 1024 * 1024;
@@ -152,7 +181,7 @@ function formatCount(value: number): string {
   return toPersianDigits(value.toLocaleString('en-US'));
 }
 
-export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: Props) {
+export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onImportComplete }: Props) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -163,6 +192,16 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   const [previewingRegion, setPreviewingRegion] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
   const [rowPreview, setRowPreview] = useState<WorkbookRegionRowsPreview | null>(null);
+  const [importKind, setImportKind] = useState<'parties' | 'products'>('products');
+  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
+  const [partyType, setPartyType] = useState<'customer' | 'supplier' | 'both'>('supplier');
+  const [amountUnit, setAmountUnit] = useState<'rial' | 'toman'>('toman');
+  const [stageBusy, setStageBusy] = useState(false);
+  const [stageError, setStageError] = useState('');
+  const [stageResult, setStageResult] = useState<WorkbookStageResult | null>(null);
+  const [commitBusy, setCommitBusy] = useState(false);
+  const [commitError, setCommitError] = useState('');
+  const [commitResult, setCommitResult] = useState<WorkbookCommitResult | null>(null);
 
   const chooseFile = (selected: File | undefined) => {
     if (!selected) return;
@@ -170,6 +209,11 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     setResult(null);
     setRowPreview(null);
     setPreviewError('');
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     setConsent(false);
     if (!/\.xlsx$/i.test(selected.name)) {
       setFile(null);
@@ -253,12 +297,101 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     }
   };
 
+  const setMappingField = (field: string, value: string) => {
+    setColumnMapping((current) => ({ ...current, [field]: value }));
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+  };
+
+  const stageMappedRows = async () => {
+    if (!file || !token || !result || !rowPreview || isOffline || stageBusy || rowPreview.totalDataRows > 5_000) return;
+    setStageBusy(true);
+    setStageError('');
+    setCommitError('');
+    setStageResult(null);
+    setCommitResult(null);
+    try {
+      const workbookDataUrl = (await readAsDataUrl(file)).replace(
+        /^data:application\\/octet-stream;base64,/,
+        'data:' + XLSX_MIME + ';base64,'
+      );
+      const idempotencyKey = [
+        'beris-xlsx-stage',
+        file.lastModified,
+        rowPreview.source.sha256,
+        rowPreview.source.sheetName,
+        rowPreview.source.regionId,
+        Date.now(),
+      ].join(':');
+      const response = await fetch('/api/ai/workbooks/rows-stage', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          workbookDataUrl,
+          sourceName: file.name,
+          sheetName: rowPreview.source.sheetName,
+          regionId: rowPreview.source.regionId,
+          expectedSha256: result.evidence.sha256,
+          kind: importKind,
+          mapping: columnMapping,
+          partyType: importKind === 'parties' ? partyType : undefined,
+          amountUnit: importKind === 'products' ? amountUnit : undefined,
+          idempotencyKey,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'آماده‌سازی بسته ورود ناموفق بود.');
+      setStageResult(payload as WorkbookStageResult);
+    } catch (err) {
+      setStageError(err instanceof Error ? err.message : 'خطای نامشخص در آماده‌سازی بسته ورود.');
+    } finally {
+      setStageBusy(false);
+    }
+  };
+
+  const commitStagedRows = async () => {
+    if (!token || !stageResult || stageResult.readyRows < 1 || commitBusy || stageResult.status !== 'staged') return;
+    setCommitBusy(true);
+    setCommitError('');
+    try {
+      const idempotencyKey = 'beris-xlsx-commit:' + stageResult.batchId;
+      const response = await fetch('/api/onboarding/import/' + encodeURIComponent(stageResult.batchId) + '/commit', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({ idempotencyKey }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'ثبت قطعی بسته ورود ناموفق بود.');
+      setCommitResult(payload as WorkbookCommitResult);
+      await onImportComplete?.();
+    } catch (err) {
+      setCommitError(err instanceof Error ? err.message : 'خطای نامشخص در ثبت قطعی بسته.');
+    } finally {
+      setCommitBusy(false);
+    }
+  };
+
   const reset = () => {
     setFile(null);
     setConsent(false);
     setResult(null);
     setRowPreview(null);
     setPreviewError('');
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     setError('');
     if (inputRef.current) inputRef.current.value = '';
   };
