@@ -918,7 +918,14 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
                       <div role="status" className="rounded-lg bg-[var(--status-success)]/10 p-3 text-xs space-y-1">
                         <p className="font-bold">{t('ثبت قطعی انجام شد', 'Import committed')}</p>
                         <p>{formatCount(commitResult.importedCount)} {t('ردیف ثبت شد', 'rows imported')}</p>
-                        <p className="text-[10px] text-[var(--text-secondary)]">{t('ردیف‌های تکراری، نامعتبر و نیازمند بررسی به‌صورت خودکار ثبت نشده‌اند.', 'Duplicates, invalid rows and review-required rows were not auto-imported.')}</p>
+                        <p className="text-[10px] text-[var(--text-secondary)]">
+                          {formatCount(commitResult.duplicatesSkipped)} {t('تکراری رد شد', 'duplicates skipped')} · {formatCount(commitResult.invalidSkipped)} {t('نامعتبر رد شد', 'invalid rows skipped')}
+                        </p>
+                        {commitResult.reviewRequiredCount > 0 ? (
+                          <p className="text-[10px] text-[var(--status-warning)]">
+                            {formatCount(commitResult.reviewRequiredCount)} {t('کالا برای بررسی تکمیلی موجودی/بهای تمام‌شده علامت‌گذاری شد؛ موجودی افتتاحیه ثبت نشده است.', 'products flagged for follow-up on stock/cost; opening stock was not posted.')}
+                          </p>
+                        ) : null}
                       </div>
                     ) : (
                       <button
