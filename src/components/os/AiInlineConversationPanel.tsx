@@ -648,17 +648,6 @@ export function AiInlineConversationPanel({
                   </div>
                 </article>
               )}
-              <div
-                className="py-3 flex items-center justify-center gap-2 text-xs text-[var(--text-secondary)]"
-                data-testid="ai-inline-conversation-hydration-status"
-                role="status"
-                aria-live="polite"
-              >
-                <Loader2 className="w-4 h-4 animate-spin" />
-                {queuedQuestion && handledQuestionRef.current !== queuedQuestion.id
-                  ? t('در حال آماده‌سازی پاسخ…', 'Preparing your response…')
-                  : t('در حال بازیابی گفتگوی قبلی…', 'Restoring your last conversation…')}
-              </div>
             </div>
           ) : visibleMessages.map((message) => (
             <article key={message.id} className={'flex ' + (message.role === 'user' ? 'justify-start' : 'justify-end')}>
