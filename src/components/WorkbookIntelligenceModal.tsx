@@ -217,7 +217,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   };
 
   const previewRegionRows = async (sheetName: string, regionId: string) => {
-    if (!file || !token || isOffline || previewingRegion) return;
+    if (!file || !token || !result || isOffline || previewingRegion) return;
     const key = sheetName + ':' + regionId;
     setPreviewingRegion(key);
     setPreviewError('');
@@ -239,7 +239,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
           sourceName: file.name,
           sheetName,
           regionId,
-          expectedSha256: result?.evidence.sha256,
+          expectedSha256: result.evidence.sha256,
           maxRows: 25,
         }),
       });
