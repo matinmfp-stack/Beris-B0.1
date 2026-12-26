@@ -235,13 +235,14 @@ describe('offline mutation queue replay', () => {
       idempotencyKey: 'idem_unauthorized_1',
       description: 'درخواست خرید اول',
     }, scope);
-    const [second] = enqueueOfflineMutation({
+    const secondQueue = enqueueOfflineMutation({
       url: '/api/enterprise/procurement/grns',
       method: 'POST',
       body: { poId: 'po_1' },
       idempotencyKey: 'idem_unauthorized_2',
       description: 'رسید دوم',
     }, scope);
+    const second = secondQueue[secondQueue.length - 1];
     const fetchMock = vi.fn(async () => response({ error: 'نشست معتبر نیست.' }, 401));
     vi.stubGlobal('fetch', fetchMock);
     const onAuthExpired = vi.fn();
