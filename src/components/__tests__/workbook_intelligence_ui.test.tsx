@@ -173,6 +173,10 @@ describe('Workbook intelligence modal', () => {
         sheetName: 'PO',
         regionId: 'region_1',
         headerRowNumber: 1,
+        columns: [
+          { column: 'A', header: 'نام' },
+          { column: 'B', header: 'تلفن' },
+        ],
       },
       totalDataRows: 40,
       returnedRows: 1,
@@ -228,6 +232,137 @@ describe('Workbook intelligence modal', () => {
     expect(screen.getByText(/فقط بخشی از ردیف‌ها نمایش داده شد/)).toBeTruthy();
     expect(screen.getByText(/هیچ داده‌ای وارد بریس نشده است/)).toBeTruthy();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('maps columns, stages a reviewable batch, and commits only after a separate explicit action', async () => {
+    const preview = {
+      source: {
+        fileName: 'inventory-control.xlsx',
+        fileSizeBytes: 1024,
+        sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        sheetName: 'PO',
+        regionId: 'region_1',
+        headerRowNumber: 1,
+        columns: [
+          { column: 'A', header: 'نام طرف‌حساب' },
+          { column: 'B', header: 'تلفن' },
+        ],
+      },
+      totalDataRows: 2,
+      returnedRows: 2,
+      maxRows: 25,
+      truncated: false,
+      rows: [
+        {
+          sourceRowNumber: 2,
+          sourceLocator: 'inventory-control.xlsx::PO!2',
+          cells: [
+            { column: 'A', header: 'نام طرف‌حساب', value: 'تأمین‌کننده الف', isFormula: false, cachedValueOnly: false, isError: false },
+            { column: 'B', header: 'تلفن', value: '09120000000', isFormula: false, cachedValueOnly: false, isError: false },
+          ],
+          warnings: [],
+        },
+        {
+          sourceRowNumber: 3,
+          sourceLocator: 'inventory-control.xlsx::PO!3',
+          cells: [
+            { column: 'A', header: 'نام طرف‌حساب', value: 'تأمین‌کننده ب', isFormula: false, cachedValueOnly: false, isError: false },
+            { column: 'B', header: 'تلفن', value: '09121111111', isFormula: false, cachedValueOnly: false, isError: false },
+          ],
+          warnings: [],
+        },
+      ],
+      warnings: [],
+    };
+    const staged = {
+      batchId: 'imp_batch_1',
+      kind: 'parties',
+      status: 'staged',
+      totalRows: 2,
+      readyRows: 1,
+      duplicateRows: 1,
+      invalidRows: 0,
+      previewRowsTruncated: false,
+      previewRows: [{
+        rowIndex: 1,
+        name: 'تأمین‌کننده الف',
+        status: 'ready',
+        warnings: [],
+        errors: [],
+        sourceLocator: 'inventory-control.xlsx::PO!2',
+        confidence: { mappingMethod: 'user-confirmed', mappingConfidence: 1 },
+      }],
+    };
+    const committed = {
+      batchId: 'imp_batch_1',
+      status: 'committed',
+      importedCount: 1,
+      duplicatesSkipped: 1,
+      invalidSkipped: 0,
+      reviewRequiredCount: 0,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const request = JSON.parse(String(init?.body ?? '{}'));
+      if (url.endsWith('/rows-preview')) return response(preview, true);
+      if (url.endsWith('/rows-stage')) {
+        expect(request.kind).toBe('parties');
+        expect(request.mapping).toMatchObject({ nameColumn: 'A', phoneColumn: 'B' });
+        expect(request.partyType).toBe('supplier');
+        expect(request.expectedSha256).toBe('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+        expect(new Headers(init?.headers).get('Idempotency-Key')).toContain('beris-xlsx-stage');
+        return response(staged, true);
+      }
+      if (url.endsWith('/commit')) {
+        expect(url).toBe('/api/onboarding/import/imp_batch_1/commit');
+        expect(new Headers(init?.headers).get('Idempotency-Key')).toBe('beris-xlsx-commit:imp_batch_1');
+        return response(committed, true);
+      }
+      expect(url).toBe('/api/ai/workbooks/analyze');
+      expect(request.confirmExternalAnalysis).toBe(true);
+      return response(analysis);
+    });
+    const onImportComplete = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <WorkbookIntelligenceModal
+          open
+          token="test-token"
+          isOffline={false}
+          onClose={vi.fn()}
+          onImportComplete={onImportComplete}
+        />
+      </I18nContext.Provider>
+    );
+
+    const file = new File(['workbook bytes'], 'inventory-control.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
+    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
+    fireEvent.click(screen.getByRole('button', { name: 'تحلیل هوشمند فایل' }));
+
+    expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();
+    fireEvent.click(screen.getAllByRole('button', { name: 'نمایش ردیف‌های واقعی' })[0]);
+    expect(await screen.findByText('تأمین‌کننده الف')).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText('نوع داده مقصد'), { target: { value: 'parties' } });
+    fireEvent.change(screen.getByLabelText('ستون نام'), { target: { value: 'A' } });
+    fireEvent.change(screen.getByLabelText('ستون تلفن'), { target: { value: 'B' } });
+    fireEvent.click(screen.getByRole('button', { name: 'آماده‌سازی بسته ورود' }));
+
+    expect(await screen.findByText('بسته آماده بررسی')).toBeTruthy();
+    expect(screen.getByText('imp_batch_1')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(onImportComplete).not.toHaveBeenCalled();
+    const commitButton = screen.getByRole('button', { name: 'تأیید و ثبت قطعی ردیف‌های آماده' });
+    expect((commitButton as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(commitButton);
+    expect(await screen.findByText('ثبت قطعی انجام شد')).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(onImportComplete).toHaveBeenCalledTimes(1);
   });
 
   it('rejects legacy XLS before sending it to the server', async () => {
