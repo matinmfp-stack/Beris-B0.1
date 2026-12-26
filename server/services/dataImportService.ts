@@ -263,14 +263,22 @@ export function stageOnboardingImportTx(
   if (params.rows.length > MAX_IMPORT_ROWS) {
     throw new HttpServiceError(413, `حداکثر ${MAX_IMPORT_ROWS.toLocaleString('en-US')} ردیف در هر بسته ورود مجاز است.`);
   }
+  if (params.rowMetadata !== undefined && (
+    !Array.isArray(params.rowMetadata) || params.rowMetadata.length !== params.rows.length
+  )) {
+    throw new HttpServiceError(400, 'تعداد اطلاعات منبع هر ردیف باید دقیقاً با تعداد ردیف‌های ورود برابر باشد.');
+  }
 
   return runInTransaction(db, () => {
     const batchId = genId('imp');
     const nowIso = new Date().toISOString();
     const sourceName = cleanText(params.sourceName, 180) || 'onboarding-import';
     const sourceFormat = cleanText(params.sourceFormat, 40) || 'normalized-json';
+    const provenanceRows = params.rows.map((_, index) =>
+      normalizeImportProvenance(params.rowMetadata?.[index], sourceName, index + 1)
+    );
     const sourceHash = createHash('sha256')
-      .update(JSON.stringify({ kind: params.kind, rows: params.rows, rowMetadata: params.rowMetadata ?? [] }))
+      .update(JSON.stringify({ kind: params.kind, rows: params.rows, rowMetadata: provenanceRows }))
       .digest('hex');
 
     const existingParties = params.kind === 'parties'
@@ -357,7 +365,7 @@ export function stageOnboardingImportTx(
       const rowIndex = index + 1;
       const result = normalizeImportRow(params.kind, raw, rowIndex, batchId);
       const normalized = result.normalized;
-      const provenance = normalizeImportProvenance(params.rowMetadata?.[index], sourceName, rowIndex);
+      const provenance = provenanceRows[index];
       result.warnings.push(...provenance.warnings.filter((warning) => !result.warnings.includes(warning)));
       let matchedEntityId: string | null = null;
       let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
