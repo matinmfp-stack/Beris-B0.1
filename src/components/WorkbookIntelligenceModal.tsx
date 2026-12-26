@@ -56,6 +56,7 @@ interface WorkbookRegionRowsPreview {
     sheetName: string;
     regionId: string;
     headerRowNumber: number;
+    columns: Array<{ column: string; header: string }>;
   };
   totalDataRows: number;
   returnedRows: number;
@@ -75,6 +76,33 @@ interface WorkbookRegionRowsPreview {
     warnings: string[];
   }>;
   warnings: string[];
+}
+interface WorkbookStageResult {
+  batchId: string;
+  kind: 'parties' | 'products';
+  status: 'staged';
+  totalRows: number;
+  readyRows: number;
+  duplicateRows: number;
+  invalidRows: number;
+  previewRowsTruncated?: boolean;
+  previewRows: Array<{
+    rowIndex: number;
+    name: string;
+    status: string;
+    warnings: string[];
+    errors: string[];
+    sourceLocator: string;
+    confidence: Record<string, unknown> | null;
+  }>;
+}
+interface WorkbookCommitResult {
+  batchId: string;
+  status: 'committed';
+  importedCount: number;
+  duplicatesSkipped: number;
+  invalidSkipped: number;
+  reviewRequiredCount: number;
 }
 interface WorkbookInterpretation {
   summaryFa: string;
@@ -127,6 +155,7 @@ interface Props {
   token: string | null;
   isOffline: boolean;
   onClose: () => void;
+  onImportComplete?: () => void | Promise<void>;
 }
 
 const MAX_FILE_BYTES = 9 * 1024 * 1024;
@@ -152,7 +181,7 @@ function formatCount(value: number): string {
   return toPersianDigits(value.toLocaleString('en-US'));
 }
 
-export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: Props) {
+export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onImportComplete }: Props) {
   const { t } = useI18n();
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -163,6 +192,16 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
   const [previewingRegion, setPreviewingRegion] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState('');
   const [rowPreview, setRowPreview] = useState<WorkbookRegionRowsPreview | null>(null);
+  const [importKind, setImportKind] = useState<'parties' | 'products'>('products');
+  const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
+  const [partyType, setPartyType] = useState<'customer' | 'supplier' | 'both'>('supplier');
+  const [amountUnit, setAmountUnit] = useState<'rial' | 'toman'>('toman');
+  const [stageBusy, setStageBusy] = useState(false);
+  const [stageError, setStageError] = useState('');
+  const [stageResult, setStageResult] = useState<WorkbookStageResult | null>(null);
+  const [commitBusy, setCommitBusy] = useState(false);
+  const [commitError, setCommitError] = useState('');
+  const [commitResult, setCommitResult] = useState<WorkbookCommitResult | null>(null);
 
   const chooseFile = (selected: File | undefined) => {
     if (!selected) return;
@@ -170,6 +209,11 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     setResult(null);
     setRowPreview(null);
     setPreviewError('');
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     setConsent(false);
     if (!/\.xlsx$/i.test(selected.name)) {
       setFile(null);
@@ -222,6 +266,11 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     setPreviewingRegion(key);
     setPreviewError('');
     setRowPreview(null);
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     try {
       const workbookDataUrl = await readAsDataUrl(file);
       const normalizedDataUrl = workbookDataUrl.replace(
@@ -253,12 +302,109 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
     }
   };
 
+  const setMappingField = (field: string, value: string) => {
+    setColumnMapping((current) => ({ ...current, [field]: value }));
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+  };
+
+  const stageMappedRows = async () => {
+    if (!file || !token || !result || !rowPreview || isOffline || stageBusy || rowPreview.totalDataRows > 5_000) return;
+    setStageBusy(true);
+    setStageError('');
+    setCommitError('');
+    setStageResult(null);
+    setCommitResult(null);
+    try {
+      const workbookDataUrl = (await readAsDataUrl(file)).replace(
+        /^data:application\/octet-stream;base64,/,
+        'data:' + XLSX_MIME + ';base64,'
+      );
+      const mappingFingerprint = Object.entries(columnMapping)
+        .filter(([, value]) => Boolean(value))
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([field, column]) => field + '=' + column)
+        .join(',');
+      const idempotencyKey = [
+        'beris-xlsx-stage-v1',
+        file.name,
+        file.lastModified,
+        rowPreview.source.sha256,
+        rowPreview.source.sheetName,
+        rowPreview.source.regionId,
+        importKind,
+        mappingFingerprint,
+        importKind === 'parties' ? partyType : amountUnit,
+      ].join(':');
+      const response = await fetch('/api/ai/workbooks/rows-stage', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({
+          workbookDataUrl,
+          sourceName: file.name,
+          sheetName: rowPreview.source.sheetName,
+          regionId: rowPreview.source.regionId,
+          expectedSha256: result.evidence.sha256,
+          kind: importKind,
+          mapping: columnMapping,
+          partyType: importKind === 'parties' ? partyType : undefined,
+          amountUnit: importKind === 'products' ? amountUnit : undefined,
+          idempotencyKey,
+        }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'آماده‌سازی بسته ورود ناموفق بود.');
+      setStageResult(payload as WorkbookStageResult);
+    } catch (err) {
+      setStageError(err instanceof Error ? err.message : 'خطای نامشخص در آماده‌سازی بسته ورود.');
+    } finally {
+      setStageBusy(false);
+    }
+  };
+
+  const commitStagedRows = async () => {
+    if (!token || !stageResult || stageResult.readyRows < 1 || commitBusy || stageResult.status !== 'staged') return;
+    setCommitBusy(true);
+    setCommitError('');
+    try {
+      const idempotencyKey = 'beris-xlsx-commit:' + stageResult.batchId;
+      const response = await fetch('/api/onboarding/import/' + encodeURIComponent(stageResult.batchId) + '/commit', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + token,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+        },
+        body: JSON.stringify({ idempotencyKey }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(payload.error || 'ثبت قطعی بسته ورود ناموفق بود.');
+      setCommitResult(payload as WorkbookCommitResult);
+      await onImportComplete?.();
+    } catch (err) {
+      setCommitError(err instanceof Error ? err.message : 'خطای نامشخص در ثبت قطعی بسته.');
+    } finally {
+      setCommitBusy(false);
+    }
+  };
+
   const reset = () => {
     setFile(null);
     setConsent(false);
     setResult(null);
     setRowPreview(null);
     setPreviewError('');
+    setStageResult(null);
+    setStageError('');
+    setCommitResult(null);
+    setCommitError('');
+    setColumnMapping({});
     setError('');
     if (inputRef.current) inputRef.current.value = '';
   };
@@ -272,7 +418,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
       title={t('هوش مصنوعی و فهم فایل Excel', 'AI Workbook Intelligence')}
       subtitle={t('به‌جای یک import ساده، ساختار و منطق فایل را کشف می‌کنیم.', 'Discover the workbook structure and logic before migrating any data.')}
       onClose={() => {
-        if (!busy) onClose();
+        if (!busy && !stageBusy && !commitBusy) onClose();
       }}
       maxWidthClass="max-w-[1100px]"
     >
@@ -553,6 +699,266 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
               </GlassCard>
             ) : null}
 
+            {rowPreview ? (
+              <GlassCard className="p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold">{t('نگاشت دستی ستون‌ها و آماده‌سازی ورود', 'Map columns and stage import')}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-5">
+                    {t('هر فیلد را به ستون درست وصل کن. پیشنهاد هوش مصنوعی به‌تنهایی مبنای ورود نیست؛ نگاشت را خودت تأیید می‌کنی.', 'Map each destination field to the correct source column. AI suggestions alone are not used as import instructions; you confirm the mapping.')}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold">{t('نوع داده مقصد', 'Destination data type')}</span>
+                    <select
+                      aria-label={t('نوع داده مقصد', 'Destination data type')}
+                      value={importKind}
+                      disabled={stageBusy || Boolean(stageResult)}
+                      onChange={(event) => {
+                        setImportKind(event.target.value as 'parties' | 'products');
+                        setColumnMapping({});
+                        setStageResult(null);
+                        setCommitResult(null);
+                      }}
+                      className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                    >
+                      <option value="products">{t('کالاها', 'Products')}</option>
+                      <option value="parties">{t('طرف‌حساب‌ها', 'Parties')}</option>
+                    </select>
+                  </label>
+                  {importKind === 'parties' ? (
+                    <label className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold">{t('نوع طرف‌حساب', 'Party type')}</span>
+                      <select
+                        aria-label={t('نوع طرف‌حساب', 'Party type')}
+                        value={partyType}
+                        disabled={stageBusy || Boolean(stageResult)}
+                        onChange={(event) => setPartyType(event.target.value as 'customer' | 'supplier' | 'both')}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                      >
+                        <option value="customer">{t('مشتری', 'Customer')}</option>
+                        <option value="supplier">{t('تأمین‌کننده', 'Supplier')}</option>
+                        <option value="both">{t('هر دو', 'Both')}</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold">{t('واحد مبلغ', 'Amount unit')}</span>
+                      <select
+                        aria-label={t('واحد مبلغ', 'Amount unit')}
+                        value={amountUnit}
+                        disabled={stageBusy || Boolean(stageResult)}
+                        onChange={(event) => setAmountUnit(event.target.value as 'rial' | 'toman')}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                      >
+                        <option value="rial">{t('ریال', 'Rial')}</option>
+                        <option value="toman">{t('تومان', 'Toman')}</option>
+                      </select>
+                    </label>
+                  )}
+                  <label className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold">{t('ستون نام *', 'Name column *')}</span>
+                    <select
+                      aria-label={t('ستون نام', 'Name column')}
+                      value={columnMapping.nameColumn ?? ''}
+                      disabled={stageBusy || Boolean(stageResult)}
+                      onChange={(event) => setMappingField('nameColumn', event.target.value)}
+                      className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                    >
+                      <option value="">{t('انتخاب ستون', 'Select a column')}</option>
+                      {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                    </select>
+                  </label>
+                  {importKind === 'parties' ? (
+                    <>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون تلفن (اختیاری)', 'Phone column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون تلفن', 'Phone column')}
+                          value={columnMapping.phoneColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('phoneColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون شناسه ملی/اقتصادی (اختیاری)', 'National/economic ID (optional)')}</span>
+                        <select
+                          aria-label={t('ستون شناسه ملی/اقتصادی', 'National/economic ID column')}
+                          value={columnMapping.nationalIdColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('nationalIdColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون کد کالا (اختیاری)', 'SKU column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون کد کالا', 'SKU column')}
+                          value={columnMapping.skuColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('skuColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون واحد کالا (اختیاری)', 'Unit column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون واحد کالا', 'Unit column')}
+                          value={columnMapping.unitColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('unitColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون قیمت فروش *', 'Sale price column *')}</span>
+                        <select
+                          aria-label={t('ستون قیمت فروش', 'Sale price column')}
+                          value={columnMapping.unitPriceColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('unitPriceColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('انتخاب ستون', 'Select a column')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون بهای خرید (اختیاری)', 'Cost price (optional)')}</span>
+                        <select
+                          aria-label={t('ستون بهای خرید', 'Cost price column')}
+                          value={columnMapping.costPriceColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('costPriceColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون موجودی فعلی (اختیاری، بررسی جداگانه)', 'Stock quantity (optional, review only)')}</span>
+                        <select
+                          aria-label={t('ستون موجودی فعلی', 'Stock quantity column')}
+                          value={columnMapping.stockQtyColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('stockQtyColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                </div>
+                {importKind === 'products' ? (
+                  <p className="text-[10px] text-[var(--text-secondary)] leading-5">
+                    {t('موجودی فعلی از این مسیر ثبت نمی‌شود؛ هر مقدار موجودی فقط برای بررسی بعدی نگه داشته می‌شود. ثبت موجودی افتتاحیه گردش انبار جداگانه می‌خواهد.', 'Stock is not posted through this path. Any supplied quantity is only for later review; opening stock requires a separate warehouse-opening workflow.')}
+                  </p>
+                ) : null}
+                {rowPreview.totalDataRows > 5_000 ? (
+                  <p role="alert" className="text-xs text-[var(--status-danger)]">{t('این جدول بیش از ۵۰۰۰ ردیف دارد؛ ابتدا آن را به بخش‌های کوچک‌تر تقسیم کن.', 'This table exceeds 5,000 rows. Split it into smaller regions before staging.')}</p>
+                ) : null}
+                {stageError ? <p role="alert" className="text-xs text-[var(--status-danger)]">{stageError}</p> : null}
+                <button
+                  type="button"
+                  onClick={() => void stageMappedRows()}
+                  disabled={
+                    !file || !token || isOffline || stageBusy || Boolean(stageResult) ||
+                    !columnMapping.nameColumn ||
+                    (importKind === 'products' && !columnMapping.unitPriceColumn) ||
+                    rowPreview.totalDataRows < 1 || rowPreview.totalDataRows > 5_000
+                  }
+                  className="min-h-[42px] w-full rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45"
+                >
+                  {stageBusy ? <><LoaderCircle className="w-4 h-4 animate-spin" />{t('در حال آماده‌سازی…', 'Preparing…')}</> : t('آماده‌سازی بسته ورود', 'Prepare import batch')}
+                </button>
+                <p className="text-[10px] text-[var(--text-secondary)]">
+                  {t('این دکمه فقط بسته‌ی قابل بررسی می‌سازد. ثبت قطعی در مرحله‌ای جداگانه و با تأیید صریح انجام می‌شود.', 'This creates a reviewable batch only. Final commit is a separate step requiring explicit confirmation.')}
+                </p>
+                {stageResult ? (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold">{t('بسته آماده بررسی', 'Staged batch ready for review')}</h4>
+                      {!commitResult ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageResult(null);
+                            setStageError('');
+                            setCommitError('');
+                          }}
+                          disabled={commitBusy}
+                          className="text-[10px] text-[var(--brand-primary)] font-semibold disabled:opacity-45"
+                        >
+                          {t('ویرایش نگاشت', 'Edit mapping')}
+                        </button>
+                      ) : null}
+                    </div>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('آماده', 'Ready')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.readyRows)}</p></div>
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('تکراری', 'Duplicate')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.duplicateRows)}</p></div>
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('نامعتبر', 'Invalid')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.invalidRows)}</p></div>
+                    </div>
+                    <p className="text-[10px] text-[var(--text-secondary)] break-all">Batch ID: {stageResult.batchId} · {formatCount(stageResult.totalRows)} {t('ردیف', 'rows')}</p>
+                    {stageResult.previewRows.map((row) => (
+                      <div key={row.sourceLocator} className="rounded-lg bg-[var(--bg-canvas)] p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] font-semibold">{row.name || '—'}</p>
+                          <span className="text-[9px] text-[var(--text-secondary)]">{row.status}</span>
+                        </div>
+                        <p className="text-[9px] text-[var(--text-tertiary)] break-all">{row.sourceLocator}</p>
+                        {row.warnings.map((warning) => <p key={warning} className="text-[9px] text-[var(--status-warning)]">{warning}</p>)}
+                        {row.errors.map((rowError) => <p key={rowError} className="text-[9px] text-[var(--status-danger)]">{rowError}</p>)}
+                      </div>
+                    ))}
+                    {stageResult.previewRowsTruncated ? <p className="text-[10px] text-[var(--status-warning)]">{t('فقط ۵۰ ردیف نخست در این پنجره نمایش داده شده‌اند؛ کل بسته در سرور ذخیره شده است.', 'Only the first 50 rows are shown here; the full batch is stored server-side.')}</p> : null}
+                    {commitError ? <p role="alert" className="text-xs text-[var(--status-danger)]">{commitError}</p> : null}
+                    {commitResult ? (
+                      <div role="status" className="rounded-lg bg-[var(--status-success)]/10 p-3 text-xs space-y-1">
+                        <p className="font-bold">{t('ثبت قطعی انجام شد', 'Import committed')}</p>
+                        <p>{formatCount(commitResult.importedCount)} {t('ردیف ثبت شد', 'rows imported')}</p>
+                        <p className="text-[10px] text-[var(--text-secondary)]">
+                          {formatCount(commitResult.duplicatesSkipped)} {t('تکراری رد شد', 'duplicates skipped')} · {formatCount(commitResult.invalidSkipped)} {t('نامعتبر رد شد', 'invalid rows skipped')}
+                        </p>
+                        {commitResult.reviewRequiredCount > 0 ? (
+                          <p className="text-[10px] text-[var(--status-warning)]">
+                            {formatCount(commitResult.reviewRequiredCount)} {t('کالا برای بررسی تکمیلی موجودی/بهای تمام‌شده علامت‌گذاری شد؛ موجودی افتتاحیه ثبت نشده است.', 'products flagged for follow-up on stock/cost; opening stock was not posted.')}
+                          </p>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void commitStagedRows()}
+                        disabled={!token || isOffline || commitBusy || stageResult.readyRows < 1}
+                        className="min-h-[42px] w-full rounded-xl border border-[var(--status-warning)] text-[var(--status-warning)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45"
+                      >
+                        {commitBusy ? <><LoaderCircle className="w-4 h-4 animate-spin" />{t('در حال ثبت قطعی…', 'Committing…')}</> : t('تأیید و ثبت قطعی ردیف‌های آماده', 'Confirm and commit ready rows')}
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+              </GlassCard>
+            ) : null}
+
             {interpretation?.dataRisks?.length ? (
               <GlassCard className="p-4 space-y-3">
                 <h3 className="text-sm font-bold flex items-center gap-2">
@@ -588,10 +994,10 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
             ) : null}
 
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={reset} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold">
+              <button type="button" onClick={reset} disabled={busy || stageBusy || commitBusy} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold disabled:opacity-45">
                 {t('تحلیل فایل دیگر', 'Analyze another workbook')}
               </button>
-              <button type="button" onClick={onClose} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold">
+              <button type="button" onClick={onClose} disabled={busy || stageBusy || commitBusy} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-45">
                 {t('بستن گزارش', 'Close report')}
               </button>
             </div>

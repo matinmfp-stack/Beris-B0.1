@@ -160,6 +160,10 @@ describe('Workbook structural intelligence parser', () => {
       sheetName: 'PO',
       regionId: 'region_1',
       headerRowNumber: 1,
+      columns: expect.arrayContaining([
+        { column: 'A', header: 'کد فاکتور' },
+        { column: 'B', header: 'شرح کالا' },
+      ]),
     });
     expect(preview.totalDataRows).toBe(2);
     expect(preview.rows.map((row) => row.sourceRowNumber)).toEqual([2, 3]);

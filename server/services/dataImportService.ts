@@ -42,20 +42,24 @@ export interface ImportRowProvenance {
   sourceLocator?: string;
   confidence?: Record<string, string | number | boolean | null>;
   warnings?: string[];
+  errors?: string[];
 }
 
 function normalizeImportProvenance(
   value: unknown,
   sourceName: string,
   rowIndex: number
-): { sourceLocator: string; confidenceJson: string | null; warnings: string[] } {
+): { sourceLocator: string; confidenceJson: string | null; warnings: string[]; errors: string[] } {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
-    return { sourceLocator: `${sourceName}#${rowIndex}`, confidenceJson: null, warnings: [] };
+    return { sourceLocator: `${sourceName}#${rowIndex}`, confidenceJson: null, warnings: [], errors: [] };
   }
   const source = value as Record<string, unknown>;
   const sourceLocator = cleanText(source.sourceLocator, 500) || `${sourceName}#${rowIndex}`;
   const warnings = Array.isArray(source.warnings)
     ? [...new Set(source.warnings.filter((item): item is string => typeof item === 'string').map((item) => cleanText(item, 180)).filter(Boolean))].slice(0, 12)
+    : [];
+  const errors = Array.isArray(source.errors)
+    ? [...new Set(source.errors.filter((item): item is string => typeof item === 'string').map((item) => cleanText(item, 180)).filter(Boolean))].slice(0, 12)
     : [];
   const confidence: Record<string, string | number | boolean | null> = {};
   if (source.confidence && typeof source.confidence === 'object' && !Array.isArray(source.confidence)) {
@@ -71,6 +75,7 @@ function normalizeImportProvenance(
     sourceLocator,
     confidenceJson: Object.keys(confidence).length ? JSON.stringify(confidence) : null,
     warnings,
+    errors,
   };
 }
 
@@ -367,10 +372,11 @@ export function stageOnboardingImportTx(
       const normalized = result.normalized;
       const provenance = provenanceRows[index];
       result.warnings.push(...provenance.warnings.filter((warning) => !result.warnings.includes(warning)));
+      result.errors.push(...provenance.errors.filter((error) => !result.errors.includes(error)));
       let matchedEntityId: string | null = null;
       let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
 
-      if (normalized && params.kind === 'parties') {
+      if (status === 'ready' && normalized && params.kind === 'parties') {
         const party = normalized as NormalizedPartyRow;
         const normalizedName = normalizePersianText(party.name);
         const duplicateId = partyNames.get(normalizedName) ?? (party.phone ? partyPhones.get(party.phone) : undefined);
@@ -383,7 +389,7 @@ export function stageOnboardingImportTx(
           seenNames.add(normalizedName);
           if (party.phone) seenSecondary.add(party.phone);
         }
-      } else if (normalized && params.kind === 'products') {
+      } else if (status === 'ready' && normalized && params.kind === 'products') {
         const product = normalized as NormalizedProductRow;
         const normalizedName = normalizePersianText(product.name);
         const normalizedSku = product.sku.toLowerCase();
@@ -397,7 +403,7 @@ export function stageOnboardingImportTx(
           seenNames.add(normalizedName);
           seenSecondary.add(normalizedSku);
         }
-      } else if (normalized && params.kind === 'bank_statements') {
+      } else if (status === 'ready' && normalized && params.kind === 'bank_statements') {
         const statement = normalized as NormalizedBankStatementRow;
         const account = db.prepare(
           'SELECT id FROM bank_accounts WHERE id = ? AND business_id = ? AND active = 1'
