@@ -38,6 +38,42 @@ interface NormalizedBankStatementRow {
 
 type NormalizedImportRow = NormalizedPartyRow | NormalizedProductRow | NormalizedBankStatementRow;
 
+export interface ImportRowProvenance {
+  sourceLocator?: string;
+  confidence?: Record<string, string | number | boolean | null>;
+  warnings?: string[];
+}
+
+function normalizeImportProvenance(
+  value: unknown,
+  sourceName: string,
+  rowIndex: number
+): { sourceLocator: string; confidenceJson: string | null; warnings: string[] } {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return { sourceLocator: `${sourceName}#${rowIndex}`, confidenceJson: null, warnings: [] };
+  }
+  const source = value as Record<string, unknown>;
+  const sourceLocator = cleanText(source.sourceLocator, 500) || `${sourceName}#${rowIndex}`;
+  const warnings = Array.isArray(source.warnings)
+    ? [...new Set(source.warnings.filter((item): item is string => typeof item === 'string').map((item) => cleanText(item, 180)).filter(Boolean))].slice(0, 12)
+    : [];
+  const confidence: Record<string, string | number | boolean | null> = {};
+  if (source.confidence && typeof source.confidence === 'object' && !Array.isArray(source.confidence)) {
+    for (const [key, item] of Object.entries(source.confidence as Record<string, unknown>).slice(0, 12)) {
+      const cleanKey = cleanText(key, 60);
+      if (!cleanKey) continue;
+      if (item === null || typeof item === 'boolean') confidence[cleanKey] = item;
+      else if (typeof item === 'number' && Number.isFinite(item)) confidence[cleanKey] = item;
+      else if (typeof item === 'string') confidence[cleanKey] = cleanText(item, 100);
+    }
+  }
+  return {
+    sourceLocator,
+    confidenceJson: Object.keys(confidence).length ? JSON.stringify(confidence) : null,
+    warnings,
+  };
+}
+
 const MAX_IMPORT_ROWS = 5_000;
 
 function genId(prefix: string): string {
@@ -214,6 +250,7 @@ export function stageOnboardingImportTx(
     rows: unknown[];
     sourceName?: string;
     sourceFormat?: string;
+    rowMetadata?: ImportRowProvenance[];
   }
 ) {
   assertImportPermission(db, actor);
@@ -226,14 +263,22 @@ export function stageOnboardingImportTx(
   if (params.rows.length > MAX_IMPORT_ROWS) {
     throw new HttpServiceError(413, `حداکثر ${MAX_IMPORT_ROWS.toLocaleString('en-US')} ردیف در هر بسته ورود مجاز است.`);
   }
+  if (params.rowMetadata !== undefined && (
+    !Array.isArray(params.rowMetadata) || params.rowMetadata.length !== params.rows.length
+  )) {
+    throw new HttpServiceError(400, 'تعداد اطلاعات منبع هر ردیف باید دقیقاً با تعداد ردیف‌های ورود برابر باشد.');
+  }
 
   return runInTransaction(db, () => {
     const batchId = genId('imp');
     const nowIso = new Date().toISOString();
     const sourceName = cleanText(params.sourceName, 180) || 'onboarding-import';
     const sourceFormat = cleanText(params.sourceFormat, 40) || 'normalized-json';
+    const provenanceRows = params.rows.map((_, index) =>
+      normalizeImportProvenance(params.rowMetadata?.[index], sourceName, index + 1)
+    );
     const sourceHash = createHash('sha256')
-      .update(JSON.stringify({ kind: params.kind, rows: params.rows }))
+      .update(JSON.stringify({ kind: params.kind, rows: params.rows, rowMetadata: provenanceRows }))
       .digest('hex');
 
     const existingParties = params.kind === 'parties'
@@ -300,7 +345,7 @@ export function stageOnboardingImportTx(
         id, business_id, batch_id, row_index, source_locator, raw_json, normalized_json,
         status, warnings_json, errors_json, matched_entity_id, target_entity_id,
         confidence_json, created_at_iso, updated_at_iso
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`
     );
 
     let readyRows = 0;
@@ -312,12 +357,16 @@ export function stageOnboardingImportTx(
       status: ImportRowStatus;
       warnings: string[];
       errors: string[];
+      sourceLocator: string;
+      confidence: Record<string, string | number | boolean | null> | null;
     }> = [];
 
     params.rows.forEach((raw, index) => {
       const rowIndex = index + 1;
       const result = normalizeImportRow(params.kind, raw, rowIndex, batchId);
       const normalized = result.normalized;
+      const provenance = provenanceRows[index];
+      result.warnings.push(...provenance.warnings.filter((warning) => !result.warnings.includes(warning)));
       let matchedEntityId: string | null = null;
       let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
 
@@ -378,13 +427,14 @@ export function stageOnboardingImportTx(
         actor.businessId,
         batchId,
         rowIndex,
-        `${sourceName}#${rowIndex}`,
+        provenance.sourceLocator,
         JSON.stringify(raw ?? null),
         JSON.stringify(normalized),
         status,
         JSON.stringify(result.warnings),
         JSON.stringify(result.errors),
         matchedEntityId,
+        provenance.confidenceJson,
         nowIso,
         nowIso
       );
@@ -394,6 +444,8 @@ export function stageOnboardingImportTx(
         status,
         warnings: result.warnings,
         errors: result.errors,
+        sourceLocator: provenance.sourceLocator,
+        confidence: provenance.confidenceJson ? JSON.parse(provenance.confidenceJson) as Record<string, string | number | boolean | null> : null,
       });
     });
 
