@@ -122,7 +122,7 @@ describe('inline AI conversation', () => {
 
     const pendingQuestion = await screen.findByTestId('ai-inline-pending-question');
     expect(pendingQuestion.textContent).toContain(question);
-    expect(screen.getByTestId('ai-inline-conversation-hydration-status').textContent).toContain('در حال آماده‌سازی پاسخ');
+    expect(screen.getByTestId('ai-inline-response-loading').textContent).toContain('در حال بررسی داده‌های مجاز و آماده‌سازی پاسخ');
     expect(fetchMock.mock.calls.some(([input]) => String(input) === '/api/ai/advisor')).toBe(false);
 
     await act(async () => {
