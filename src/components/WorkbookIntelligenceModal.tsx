@@ -109,6 +109,7 @@ interface WorkbookAnalysisResult {
   createdAtIso: string;
   evidence: {
     fileSizeBytes: number;
+    sha256: string;
     workbookDateSystem: '1900' | '1904' | 'unknown';
     sheetCount: number;
     estimatedDataRows: number;
@@ -238,6 +239,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose }: P
           sourceName: file.name,
           sheetName,
           regionId,
+          expectedSha256: result?.evidence.sha256,
           maxRows: 25,
         }),
       });
