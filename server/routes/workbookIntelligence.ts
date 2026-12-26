@@ -142,7 +142,7 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
     requireRole(['owner', 'accountant']),
     previewLimiter,
     (req: AuthenticatedRequest, res) => {
-      const { workbookDataUrl, sourceName, sheetName, regionId, maxRows } = req.body ?? {};
+      const { workbookDataUrl, sourceName, sheetName, regionId, maxRows, expectedSha256 } = req.body ?? {};
       if (typeof workbookDataUrl !== 'string' || workbookDataUrl.length > 13_000_000) {
         res.status(413).json({ error: 'فایل Excel معتبر نیست یا از سقف حجم مجاز بیشتر است.' });
         return;
@@ -153,6 +153,10 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
       }
       if (typeof sheetName !== 'string' || !sheetName.trim() || typeof regionId !== 'string' || !regionId.trim()) {
         res.status(400).json({ error: 'شیت و ناحیه جدول برای پیش‌نمایش باید مشخص شوند.' });
+        return;
+      }
+      if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(expectedSha256)) {
+        res.status(400).json({ error: 'برای تطبیق پیش‌نمایش با فایل تحلیل‌شده، شناسه معتبر فایل لازم است.' });
         return;
       }
       const match = workbookDataUrl.match(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,([A-Za-z0-9+/=]+)$/);
@@ -179,6 +183,22 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
           regionId.trim(),
           Number(maxRows ?? 25)
         );
+        if (preview.source.sha256 !== expectedSha256.toLowerCase()) {
+          res.status(409).json({ error: 'فایل انتخاب‌شده با نسخه‌ای که تحلیل شده یکسان نیست؛ فایل را دوباره تحلیل کنید.' });
+          return;
+        }
+        const session = req.session!;
+        appendAuditLog({
+          businessId: session.businessId,
+          userId: session.userId,
+          userName: session.name,
+          userRole: session.role,
+          action: 'مشاهده پیش‌نمایش ردیف‌های Workbook',
+          targetType: 'ai_workbook_row_preview',
+          targetId: preview.source.sha256 + ':' + sheetName.trim() + ':' + regionId.trim(),
+          summary: 'پیش‌نمایش ' + preview.returnedRows + ' ردیف از ' + preview.totalDataRows +
+            ' ردیف فایل ' + cleanName + '، شیت ' + sheetName.trim() + '، ناحیه ' + regionId.trim(),
+        });
         res.json(preview);
       } catch (error) {
         res.status(400).json({
