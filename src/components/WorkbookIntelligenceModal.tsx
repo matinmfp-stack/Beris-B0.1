@@ -329,6 +329,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
         .join(',');
       const idempotencyKey = [
         'beris-xlsx-stage-v1',
+        file.name,
         file.lastModified,
         rowPreview.source.sha256,
         rowPreview.source.sheetName,
@@ -894,7 +895,23 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
                 </p>
                 {stageResult ? (
                   <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] p-3">
-                    <h4 className="text-xs font-bold">{t('بسته آماده بررسی', 'Staged batch ready for review')}</h4>
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-bold">{t('بسته آماده بررسی', 'Staged batch ready for review')}</h4>
+                      {!commitResult ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageResult(null);
+                            setStageError('');
+                            setCommitError('');
+                          }}
+                          disabled={commitBusy}
+                          className="text-[10px] text-[var(--brand-primary)] font-semibold disabled:opacity-45"
+                        >
+                          {t('ویرایش نگاشت', 'Edit mapping')}
+                        </button>
+                      ) : null}
+                    </div>
                     <div className="grid grid-cols-3 gap-2">
                       <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('آماده', 'Ready')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.readyRows)}</p></div>
                       <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('تکراری', 'Duplicate')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.duplicateRows)}</p></div>
@@ -977,7 +994,7 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
             ) : null}
 
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={reset} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold">
+              <button type="button" onClick={reset} disabled={busy || stageBusy || commitBusy} className="min-h-[40px] px-4 rounded-xl border border-[var(--border-hairline)] text-xs font-semibold disabled:opacity-45">
                 {t('تحلیل فایل دیگر', 'Analyze another workbook')}
               </button>
               <button type="button" onClick={onClose} disabled={busy || stageBusy || commitBusy} className="min-h-[40px] px-4 rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold disabled:opacity-45">
