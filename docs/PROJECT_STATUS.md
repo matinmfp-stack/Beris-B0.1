@@ -8,13 +8,15 @@
 
 ## وضعیت تأییدشده روی main
 
-- آخرین commit پیاده‌سازی تأییدشده روی `main`: `17444c47258620a7f66bb8a7938d062608317cd0`
-- عنوان: `feat(ai): search historical document archive from assistant`
-- Pull Request شماره 37 با روش squash ادغام شده است: https://github.com/matinmfp-stack/Beris-B0.1/pull/37
-- CI مربوط به PR شماره 37 روی SHA نهایی `48b03d33b27e3a9b9e5c50d7e882eea93367e3dd` موفق شده است؛ هر سه مرحله TypeScript، تست‌های خودکار و Production Build پاس شده‌اند: https://github.com/matinmfp-stack/Beris-B0.1/actions/runs/51925507300
-- اجرای CI پس از ادغام روی خود `main` با SHA برابر `17444c4` در زمان این بازبینی در حال اجرا بود؛ وضعیت نهایی را پیش از هر انتشار یا ادغام بعدی دوباره بررسی کنید: https://github.com/matinmfp-stack/Beris-B0.1/actions/runs/51925634402
-- PR شماره 36 نیز پیش‌تر رفتار AI Dock را اصلاح کرد تا پرسش کاربر تا زمان بارگذاری تاریخچه گفتگو گم یا پنهان نشود: https://github.com/matinmfp-stack/Beris-B0.1/pull/36
-- PR شماره 35 نیز اصلاح نگهداری تغییرات صف آفلاین هنگام انقضای نشست را وارد `main` کرده است.
+- آخرین commit روی `main` در زمان این بازبینی: `ff30bbef9cf9ad677ccd61d3923465fb7d736729`
+- عنوان: `feat(workbook): preview source-traced Excel rows`
+- PR شماره 39 با روش squash ادغام شده است: https://github.com/matinmfp-stack/Beris-B0.1/pull/39
+- CI مربوط به PR شماره 39 روی SHA نهایی `d19c492f3679e6bc5a71b2501cd908ba324a4227` موفق شده است؛ TypeScript، تمام تست‌های خودکار و Production Build پاس شده‌اند: https://github.com/matinmfp-stack/Beris-B0.1/actions/runs/51926307399
+- CI پس از ادغام PR39 روی خود `main` با SHA برابر `ff30bbef` در زمان این بازبینی در حال اجرا بود؛ پیش از هر انتشار یا ادغام بعدی وضعیت نهایی را بررسی کنید: https://github.com/matinmfp-stack/Beris-B0.1/actions/runs/51926497258
+- PR شماره 38، به‌روزرسانی مستند وضعیت و راهنمای ادامه پروژه را وارد `main` کرد: https://github.com/matinmfp-stack/Beris-B0.1/pull/38
+- PR شماره 37 قابلیت جست‌وجوی امن آرشیو تاریخی را وارد `main` کرد: https://github.com/matinmfp-stack/Beris-B0.1/pull/37
+- PR شماره 36 رفتار AI Dock را اصلاح کرد تا پرسش کاربر هنگام بارگذاری تاریخچه گفتگو پنهان نشود: https://github.com/matinmfp-stack/Beris-B0.1/pull/36
+- PR شماره 35 اصلاح نگهداری تغییرات صف آفلاین هنگام انقضای نشست را وارد `main` کرد.
 
 ## مرحله تکمیل‌شده: جست‌وجوی آرشیو اسناد تاریخی
 
@@ -36,7 +38,45 @@ PR شماره 37 این اجزا را اضافه کرد:
 3. این ابزار هیچ سند مالی یا انباری ثبت نمی‌کند و هیچ تغییری در داده‌های عملیاتی ایجاد نمی‌کند.
 4. ورود داده از آرشیو باید در مرحله‌ای جدا، با preview، کنترل تکراری‌ها، SourceTrace، اعتبارسنجی قطعی و تأیید انسانی انجام شود.
 
-## مرحله کاری بعدی: فهم معنایی و مهاجرت کنترل‌شده Workbook/Excel
+## مرحله تکمیل‌شده: پیش‌نمایش ردیف‌های واقعی Excel با SourceTrace
+
+PR شماره 39 با CI سبز ادغام شد: https://github.com/matinmfp-stack/Beris-B0.1/pull/39
+
+- در `server/ai/workbookIntelligence.ts` تابع `extractWorkbookRegionRows` به parser موجود اضافه شده است؛ parser موازی جدید ساخته نشده.
+- ردیف‌های واقعی یک ناحیه/جدول انتخابی از شیت XLSX به‌صورت محلی استخراج می‌شوند و جدول‌های کنار هم با هم مخلوط نمی‌شوند.
+- هر ردیف شماره سطر، نام فایل، نام شیت، شناسه ناحیه و locator قابل ردیابی مانند `inventory-control.xlsx::PO!2` دارد؛ SHA-256 فایل هم برگردانده می‌شود.
+- endpoint امن `POST /api/ai/workbooks/rows-preview` فقط برای مالک/حسابدار فعال است، rate limit دارد، hash فایل را با نتیجه تحلیل قبلی تطبیق می‌دهد و رخداد مشاهده را audit می‌کند.
+- UI در `WorkbookIntelligenceModal` امکان دیدن حداکثر ۲۵ ردیف واقعی را می‌دهد. پیش‌نمایش فقط‌خواندنی است و هیچ ردیفی وارد انبار یا حسابداری نمی‌شود.
+- فرمول‌ها اجرا یا محاسبه مجدد نمی‌شوند؛ فقط مقدار cache‌شده نمایش داده می‌شود و وضعیت فرمول/خطا هشدار می‌گیرد. فایل اصلی در این مرحله روی سرور ذخیره نمی‌شود و ردیف‌های preview نیز در دیتابیس persist نمی‌شوند.
+- تست parser و UI برای SourceTrace، جداسازی ناحیه‌ها، محدودیت تعداد ردیف، cache فرمول و مسیر واقعی preview اضافه شده‌اند.
+
+## مرحله کاری بعدی: نگاشت ستون‌ها و staging امن داده‌های Workbook
+
+زیرساخت موجود را دوباره استفاده کنید؛ parser یا سیستم Import موازی نسازید. هدف مرحله بعدی «تبدیل کنترل‌شده ردیف‌های انتخاب‌شده به بسته staging قابل بررسی» است، نه ثبت مستقیم سند مالی.
+
+فایل‌ها و قابلیت‌های موجود:
+
+- `server/ai/workbookIntelligence.ts`: parser محلی XLSX، محدودیت حجم/ZIP/XML، شناسایی شیت/ناحیه/ستون/ردیف، استخراج preview ردیف واقعی و SourceTrace.
+- `server/routes/workbookIntelligence.ts`: endpoint تحلیل Workbook و endpoint محلی preview ردیف؛ هر دو فقط برای owner/accountant.
+- `src/components/WorkbookIntelligenceModal.tsx`: انتخاب XLSX، رضایت صریح برای تحلیل خارجی ساختار، گزارش شیت‌ها و دکمه preview ردیف‌ها.
+- `server/services/dataImportService.ts`: pipeline staging/commit موجود برای `parties`، `products` و `bank_statements` با dedup، اعتبارسنجی، audit و مجوز.
+- `server.ts`: endpointهای اصلی `POST /api/onboarding/import/prepare` برای staging و `POST /api/onboarding/import/:batchId/commit` برای commit تأییدشده؛ مسیر قدیمی `POST /api/onboarding/import` را برای مهاجرت تاریخی استفاده نکنید چون stage و commit را یک‌جا انجام می‌دهد.
+- تست‌ها: `server/ai/__tests__/workbookIntelligence.test.ts`، `src/components/__tests__/workbook_intelligence_ui.test.tsx` و `src/components/__tests__/data_import_staging.test.ts`.
+
+گام‌های بعدی:
+
+1. UI برای انتخاب ناحیه جدول و نگاشت دستی ستون‌های منبع به schemaهای قطعی Beris اضافه شود؛ پیشنهاد AI فقط پیشنهاد باشد و هر نگاشت با confidence و منبع نشان داده شود. کاربر باید بتواند mapping را اصلاح کند.
+2. در این فاز فقط entityهای دارای schema قطعی موجود قابل staging باشند: طرف‌حساب‌ها، کالاها و صورت‌حساب بانکی. فاکتور خرید/فروش و دفتر تاریخی مشتری/تأمین‌کننده هنوز به schema/گردش کار جداگانه و کنترل مالی نیاز دارند؛ آن‌ها را به‌زور داخل این سه نوع جا ندهید.
+3. تبدیل مقدارها deterministic باشد: ارقام فارسی/عربی به ASCII، مبلغ به integer Rial با قواعد صریح واحد/ارز، تاریخ بر اساس تقویم و سیستم تاریخ Excel با اعتبارسنجی. هر مقدار مبهم، serial date نامطمئن، فرمول بدون cache یا confidence پایین به «نیازمند بررسی» برود، نه اینکه مدل حدس بزند.
+4. `dataImportService` را توسعه دهید تا برای هر ردیف locator اصلی فایل/شیت/سطر، SHA-256، regionId، confidence و warnings را در staging حفظ کند. SourceTrace نباید در تبدیل به `sourceName#rowIndex` از بین برود؛ schema را سازگار و با migration/تست ارتقا دهید.
+5. نتیجه مرحله prepare باید preview قابل بررسی با تفکیک ready، duplicate، invalid و review-required داشته باشد. از endpoint `/api/onboarding/import/prepare` استفاده کنید و برای هر دسته audit و idempotency را حفظ کنید.
+6. هیچ commit خودکاری انجام نشود. فقط بعد از نمایش اختلاف‌ها، تطبیق‌های duplicate، خطاها و SourceTrace و تأیید صریح کاربر، مسیر `/api/onboarding/import/:batchId/commit` مجاز است. endpoint سازگار قدیمی که stage و commit را یک‌جا انجام می‌دهد برای این UI استفاده نشود.
+7. موجودی اولیه کالا از این مسیر ثبت نشود؛ سرویس موجود به‌درستی آن را به گردش افتتاحیه انبار با انبار و بهای معتبر ارجاع می‌دهد. برای دفتر/فاکتور تاریخی نیز مسیر staging جدا طراحی شود، نه ثبت مستقیم روی ledger زنده.
+8. تست‌ها شامل چند جدول کنار هم، mapping اشتباه/اصلاح‌شده، کد کالا تکراری، شخص تکراری، مبلغ و تاریخ فارسی، ابهام تاریخ Excel، missing formula cache، جداسازی سازمان، role denial، replay/idempotency و عدم commit بدون تأیید انسانی باشند.
+
+بعد از staging امن، مرحله بعد ساخت ارتباطات تاریخی بین فاکتورهای قدیمی، طرف‌حساب‌ها، تاریخچه قیمت خرید و دستیار است. داده استخراج‌شده، داده stage شده، داده تأییدشده و سند قطعی باید در همه گزارش‌ها جدا بمانند.
+
+
 
 زیرساخت موجود را دوباره استفاده کنید؛ parser تازه و موازی نسازید.
 
@@ -79,4 +119,4 @@ https://github.com/matinmfp-stack/Beris-B0.1/blob/main/docs/PROJECT_STATUS.md
 متن زیر را در گفتگوی جدید ارسال کنید:
 
 > ادامه پروژه Beris را از روی فایل وضعیت پروژه در GitHub دنبال کن: https://github.com/matinmfp-stack/Beris-B0.1/blob/main/docs/PROJECT_STATUS.md
-> اول main، شاخه‌ها، PRها و CI را از GitHub بررسی کن و وضعیت زنده را جایگزین هر وضعیت قدیمی فایل کن. مرحله بعدی طبق roadmap همین فایل، فهم معنایی و مهاجرت کنترل‌شده Workbook/Excel است. parser و dataImportService موجود را reuse کن؛ استخراج ردیف‌ها، SourceTrace، staging/preview و تأیید انسانی را اضافه کن. توسعه مستقیم روی main ممنوع؛ هر مرحله commit جداگانه، تست lint/test/build، سپس PR سبز و merge. اصول محصول و مرزهای امنیتی سند را رعایت کن و مسیر پروژه را به اصلاحات پراکنده UI منحرف نکن.
+> ابتدا main، شاخه‌ها، PRها و CI را زنده بررسی کن. مرحله بعدی طبق roadmap همین فایل، ساخت UI نگاشت دستی ستون‌های XLSX و اتصال کنترل‌شده به staging موجود برای parties/products/bank_statements است. از parser و preview و dataImportService موجود استفاده کن؛ SourceTrace کامل را حفظ کن، ابهام‌ها را review-required کن و هیچ داده‌ای را بدون تأیید صریح commit نکن. مسیر legacy که stage و commit را با هم انجام می‌دهد برای مهاجرت استفاده نشود. توسعه مستقیم روی main ممنوع؛ هر مرحله commit جداگانه، تست lint/test/build و فقط سپس PR سبز و merge.
