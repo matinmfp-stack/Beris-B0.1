@@ -163,7 +163,7 @@ describe('Universal Import Staging — provenance, validation, approval and tena
         kind: 'parties',
         sourceName: 'inventory-control.xlsx',
         sourceFormat: 'xlsx-region',
-        rows: [{ name: 'تأمین‌کننده فرمولی', phone: '', type: 'supplier' }],
+        rows: [{ name: 'مشتری موجود', phone: '', type: 'supplier' }],
         rowMetadata: [{
           sourceLocator: 'inventory-control.xlsx::Suppliers!12',
           confidence: { mappingMethod: 'user-confirmed', mappingConfidence: 1 },
