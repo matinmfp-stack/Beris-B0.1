@@ -15,6 +15,7 @@ const analysis = {
   modelId: 'gemini-test',
   evidence: {
     fileSizeBytes: 1024,
+    sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     workbookDateSystem: '1900',
     sheetCount: 1,
     estimatedDataRows: 25,
@@ -168,7 +169,7 @@ describe('Workbook intelligence modal', () => {
       source: {
         fileName: 'inventory-control.xlsx',
         fileSizeBytes: 1024,
-        sha256: 'abc123',
+        sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
         sheetName: 'PO',
         regionId: 'region_1',
         headerRowNumber: 1,
@@ -195,6 +196,7 @@ describe('Workbook intelligence modal', () => {
         expect(request.sourceName).toBe('inventory-control.xlsx');
         expect(request.sheetName).toBe('PO');
         expect(request.regionId).toBe('region_1');
+        expect(request.expectedSha256).toBe('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
         expect(request.maxRows).toBe(25);
         expect(request.confirmExternalAnalysis).toBeUndefined();
         return response(preview, true);
