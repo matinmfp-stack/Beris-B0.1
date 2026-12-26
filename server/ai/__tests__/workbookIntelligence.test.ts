@@ -161,7 +161,7 @@ describe('Workbook structural intelligence parser', () => {
       regionId: 'region_1',
       headerRowNumber: 1,
       columns: expect.arrayContaining([
-        { column: 'A', header: 'شماره فاکتور' },
+        { column: 'A', header: 'کد فاکتور' },
         { column: 'B', header: 'شرح کالا' },
       ]),
     });
