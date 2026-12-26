@@ -163,6 +163,71 @@ describe('Workbook intelligence modal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it('previews actual source rows from a selected region without importing them', async () => {
+    const preview = {
+      source: {
+        fileName: 'inventory-control.xlsx',
+        fileSizeBytes: 1024,
+        sha256: 'abc123',
+        sheetName: 'PO',
+        regionId: 'region_1',
+        headerRowNumber: 1,
+      },
+      totalDataRows: 40,
+      returnedRows: 1,
+      maxRows: 25,
+      truncated: true,
+      rows: [{
+        sourceRowNumber: 2,
+        sourceLocator: 'inventory-control.xlsx::PO!2',
+        cells: [
+          { column: 'A', header: 'کد فاکتور', value: 'PO-001', isFormula: false, cachedValueOnly: false, isError: false },
+          { column: 'B', header: 'شرح کالا', value: 'سرنگ ۵ سی‌سی', isFormula: false, cachedValueOnly: false, isError: false },
+        ],
+        warnings: [],
+      }],
+      warnings: [],
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const request = JSON.parse(String(init?.body));
+      if (url.endsWith('/rows-preview')) {
+        expect(request.sourceName).toBe('inventory-control.xlsx');
+        expect(request.sheetName).toBe('PO');
+        expect(request.regionId).toBe('region_1');
+        expect(request.maxRows).toBe(25);
+        expect(request.confirmExternalAnalysis).toBeUndefined();
+        return response(preview, true);
+      }
+      expect(url).toBe('/api/ai/workbooks/analyze');
+      expect(request.confirmExternalAnalysis).toBe(true);
+      return response(analysis);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nContext.Provider value={buildI18nValue('fa', 'toman')}>
+        <WorkbookIntelligenceModal open token="test-token" isOffline={false} onClose={vi.fn()} />
+      </I18nContext.Provider>
+    );
+
+    const file = new File(['workbook bytes'], 'inventory-control.xlsx', {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    });
+    fireEvent.change(screen.getByLabelText('انتخاب فایل Excel'), { target: { files: [file] } });
+    fireEvent.click(screen.getByLabelText(/تأیید می‌کنم نمونه‌های محدود/));
+    fireEvent.click(screen.getByRole('button', { name: 'تحلیل هوشمند فایل' }));
+
+    expect(await screen.findByText('این فایل گردش خرید و ورود کالا را مدیریت می‌کند.')).toBeTruthy();
+    const previewButtons = screen.getAllByRole('button', { name: 'نمایش ردیف‌های واقعی' });
+    fireEvent.click(previewButtons[0]);
+
+    expect(await screen.findByText('سرنگ ۵ سی‌سی')).toBeTruthy();
+    expect(screen.getByText('inventory-control.xlsx::PO!2')).toBeTruthy();
+    expect(screen.getByText(/فقط بخشی از ردیف‌ها نمایش داده شد/)).toBeTruthy();
+    expect(screen.getByText(/هیچ داده‌ای وارد بریس نشده است/)).toBeTruthy();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
   it('rejects legacy XLS before sending it to the server', async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
