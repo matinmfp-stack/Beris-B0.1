@@ -546,6 +546,153 @@ export function extractWorkbookEvidence(buffer: Buffer, fileName: string): Workb
   };
 }
 
+export interface WorkbookRegionRowPreview {
+  source: {
+    fileName: string;
+    fileSizeBytes: number;
+    sha256: string;
+    sheetName: string;
+    regionId: string;
+    headerRowNumber: number;
+  };
+  totalDataRows: number;
+  returnedRows: number;
+  maxRows: number;
+  truncated: boolean;
+  rows: Array<{
+    sourceRowNumber: number;
+    sourceLocator: string;
+    cells: Array<{
+      column: string;
+      header: string;
+      value: string;
+      isFormula: boolean;
+      cachedValueOnly: boolean;
+      isError: boolean;
+    }>;
+    warnings: string[];
+  }>;
+  warnings: string[];
+}
+
+/**
+ * Extracts a bounded, read-only preview for one already-detected table region.
+ * Formula expressions are never evaluated; only their stored cached values are exposed.
+ */
+export function extractWorkbookRegionRows(
+  buffer: Buffer,
+  fileName: string,
+  sheetName: string,
+  regionId: string,
+  requestedMaxRows = 50
+): WorkbookRegionRowPreview {
+  const evidence = extractWorkbookEvidence(buffer, fileName);
+  const sheet = evidence.sheets.find((item) => item.name === sheetName);
+  if (!sheet) throw new Error('شیت انتخاب‌شده در فایل وجود ندارد.');
+  const region = sheet.regions.find((item) => item.id === regionId);
+  if (!region) throw new Error('ناحیه انتخاب‌شده در شیت وجود ندارد.');
+  if (region.headerRowNumber === null) {
+    throw new Error('ردیف عنوان این ناحیه با اطمینان کافی شناسایی نشده است؛ پیش‌نمایش ردیف‌ها متوقف شد.');
+  }
+
+  const maxRows = Number.isSafeInteger(requestedMaxRows)
+    ? Math.max(1, Math.min(100, requestedMaxRows))
+    : 50;
+  const entries = findZipEntries(buffer);
+  const getTextEntry = (name: string): string | undefined => {
+    const entry = entries.get(name);
+    return entry ? safeXmlText(readZipEntry(buffer, entry)) : undefined;
+  };
+  const workbookXml = getTextEntry('xl/workbook.xml');
+  const relationshipsXml = getTextEntry('xl/_rels/workbook.xml.rels');
+  if (!workbookXml || !relationshipsXml) throw new Error('ساختار داخلی Workbook برای پیش‌نمایش قابل‌خواندن نیست.');
+
+  const metadata = parseWorkbookMetadata(workbookXml);
+  const selectedSheet = metadata.sheets.find((item) => item.name === sheetName);
+  if (!selectedSheet) throw new Error('مسیر شیت انتخاب‌شده در Workbook یافت نشد.');
+  const target = parseRelationshipTargets(relationshipsXml).get(selectedSheet.relationshipId);
+  if (!target) throw new Error('مسیر داده شیت انتخاب‌شده در Workbook یافت نشد.');
+  const sheetXml = getTextEntry(target);
+  if (!sheetXml) throw new Error('محتوای شیت انتخاب‌شده قابل‌خواندن نیست.');
+
+  const sharedStrings = parseSharedStrings(getTextEntry('xl/sharedStrings.xml'));
+  const selectedColumns = new Map(
+    region.columns.map((column) => [columnIndexFromReference(column.column) ?? -1, column])
+  );
+  const rows: WorkbookRegionRowPreview['rows'] = [];
+  let totalDataRows = 0;
+  const warnings = new Set<string>();
+
+  if (selectedSheet.visibility !== 'visible') {
+    warnings.add('این جدول در یک شیت مخفی قرار دارد؛ پیش از استفاده از داده‌ها علت مخفی‌بودن شیت را بررسی کنید.');
+  }
+  if (region.formulaWithoutCachedValueCount > 0) {
+    warnings.add('برخی فرمول‌های این ناحیه مقدار ذخیره‌شده ندارند و در پیش‌نمایش مقدار قطعی برای آن‌ها وجود ندارد.');
+  }
+  if (region.warnings.length) region.warnings.forEach((warning) => warnings.add(warning));
+
+  let scannedRowCount = 0;
+  for (const rowMatch of sheetXml.matchAll(/<row\\b([^>]*)>([\\s\\S]*?)<\\/row>/g)) {
+    scannedRowCount++;
+    if (scannedRowCount > MAX_ROWS_PER_SHEET) {
+      throw new Error('تعداد ردیف‌های شیت از سقف امن پیش‌نمایش بیشتر است.');
+    }
+    const rowNumber = Number(getXmlAttribute(rowMatch[1], 'r')) || scannedRowCount;
+    if (rowNumber <= region.headerRowNumber) continue;
+
+    const cells: WorkbookRegionRowPreview['rows'][number]['cells'] = [];
+    const rowWarnings = new Set<string>();
+    for (const cellMatch of rowMatch[2].matchAll(/<c\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/c>)/g)) {
+      const reference = getXmlAttribute(cellMatch[1], 'r') ?? '';
+      const columnIndex = columnIndexFromReference(reference);
+      if (columnIndex === null || !selectedColumns.has(columnIndex)) continue;
+      const column = selectedColumns.get(columnIndex)!;
+      const type = getXmlAttribute(cellMatch[1], 't') ?? '';
+      const parsed = parseCellBody(cellMatch[2] ?? '', type, sharedStrings);
+      if (!parsed.value && !parsed.formula) continue;
+      const isFormula = Boolean(parsed.formula);
+      if (isFormula && !parsed.value) rowWarnings.add('فرمول بدون مقدار ذخیره‌شده');
+      if (isFormula && parsed.value) rowWarnings.add('مقدار فرمول فقط از cache فایل خوانده شده و دوباره محاسبه نشده است');
+      if (parsed.isError) rowWarnings.add('سلول دارای خطای مقدار یا فرمول است');
+      cells.push({
+        column: column.column,
+        header: column.header,
+        value: parsed.value,
+        isFormula,
+        cachedValueOnly: isFormula && Boolean(parsed.value),
+        isError: parsed.isError,
+      });
+    }
+    if (cells.length === 0) continue;
+    totalDataRows++;
+    if (rows.length < maxRows) {
+      rows.push({
+        sourceRowNumber: rowNumber,
+        sourceLocator: fileName.slice(0, 180) + '::' + sheetName.slice(0, 120) + '!' + rowNumber,
+        cells,
+        warnings: [...rowWarnings],
+      });
+    }
+  }
+
+  return {
+    source: {
+      fileName: fileName.slice(0, 180),
+      fileSizeBytes: buffer.length,
+      sha256: evidence.sha256,
+      sheetName,
+      regionId,
+      headerRowNumber: region.headerRowNumber,
+    },
+    totalDataRows,
+    returnedRows: rows.length,
+    maxRows,
+    truncated: totalDataRows > rows.length,
+    rows,
+    warnings: [...warnings].slice(0, 30),
+  };
+}
+
 function clampConfidence(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 0.3;
 }
