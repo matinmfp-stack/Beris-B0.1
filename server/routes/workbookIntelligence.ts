@@ -292,7 +292,7 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
         }
         const mapped = mapWorkbookRowsToImportRows(extracted, {
           kind,
-          mapping: map as Parameters<typeof mapWorkbookRowsToImportRows>[1]['mapping'],
+          mapping: map as unknown as Parameters<typeof mapWorkbookRowsToImportRows>[1]['mapping'],
           partyType: partyType as 'customer' | 'supplier' | 'both' | undefined,
           amountUnit: amountUnit as 'rial' | 'toman' | undefined,
         });
