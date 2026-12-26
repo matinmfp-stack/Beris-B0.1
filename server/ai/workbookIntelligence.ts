@@ -632,7 +632,7 @@ export function extractWorkbookRegionRows(
   if (region.warnings.length) region.warnings.forEach((warning) => warnings.add(warning));
 
   let scannedRowCount = 0;
-  for (const rowMatch of sheetXml.matchAll(/<row\\b([^>]*)>([\\s\\S]*?)<\\/row>/g)) {
+  for (const rowMatch of sheetXml.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     scannedRowCount++;
     if (scannedRowCount > MAX_ROWS_PER_SHEET) {
       throw new Error('تعداد ردیف‌های شیت از سقف امن پیش‌نمایش بیشتر است.');
@@ -642,7 +642,7 @@ export function extractWorkbookRegionRows(
 
     const cells: WorkbookRegionRowPreview['rows'][number]['cells'] = [];
     const rowWarnings = new Set<string>();
-    for (const cellMatch of rowMatch[2].matchAll(/<c\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/c>)/g)) {
+    for (const cellMatch of rowMatch[2].matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const reference = getXmlAttribute(cellMatch[1], 'r') ?? '';
       const columnIndex = columnIndexFromReference(reference);
       if (columnIndex === null || !selectedColumns.has(columnIndex)) continue;
