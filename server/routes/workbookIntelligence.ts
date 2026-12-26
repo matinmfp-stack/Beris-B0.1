@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { appendAuditLog, db } from '../db.ts';
 import { type AuthenticatedRequest, requireAuth, requireRole } from '../auth.ts';
 import { createRateLimiter } from '../middleware/security.ts';
-import { analyzeWorkbookWithAi } from '../ai/workbookIntelligence.ts';
+import { analyzeWorkbookWithAi, extractWorkbookRegionRows } from '../ai/workbookIntelligence.ts';
 
 function createWorkbookAnalysisLimiter() {
   return createRateLimiter({
@@ -15,8 +15,19 @@ function createWorkbookAnalysisLimiter() {
   });
 }
 
+function createWorkbookPreviewLimiter() {
+  return createRateLimiter({
+    windowMs: 60_000,
+    maxRequests: 8,
+    message: 'تعداد درخواست‌های پیش‌نمایش ردیف‌های Excel بیش از حد مجاز است.',
+    db,
+    bucketPrefix: 'ai_workbook_row_preview',
+  });
+}
+
 export function registerWorkbookIntelligenceRoutes(app: Express): void {
   const limiter = createWorkbookAnalysisLimiter();
+  const previewLimiter = createWorkbookPreviewLimiter();
 
   app.post(
     '/api/ai/workbooks/analyze',
@@ -120,6 +131,58 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
       } catch (error) {
         res.status(400).json({
           error: error instanceof Error ? error.message : 'تحلیل Workbook ناموفق بود.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/ai/workbooks/rows-preview',
+    requireAuth,
+    requireRole(['owner', 'accountant']),
+    previewLimiter,
+    (req: AuthenticatedRequest, res) => {
+      const { workbookDataUrl, sourceName, sheetName, regionId, maxRows } = req.body ?? {};
+      if (typeof workbookDataUrl !== 'string' || workbookDataUrl.length > 13_000_000) {
+        res.status(413).json({ error: 'فایل Excel معتبر نیست یا از سقف حجم مجاز بیشتر است.' });
+        return;
+      }
+      if (typeof sourceName !== 'string' || !/\\.xlsx$/i.test(sourceName.trim())) {
+        res.status(400).json({ error: 'نام فایل XLSX معتبر نیست.' });
+        return;
+      }
+      if (typeof sheetName !== 'string' || !sheetName.trim() || typeof regionId !== 'string' || !regionId.trim()) {
+        res.status(400).json({ error: 'شیت و ناحیه جدول برای پیش‌نمایش باید مشخص شوند.' });
+        return;
+      }
+      const match = workbookDataUrl.match(/^data:application\\/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet;base64,([A-Za-z0-9+/=]+)$/);
+      if (!match) {
+        res.status(400).json({ error: 'ساختار فایل ارسالی معتبر نیست؛ فایل XLSX را دوباره انتخاب کنید.' });
+        return;
+      }
+
+      try {
+        const buffer = Buffer.from(match[1], 'base64');
+        if (buffer.length < 100 || buffer.length > 9 * 1024 * 1024) {
+          res.status(413).json({ error: 'حجم فایل XLSX باید کمتر از ۹ مگابایت باشد.' });
+          return;
+        }
+        if (buffer.readUInt32LE(0) !== 0x04034b50) {
+          res.status(400).json({ error: 'فایل انتخاب‌شده یک Workbook استاندارد XLSX نیست.' });
+          return;
+        }
+        const cleanName = sourceName.replace(/[\\\\/\\u0000-\\u001f]/g, '_').trim().slice(0, 180);
+        const preview = extractWorkbookRegionRows(
+          buffer,
+          cleanName,
+          sheetName.trim(),
+          regionId.trim(),
+          Number(maxRows ?? 25)
+        );
+        res.json(preview);
+      } catch (error) {
+        res.status(400).json({
+          error: error instanceof Error ? error.message : 'پیش‌نمایش ردیف‌های Excel ناموفق بود.',
         });
       }
     }
