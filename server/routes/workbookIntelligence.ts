@@ -147,15 +147,15 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
         res.status(413).json({ error: 'فایل Excel معتبر نیست یا از سقف حجم مجاز بیشتر است.' });
         return;
       }
-      if (typeof sourceName !== 'string' || !/\\.xlsx$/i.test(sourceName.trim())) {
-        res.status(400).json({ error: 'نام فایل XLSX معتبر نیست.' });
+      if (typeof sourceName !== 'string' || !/\.xlsx$/i.test(sourceName.trim())) {
+        res.status(400).json({ error: 'فعلاً فقط فایل Excel با فرمت XLSX قابل تحلیل است.' });
         return;
       }
       if (typeof sheetName !== 'string' || !sheetName.trim() || typeof regionId !== 'string' || !regionId.trim()) {
         res.status(400).json({ error: 'شیت و ناحیه جدول برای پیش‌نمایش باید مشخص شوند.' });
         return;
       }
-      const match = workbookDataUrl.match(/^data:application\\/vnd\\.openxmlformats-officedocument\\.spreadsheetml\\.sheet;base64,([A-Za-z0-9+/=]+)$/);
+      const match = workbookDataUrl.match(/^data:application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet;base64,([A-Za-z0-9+/=]+)$/);
       if (!match) {
         res.status(400).json({ error: 'ساختار فایل ارسالی معتبر نیست؛ فایل XLSX را دوباره انتخاب کنید.' });
         return;
@@ -171,7 +171,7 @@ export function registerWorkbookIntelligenceRoutes(app: Express): void {
           res.status(400).json({ error: 'فایل انتخاب‌شده یک Workbook استاندارد XLSX نیست.' });
           return;
         }
-        const cleanName = sourceName.replace(/[\\\\/\\u0000-\\u001f]/g, '_').trim().slice(0, 180);
+        const cleanName = sourceName.replace(/[\\/\u0000-\u001f]/g, '_').trim().slice(0, 180);
         const preview = extractWorkbookRegionRows(
           buffer,
           cleanName,
