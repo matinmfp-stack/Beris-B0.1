@@ -108,6 +108,18 @@ describe('workbook manual import mapping', () => {
     ]);
   });
 
+  it('marks blank required sale prices for review instead of silently accepting zero', () => {
+    const preview = previewFixture();
+    preview.rows[0].cells.find((cell) => cell.column === 'C')!.value = '';
+    const result = mapWorkbookRowsToImportRows(preview, {
+      kind: 'products',
+      amountUnit: 'rial',
+      mapping: { nameColumn: 'A', unitPriceColumn: 'C' },
+    });
+    expect(result.rows[0]).toMatchObject({ unitPriceRial: '' });
+    expect(result.rowMetadata[0].errors).toContain('قیمت فروش در ستون انتخاب‌شده خالی است و باید پیش از ورود بررسی شود.');
+  });
+
   it('rejects duplicate or unknown source columns instead of silently remapping fields', () => {
     expect(() => mapWorkbookRowsToImportRows(previewFixture(), {
       kind: 'products',
