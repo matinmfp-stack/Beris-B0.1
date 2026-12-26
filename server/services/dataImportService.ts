@@ -376,7 +376,7 @@ export function stageOnboardingImportTx(
       let matchedEntityId: string | null = null;
       let status: ImportRowStatus = result.errors.length ? 'invalid' : 'ready';
 
-      if (normalized && params.kind === 'parties') {
+      if (status === 'ready' && normalized && params.kind === 'parties') {
         const party = normalized as NormalizedPartyRow;
         const normalizedName = normalizePersianText(party.name);
         const duplicateId = partyNames.get(normalizedName) ?? (party.phone ? partyPhones.get(party.phone) : undefined);
@@ -389,7 +389,7 @@ export function stageOnboardingImportTx(
           seenNames.add(normalizedName);
           if (party.phone) seenSecondary.add(party.phone);
         }
-      } else if (normalized && params.kind === 'products') {
+      } else if (status === 'ready' && normalized && params.kind === 'products') {
         const product = normalized as NormalizedProductRow;
         const normalizedName = normalizePersianText(product.name);
         const normalizedSku = product.sku.toLowerCase();
@@ -403,7 +403,7 @@ export function stageOnboardingImportTx(
           seenNames.add(normalizedName);
           seenSecondary.add(normalizedSku);
         }
-      } else if (normalized && params.kind === 'bank_statements') {
+      } else if (status === 'ready' && normalized && params.kind === 'bank_statements') {
         const statement = normalized as NormalizedBankStatementRow;
         const account = db.prepare(
           'SELECT id FROM bank_accounts WHERE id = ? AND business_id = ? AND active = 1'
