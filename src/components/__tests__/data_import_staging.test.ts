@@ -156,6 +156,27 @@ describe('Universal Import Staging — provenance, validation, approval and tena
     }
   });
 
+  it('rejects mismatched per-row provenance instead of silently shifting source references', () => {
+    const { db, owner } = setupImportDb();
+    try {
+      expect(() => stageOnboardingImportTx(db, owner, {
+        kind: 'parties',
+        sourceName: 'inventory-control.xlsx',
+        sourceFormat: 'xlsx-region',
+        rows: [
+          { name: 'تأمین‌کننده الف', phone: '', type: 'supplier' },
+          { name: 'تأمین‌کننده ب', phone: '', type: 'supplier' },
+        ],
+        rowMetadata: [{
+          sourceLocator: 'inventory-control.xlsx::Suppliers!8',
+          confidence: { mapping: 'manual', overall: 1 },
+        }],
+      })).toThrow(/تعداد اطلاعات منبع هر ردیف/);
+    } finally {
+      db.close();
+    }
+  });
+
   it('preserves workbook row locators, confidence metadata and source warnings through staging', () => {
     const { db, owner } = setupImportDb();
     try {
