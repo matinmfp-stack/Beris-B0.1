@@ -43,6 +43,9 @@ interface HistoricalAnalysis {
   records?: unknown;
 }
 
+const MAX_ARCHIVE_DOCUMENTS_TO_SEARCH = 50;
+const MAX_MATCHED_RECORDS_PER_DOCUMENT = 8;
+
 export interface HistoricalArchiveSearchInput {
   businessId: string;
   userId: string;
@@ -68,7 +71,7 @@ function matchesQuery(query: string, values: unknown[]): boolean {
     .map((value) => typeof value === 'string' || typeof value === 'number' ? normalizePersianText(String(value)) : '')
     .filter(Boolean);
   if (haystack.some((value) => value.includes(normalizedQuery))) return true;
-  return tokens.length > 0 && tokens.some((token) => haystack.some((value) => value.includes(token)));
+  return tokens.length > 0 && tokens.every((token) => haystack.some((value) => value.includes(token)));
 }
 
 function mapRecord(record: HistoricalRecord) {
@@ -130,7 +133,7 @@ export function searchHistoricalDocumentArchive(
      FROM ai_historical_document_intakes
      WHERE business_id = ? AND created_by_user_id = ?
      ORDER BY created_at_iso DESC
-     LIMIT 50`
+     LIMIT ${MAX_ARCHIVE_DOCUMENTS_TO_SEARCH}`
   ).all(input.businessId, input.userId) as StoredHistoricalDocument[];
 
   const documents = [];
@@ -156,8 +159,16 @@ export function searchHistoricalDocumentArchive(
         record.referenceNumber,
         record.dateIso,
         record.recordType,
+        record.quantity,
+        record.unitPriceRaw,
+        record.costPriceRaw,
+        record.amountRaw,
+        record.unitPriceRial,
+        record.costPriceRial,
+        record.amountRial,
+        record.runningBalanceRaw,
       ]))
-      .slice(0, 8)
+      .slice(0, MAX_MATCHED_RECORDS_PER_DOCUMENT)
       .map(mapRecord);
 
     const documentMatches = matchesQuery(query, [
@@ -193,6 +204,8 @@ export function searchHistoricalDocumentArchive(
 
   return {
     query,
+    searchedDocumentCount: rows.length,
+    searchedDocumentLimit: MAX_ARCHIVE_DOCUMENTS_TO_SEARCH,
     documentCount: documents.length,
     matchedRecordCount,
     documents,
