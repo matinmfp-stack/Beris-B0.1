@@ -3325,6 +3325,9 @@ export default function App() {
               token={token ?? ''}
               isOffline={isOffline}
               onClose={() => setWorkbookIntelligenceOpen(false)}
+              onImportComplete={async () => {
+                if (token) await fetchWorkspace(token);
+              }}
             />
           </Suspense>
 
