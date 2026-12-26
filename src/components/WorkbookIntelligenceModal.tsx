@@ -686,6 +686,243 @@ export function WorkbookIntelligenceModal({ open, token, isOffline, onClose, onI
               </GlassCard>
             ) : null}
 
+            {rowPreview ? (
+              <GlassCard className="p-4 space-y-3">
+                <div>
+                  <h3 className="text-sm font-bold">{t('نگاشت دستی ستون‌ها و آماده‌سازی ورود', 'Map columns and stage import')}</h3>
+                  <p className="text-xs text-[var(--text-secondary)] mt-1 leading-5">
+                    {t('هر فیلد را به ستون درست وصل کن. پیشنهاد هوش مصنوعی به‌تنهایی مبنای ورود نیست؛ نگاشت را خودت تأیید می‌کنی.', 'Map each destination field to the correct source column. AI suggestions alone are not used as import instructions; you confirm the mapping.')}
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold">{t('نوع داده مقصد', 'Destination data type')}</span>
+                    <select
+                      aria-label={t('نوع داده مقصد', 'Destination data type')}
+                      value={importKind}
+                      disabled={stageBusy || Boolean(stageResult)}
+                      onChange={(event) => {
+                        setImportKind(event.target.value as 'parties' | 'products');
+                        setColumnMapping({});
+                        setStageResult(null);
+                        setCommitResult(null);
+                      }}
+                      className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                    >
+                      <option value="products">{t('کالاها', 'Products')}</option>
+                      <option value="parties">{t('طرف‌حساب‌ها', 'Parties')}</option>
+                    </select>
+                  </label>
+                  {importKind === 'parties' ? (
+                    <label className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold">{t('نوع طرف‌حساب', 'Party type')}</span>
+                      <select
+                        aria-label={t('نوع طرف‌حساب', 'Party type')}
+                        value={partyType}
+                        disabled={stageBusy || Boolean(stageResult)}
+                        onChange={(event) => setPartyType(event.target.value as 'customer' | 'supplier' | 'both')}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                      >
+                        <option value="customer">{t('مشتری', 'Customer')}</option>
+                        <option value="supplier">{t('تأمین‌کننده', 'Supplier')}</option>
+                        <option value="both">{t('هر دو', 'Both')}</option>
+                      </select>
+                    </label>
+                  ) : (
+                    <label className="space-y-1.5">
+                      <span className="block text-[11px] font-semibold">{t('واحد مبلغ', 'Amount unit')}</span>
+                      <select
+                        aria-label={t('واحد مبلغ', 'Amount unit')}
+                        value={amountUnit}
+                        disabled={stageBusy || Boolean(stageResult)}
+                        onChange={(event) => setAmountUnit(event.target.value as 'rial' | 'toman')}
+                        className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                      >
+                        <option value="rial">{t('ریال', 'Rial')}</option>
+                        <option value="toman">{t('تومان', 'Toman')}</option>
+                      </select>
+                    </label>
+                  )}
+                  <label className="space-y-1.5">
+                    <span className="block text-[11px] font-semibold">{t('ستون نام *', 'Name column *')}</span>
+                    <select
+                      aria-label={t('ستون نام', 'Name column')}
+                      value={columnMapping.nameColumn ?? ''}
+                      disabled={stageBusy || Boolean(stageResult)}
+                      onChange={(event) => setMappingField('nameColumn', event.target.value)}
+                      className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                    >
+                      <option value="">{t('انتخاب ستون', 'Select a column')}</option>
+                      {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                    </select>
+                  </label>
+                  {importKind === 'parties' ? (
+                    <>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون تلفن (اختیاری)', 'Phone column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون تلفن', 'Phone column')}
+                          value={columnMapping.phoneColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('phoneColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون شناسه ملی/اقتصادی (اختیاری)', 'National/economic ID (optional)')}</span>
+                        <select
+                          aria-label={t('ستون شناسه ملی/اقتصادی', 'National/economic ID column')}
+                          value={columnMapping.nationalIdColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('nationalIdColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  ) : (
+                    <>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون کد کالا (اختیاری)', 'SKU column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون کد کالا', 'SKU column')}
+                          value={columnMapping.skuColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('skuColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون واحد کالا (اختیاری)', 'Unit column (optional)')}</span>
+                        <select
+                          aria-label={t('ستون واحد کالا', 'Unit column')}
+                          value={columnMapping.unitColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('unitColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون قیمت فروش *', 'Sale price column *')}</span>
+                        <select
+                          aria-label={t('ستون قیمت فروش', 'Sale price column')}
+                          value={columnMapping.unitPriceColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('unitPriceColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('انتخاب ستون', 'Select a column')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون بهای خرید (اختیاری)', 'Cost price (optional)')}</span>
+                        <select
+                          aria-label={t('ستون بهای خرید', 'Cost price column')}
+                          value={columnMapping.costPriceColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('costPriceColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                      <label className="space-y-1.5">
+                        <span className="block text-[11px] font-semibold">{t('ستون موجودی فعلی (اختیاری، بررسی جداگانه)', 'Stock quantity (optional, review only)')}</span>
+                        <select
+                          aria-label={t('ستون موجودی فعلی', 'Stock quantity column')}
+                          value={columnMapping.stockQtyColumn ?? ''}
+                          disabled={stageBusy || Boolean(stageResult)}
+                          onChange={(event) => setMappingField('stockQtyColumn', event.target.value)}
+                          className="w-full min-h-[40px] rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 text-xs"
+                        >
+                          <option value="">{t('بدون ستون', 'Not provided')}</option>
+                          {rowPreview.source.columns.map((column) => <option key={column.column} value={column.column}>{column.column} · {column.header}</option>)}
+                        </select>
+                      </label>
+                    </>
+                  )}
+                </div>
+                {importKind === 'products' ? (
+                  <p className="text-[10px] text-[var(--text-secondary)] leading-5">
+                    {t('موجودی فعلی از این مسیر ثبت نمی‌شود؛ هر مقدار موجودی فقط برای بررسی بعدی نگه داشته می‌شود. ثبت موجودی افتتاحیه گردش انبار جداگانه می‌خواهد.', 'Stock is not posted through this path. Any supplied quantity is only for later review; opening stock requires a separate warehouse-opening workflow.')}
+                  </p>
+                ) : null}
+                {rowPreview.totalDataRows > 5_000 ? (
+                  <p role="alert" className="text-xs text-[var(--status-danger)]">{t('این جدول بیش از ۵۰۰۰ ردیف دارد؛ ابتدا آن را به بخش‌های کوچک‌تر تقسیم کن.', 'This table exceeds 5,000 rows. Split it into smaller regions before staging.')}</p>
+                ) : null}
+                {stageError ? <p role="alert" className="text-xs text-[var(--status-danger)]">{stageError}</p> : null}
+                <button
+                  type="button"
+                  onClick={() => void stageMappedRows()}
+                  disabled={
+                    !file || !token || isOffline || stageBusy || Boolean(stageResult) ||
+                    !columnMapping.nameColumn ||
+                    (importKind === 'products' && !columnMapping.unitPriceColumn) ||
+                    rowPreview.totalDataRows < 1 || rowPreview.totalDataRows > 5_000
+                  }
+                  className="min-h-[42px] w-full rounded-xl bg-[var(--brand-primary)] text-white text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45"
+                >
+                  {stageBusy ? <><LoaderCircle className="w-4 h-4 animate-spin" />{t('در حال آماده‌سازی…', 'Preparing…')}</> : t('آماده‌سازی بسته ورود', 'Prepare import batch')}
+                </button>
+                <p className="text-[10px] text-[var(--text-secondary)]">
+                  {t('این دکمه فقط بسته‌ی قابل بررسی می‌سازد. ثبت قطعی در مرحله‌ای جداگانه و با تأیید صریح انجام می‌شود.', 'This creates a reviewable batch only. Final commit is a separate step requiring explicit confirmation.')}
+                </p>
+                {stageResult ? (
+                  <div className="space-y-3 rounded-xl border border-[var(--border-hairline)] p-3">
+                    <h4 className="text-xs font-bold">{t('بسته آماده بررسی', 'Staged batch ready for review')}</h4>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('آماده', 'Ready')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.readyRows)}</p></div>
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('تکراری', 'Duplicate')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.duplicateRows)}</p></div>
+                      <div className="rounded-lg bg-[var(--bg-canvas)] p-2"><p className="text-[10px] text-[var(--text-secondary)]">{t('نامعتبر', 'Invalid')}</p><p className="text-base font-bold tabular-nums">{formatCount(stageResult.invalidRows)}</p></div>
+                    </div>
+                    <p className="text-[10px] text-[var(--text-secondary)] break-all">Batch ID: {stageResult.batchId} · {formatCount(stageResult.totalRows)} {t('ردیف', 'rows')}</p>
+                    {stageResult.previewRows.map((row) => (
+                      <div key={row.sourceLocator} className="rounded-lg bg-[var(--bg-canvas)] p-2 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[10px] font-semibold">{row.name || '—'}</p>
+                          <span className="text-[9px] text-[var(--text-secondary)]">{row.status}</span>
+                        </div>
+                        <p className="text-[9px] text-[var(--text-tertiary)] break-all">{row.sourceLocator}</p>
+                        {row.warnings.map((warning) => <p key={warning} className="text-[9px] text-[var(--status-warning)]">{warning}</p>)}
+                        {row.errors.map((rowError) => <p key={rowError} className="text-[9px] text-[var(--status-danger)]">{rowError}</p>)}
+                      </div>
+                    ))}
+                    {stageResult.previewRowsTruncated ? <p className="text-[10px] text-[var(--status-warning)]">{t('فقط ۵۰ ردیف نخست در این پنجره نمایش داده شده‌اند؛ کل بسته در سرور ذخیره شده است.', 'Only the first 50 rows are shown here; the full batch is stored server-side.')}</p> : null}
+                    {commitError ? <p role="alert" className="text-xs text-[var(--status-danger)]">{commitError}</p> : null}
+                    {commitResult ? (
+                      <div role="status" className="rounded-lg bg-[var(--status-success)]/10 p-3 text-xs space-y-1">
+                        <p className="font-bold">{t('ثبت قطعی انجام شد', 'Import committed')}</p>
+                        <p>{formatCount(commitResult.importedCount)} {t('ردیف ثبت شد', 'rows imported')}</p>
+                        <p className="text-[10px] text-[var(--text-secondary)]">{t('ردیف‌های تکراری، نامعتبر و نیازمند بررسی به‌صورت خودکار ثبت نشده‌اند.', 'Duplicates, invalid rows and review-required rows were not auto-imported.')}</p>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void commitStagedRows()}
+                        disabled={!token || isOffline || commitBusy || stageResult.readyRows < 1}
+                        className="min-h-[42px] w-full rounded-xl border border-[var(--status-warning)] text-[var(--status-warning)] text-xs font-semibold flex items-center justify-center gap-2 disabled:opacity-45"
+                      >
+                        {commitBusy ? <><LoaderCircle className="w-4 h-4 animate-spin" />{t('در حال ثبت قطعی…', 'Committing…')}</> : t('تأیید و ثبت قطعی ردیف‌های آماده', 'Confirm and commit ready rows')}
+                      </button>
+                    )}
+                  </div>
+                ) : null}
+              </GlassCard>
+            ) : null}
+
             {interpretation?.dataRisks?.length ? (
               <GlassCard className="p-4 space-y-3">
                 <h3 className="text-sm font-bold flex items-center gap-2">
