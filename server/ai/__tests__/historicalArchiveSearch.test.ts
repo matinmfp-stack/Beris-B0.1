@@ -109,7 +109,7 @@ describe('historical document archive search', () => {
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain('09120000000');
     expect(serialized).not.toContain('1234567890');
-    expect(result.warning).toContain('دفتر قطعی حسابداری نیست');
+    expect(result.warning).toContain('نه دفتر قطعی حسابداری');
   });
 
   it('isolates archived documents by both business and uploading user', () => {
