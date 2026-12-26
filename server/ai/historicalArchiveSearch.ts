@@ -134,7 +134,7 @@ export function searchHistoricalDocumentArchive(
      WHERE business_id = ? AND created_by_user_id = ?
      ORDER BY created_at_iso DESC
      LIMIT ${MAX_ARCHIVE_DOCUMENTS_TO_SEARCH}`
-  ).all(input.businessId, input.userId) as StoredHistoricalDocument[];
+  ).all(input.businessId, input.userId) as unknown as StoredHistoricalDocument[];
 
   const documents = [];
   let matchedRecordCount = 0;
